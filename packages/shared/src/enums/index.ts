@@ -100,6 +100,97 @@ export function isVacantDiscountEligible(status: HouseStatus | string | undefine
   return s === HouseStatus.UNDELIVERED || s === HouseStatus.UNDECORATED;
 }
 
+/**
+ * 空置房优惠策略（政策未最终确认，可配置切换）：
+ * - HOUSE_STATUS：按房屋状态（已装修不可享）——当前默认
+ * - BY_MONTH：以装修报备日起算，报备月及之后不可享；跨报备日需拆成两段缴费
+ * - BY_YEAR：报备当年整年不可享空置优惠
+ */
+export enum VacantDiscountPolicy {
+  HOUSE_STATUS = 'HOUSE_STATUS',
+  BY_MONTH = 'BY_MONTH',
+  BY_YEAR = 'BY_YEAR',
+}
+
+export const VACANT_DISCOUNT_POLICY_LABELS: Record<VacantDiscountPolicy, string> = {
+  [VacantDiscountPolicy.HOUSE_STATUS]: '按房屋状态（已装修不可享）',
+  [VacantDiscountPolicy.BY_MONTH]: '按月（报备日起不可享，跨段需拆单）',
+  [VacantDiscountPolicy.BY_YEAR]: '按年（报备当年不可享）',
+};
+
+export function parseVacantDiscountPolicy(raw?: string | null): VacantDiscountPolicy {
+  const v = String(raw ?? '').trim().toUpperCase();
+  if (v === VacantDiscountPolicy.BY_MONTH) return VacantDiscountPolicy.BY_MONTH;
+  if (v === VacantDiscountPolicy.BY_YEAR) return VacantDiscountPolicy.BY_YEAR;
+  return VacantDiscountPolicy.HOUSE_STATUS;
+}
+
+/** 按策略判断某续费月段是否允许空置优惠；不允许时返回 reason */
+export function evaluateVacantDiscount(input: {
+  policy: VacantDiscountPolicy;
+  houseStatus?: HouseStatus | string | null;
+  decorateDate?: string | null;
+  startMonth: string;
+  months: number;
+}): { allowed: boolean; reason?: string } {
+  const { policy, decorateDate, startMonth, months } = input;
+  if (policy === VacantDiscountPolicy.HOUSE_STATUS) {
+    if (!isVacantDiscountEligible(input.houseStatus)) {
+      return { allowed: false, reason: '空置房优惠仅适用于未装修房屋；装修报备后为已装修，不可再享空置优惠' };
+    }
+    return { allowed: true };
+  }
+
+  if (!decorateDate) {
+    // 无报备日期时仍按房屋状态兜底
+    if (!isVacantDiscountEligible(input.houseStatus)) {
+      return { allowed: false, reason: '空置房优惠仅适用于未装修房屋' };
+    }
+    return { allowed: true };
+  }
+
+  const decorateMonth = decorateDate.slice(0, 7);
+  const decorateYear = decorateDate.slice(0, 4);
+  const endMonth = (() => {
+    const [y, m] = startMonth.split('-').map(Number);
+    const total = y * 12 + (m - 1) + (months - 1);
+    return `${String(Math.floor(total / 12)).padStart(4, '0')}-${String((total % 12) + 1).padStart(2, '0')}`;
+  })();
+
+  if (policy === VacantDiscountPolicy.BY_YEAR) {
+    const years = new Set<string>();
+    let cursor = startMonth;
+    for (let i = 0; i < months; i++) {
+      years.add(cursor.slice(0, 4));
+      const [y, m] = cursor.split('-').map(Number);
+      const total = y * 12 + m;
+      cursor = `${String(Math.floor(total / 12)).padStart(4, '0')}-${String((total % 12) + 1).padStart(2, '0')}`;
+    }
+    if (years.has(decorateYear)) {
+      return {
+        allowed: false,
+        reason: `空置优惠按年策略：装修报备年（${decorateYear}）不可享受；请勿对含该年的月段使用空置优惠`,
+      };
+    }
+    return { allowed: true };
+  }
+
+  // BY_MONTH
+  if (startMonth >= decorateMonth) {
+    return {
+      allowed: false,
+      reason: `空置优惠按月策略：装修报备月（${decorateMonth}）及之后不可享受空置优惠`,
+    };
+  }
+  if (endMonth >= decorateMonth) {
+    return {
+      allowed: false,
+      reason: `空置优惠按月策略：本笔月段跨越报备月（${decorateMonth}），请拆成两段——报备前可享空置优惠，报备后不可享`,
+    };
+  }
+  return { allowed: true };
+}
+
 /** 界面可选的三种房屋状态 */
 export const HOUSE_STATUS_OPTIONS: { value: HouseStatus; label: string }[] = [
   { value: HouseStatus.UNDELIVERED, label: HOUSE_STATUS_LABELS[HouseStatus.UNDELIVERED] },

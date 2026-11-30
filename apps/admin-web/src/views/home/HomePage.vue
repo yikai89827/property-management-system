@@ -62,11 +62,11 @@
           </div>
         </template>
         <el-table v-if="arrearsTop.length" :data="arrearsTop" size="small" border>
-          <el-table-column prop="projectName" label="项目" min-width="120" />
-          <el-table-column prop="roomNo" label="房号" width="100" />
-          <el-table-column prop="customerName" label="业主" width="100" />
-          <el-table-column prop="arrearsMonths" label="欠费月数" width="90" align="right" />
-          <el-table-column label="欠费金额" width="120" align="right">
+          <el-table-column prop="projectName" label="项目" min-width="120" sortable />
+          <el-table-column prop="roomNo" label="房号" width="100" sortable />
+          <el-table-column prop="customerName" label="业主" width="100" sortable />
+          <el-table-column prop="arrearsMonths" label="欠费月数" width="90" align="right" sortable />
+          <el-table-column prop="arrearsAmount" label="欠费金额" width="120" align="right" sortable>
             <template #default="{ row }">{{ yuan(row.arrearsAmount) }}</template>
           </el-table-column>
         </el-table>

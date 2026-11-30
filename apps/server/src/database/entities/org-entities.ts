@@ -152,6 +152,13 @@ export class CustomerEntity {
   @Column({ name: 'delivery_date', nullable: true })
   deliveryDate?: string;
 
+  /**
+   * 装修押金余额（分）：交房收取累加、抵扣扣减；期初导入可直接写入剩余未抵扣金额。
+   * 与交房缴费押金项形成同一口径，便于一键查询剩余押金。
+   */
+  @Column({ name: 'deposit_balance_fen', type: 'integer', default: 0 })
+  depositBalanceFen!: number;
+
   @Column({ name: 'house_status', default: HouseStatus.UNDELIVERED })
   houseStatus!: string;
 

@@ -7,13 +7,13 @@
       </div>
     </template>
     <el-table :data="list" v-loading="loading" border>
-      <el-table-column prop="id" label="项目编号" width="90" />
-      <el-table-column prop="name" label="项目名称" min-width="120" />
-      <el-table-column prop="address" label="小区地址" min-width="160" show-overflow-tooltip />
-      <el-table-column label="占地面积（㎡）" width="120">
+      <el-table-column prop="id" label="项目编号" width="90" sortable />
+      <el-table-column prop="name" label="项目名称" min-width="120" sortable />
+      <el-table-column prop="address" label="小区地址" min-width="160" show-overflow-tooltip sortable />
+      <el-table-column prop="landArea" label="占地面积（㎡）" width="120" sortable>
         <template #default="{ row }">{{ Number(row.landArea).toFixed(2) }}</template>
       </el-table-column>
-      <el-table-column label="住房单价" width="150">
+      <el-table-column prop="propertyFeeUnitPrice" label="住房单价" width="150" sortable>
         <template #default="{ row }">
           <div class="fee-cell">
             <span>{{ formatYuanPerSqm(row.propertyFeeUnitPrice) }}</span>
@@ -23,7 +23,7 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="门面一楼" width="140">
+      <el-table-column prop="propertyFeeUnitPriceCommercial" label="门面一楼" width="140" sortable>
         <template #default="{ row }">
           <div class="fee-cell">
             <span>{{ formatYuanPerSqm(row.propertyFeeUnitPriceCommercial) }}</span>
@@ -37,7 +37,7 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="门面二楼" width="140">
+      <el-table-column prop="propertyFeeUnitPriceCommercialL2" label="门面二楼" width="140" sortable>
         <template #default="{ row }">
           <div class="fee-cell">
             <span>{{ formatYuanPerSqm(row.propertyFeeUnitPriceCommercialL2) }}</span>
@@ -51,8 +51,8 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column prop="customerCount" label="客户数" width="80" />
-      <el-table-column label="状态" width="80">
+      <el-table-column prop="customerCount" label="客户数" width="80" sortable />
+      <el-table-column prop="status" label="状态" width="80" sortable>
         <template #default="{ row }">
           <el-tag :type="row.status === 'active' ? 'success' : 'info'" size="small">
             {{ statusLabels[row.status] ?? row.status }}
@@ -70,11 +70,14 @@
     </el-table>
     <el-pagination
       v-model:current-page="page"
-      :page-size="pageSize"
+      v-model:page-size="pageSize"
+      :page-sizes="[...PAGE_SIZE_OPTIONS]"
       :total="total"
-      layout="total, prev, pager, next"
-      @current-change="load"
+      :layout="PAGINATION_LAYOUT"
+      background
       style="margin-top: 12px"
+      @current-change="load"
+      @size-change="onPageSizeChange"
     />
 
     <el-dialog v-model="dialogVisible" :title="editing ? '编辑项目' : '新建项目'" width="520">
@@ -160,6 +163,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import QRCode from 'qrcode';
 import { COMMON_STATUS_LABELS, FEE_PARAMETER_LABELS, FeeParameterCode } from '@pms/shared';
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 import { http } from '@/api/request';
 import { useAuthStore } from '@/stores/auth';
 import { useProjectStore } from '@/stores/project';
@@ -170,7 +174,7 @@ const statusLabels = COMMON_STATUS_LABELS as Record<string, string>;
 const list = ref<Record<string, any>[]>([]);
 const total = ref(0);
 const page = ref(1);
-const pageSize = 20;
+const pageSize = ref(DEFAULT_PAGE_SIZE);
 const loading = ref(false);
 const dialogVisible = ref(false);
 const editing = ref<number | null>(null);
@@ -225,13 +229,18 @@ async function load() {
   loading.value = true;
   try {
     const data = await http.get<never, { list: Record<string, any>[]; total: number }>('/projects', {
-      params: { page: page.value, pageSize },
+      params: { page: page.value, pageSize: pageSize.value },
     });
     list.value = data.list;
     total.value = data.total;
   } finally {
     loading.value = false;
   }
+}
+
+function onPageSizeChange() {
+  page.value = 1;
+  void load();
 }
 
 function openCreate() {

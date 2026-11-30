@@ -135,13 +135,22 @@ async function submit() {
       depositDeduct: form.deductYuan > 0 ? Math.round(form.deductYuan * 100) : undefined,
       paymentMethodCode: form.paymentMethodCode,
     });
-    receipt.value = data;
+    const snap = (data as Record<string, any>).payerSnapshot ?? {};
+    receipt.value = {
+      ...data,
+      paidAt: data.paidAt ?? snap.paidAt,
+      payeeName: data.payeeName ?? snap.payee,
+    };
     receiptPayer.value = {
-      projectName: projectName.value,
-      customerName: previewData.value?.customer?.name,
-      roomNo: previewData.value?.customer?.roomNo,
-      houseStatusLabel: previewData.value?.customer?.houseStatusLabel,
-      discountType: form.discountType || undefined,
+      ...snap,
+      projectName: snap.projectName ?? projectName.value,
+      customerName: snap.customerName ?? previewData.value?.customer?.name,
+      roomNo: snap.roomNo ?? previewData.value?.customer?.roomNo,
+      houseStatus: snap.houseStatus ?? previewData.value?.customer?.houseStatus,
+      houseStatusLabel: snap.houseStatusLabel ?? previewData.value?.customer?.houseStatusLabel,
+      payee: snap.payee ?? data.payeeName,
+      paidAt: snap.paidAt ?? data.paidAt,
+      discountType: form.discountType || snap.discountType || undefined,
       paymentMethodName: methods.value.find((m) => m.code === form.paymentMethodCode)?.name,
     };
     receiptVisible.value = true;

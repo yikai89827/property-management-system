@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsOptional, IsString } from 'class-validator';
-import { PermissionCodes, ReceiptStatus } from '@pms/shared';
+import { PermissionCodes } from '@pms/shared';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
 import { TenantContext } from '../../common/tenant/tenant-context';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -24,13 +24,30 @@ export class PaymentController {
   /** 收款记录列表（pending 待确认筛选） */
   @RequirePermissions(PermissionCodes.PAYMENT_RECORD_CONFIRM)
   @Get('payments/records')
-  list(@Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
-    return this.paymentService.listRecords(
-      TenantContext.getCompanyId()!,
-      status as ReceiptStatus,
-      page ? Number(page) : undefined,
-      pageSize ? Number(pageSize) : undefined,
-    );
+  list(
+    @Query('status') status?: string,
+    @Query('projectId') projectId?: string,
+    @Query('roomNo') roomNo?: string,
+    @Query('orderNo') orderNo?: string,
+    @Query('customerName') customerName?: string,
+    @Query('methodCode') methodCode?: string,
+    @Query('startTime') startTime?: string,
+    @Query('endTime') endTime?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.paymentService.listRecords(TenantContext.getCompanyId()!, {
+      status,
+      projectId: projectId ? Number(projectId) : undefined,
+      roomNo,
+      orderNo,
+      customerName,
+      methodCode,
+      startTime,
+      endTime,
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+    });
   }
 
   /** 确认到账：单据生效、核销欠费、生成电子收据、触发通知 */

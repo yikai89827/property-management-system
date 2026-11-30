@@ -33,6 +33,7 @@
         :label="col.label"
         :min-width="col.minWidth ?? 120"
         :align="col.align ?? 'left'"
+        sortable
       />
     </el-table>
 
@@ -96,7 +97,8 @@ const columnMap: Record<StatKind, ColumnDef[]> = {
   monthly: summaryColumns,
   yearly: summaryColumns,
   category: [
-    { key: '费用类别', label: '费用类别', minWidth: 160 },
+    { key: '收费大类', label: '收费大类', minWidth: 120 },
+    { key: '费用子项', label: '费用子项', minWidth: 160 },
     { key: '应收（元）', label: '应收（元）', align: 'right' },
     { key: '实收（元）', label: '实收（元）', align: 'right' },
     { key: '优惠（元）', label: '优惠（元）', align: 'right' },
@@ -130,8 +132,11 @@ const columnMap: Record<StatKind, ColumnDef[]> = {
     { key: '优惠（元）', label: '优惠（元）', align: 'right' },
   ],
   deposit: [
-    { key: '项目编号', label: '项目编号', minWidth: 100 },
-    { key: '押金（元）', label: '押金（元）', align: 'right' },
+    { key: '项目', label: '项目', minWidth: 140 },
+    { key: '房号', label: '房号', minWidth: 100 },
+    { key: '业主', label: '业主', minWidth: 100 },
+    { key: '交房时间', label: '交房时间', minWidth: 120 },
+    { key: '押金余额（元）', label: '押金余额（元）', align: 'right', minWidth: 130 },
   ],
 };
 
@@ -183,13 +188,55 @@ function normalizeRows(res: Record<string, any> | Record<string, any>[]): Record
   }
   const list = Array.isArray(res) ? res : [];
   if (kind.value === 'category') {
-    return list.map((r) => ({
-      费用类别: r.categoryLabel || categoryLabel(r.category),
-      '应收（元）': yuan(r.receivableAmount),
-      '实收（元）': yuan(r.receivedAmount),
-      '优惠（元）': yuan(r.discountAmount),
-      单据数: r.orderCount ?? 0,
-    }));
+    const data = res as {
+      groups?: {
+        parentLabel: string;
+        children: Record<string, any>[];
+        summary: Record<string, any>;
+      }[];
+      summary?: Record<string, any>;
+    };
+    // 兼容旧扁平数组
+    if (Array.isArray(res)) {
+      return list.map((r) => ({
+        收费大类: '—',
+        费用子项: r.categoryLabel || categoryLabel(r.category),
+        '应收（元）': yuan(r.receivableAmount),
+        '实收（元）': yuan(r.receivedAmount),
+        '优惠（元）': yuan(r.discountAmount),
+        单据数: r.orderCount ?? 0,
+      }));
+    }
+    const rows: Record<string, string | number>[] = [];
+    for (const g of data.groups ?? []) {
+      for (const c of g.children ?? []) {
+        rows.push({
+          收费大类: g.parentLabel,
+          费用子项: c.categoryLabel || categoryLabel(c.category),
+          '应收（元）': yuan(c.receivableAmount),
+          '实收（元）': yuan(c.receivedAmount),
+          '优惠（元）': yuan(c.discountAmount),
+          单据数: c.orderCount ?? 0,
+        });
+      }
+      rows.push({
+        收费大类: g.parentLabel,
+        费用子项: '【小计】',
+        '应收（元）': yuan(g.summary?.receivableAmount),
+        '实收（元）': yuan(g.summary?.receivedAmount),
+        '优惠（元）': yuan(g.summary?.discountAmount),
+        单据数: g.summary?.orderCount ?? 0,
+      });
+    }
+    rows.push({
+      收费大类: '全部',
+      费用子项: '【汇总】',
+      '应收（元）': yuan(data.summary?.receivableAmount),
+      '实收（元）': yuan(data.summary?.receivedAmount),
+      '优惠（元）': yuan(data.summary?.discountAmount),
+      单据数: data.summary?.orderCount ?? 0,
+    });
+    return rows;
   }
   if (kind.value === 'arrears') {
     return list.map((r) => ({
@@ -226,9 +273,34 @@ function normalizeRows(res: Record<string, any> | Record<string, any>[]): Record
       '优惠（元）': yuan(r.discountAmount),
     }));
   }
+  // 押金：优先展示客户押金余额明细（含期初未抵扣），末行汇总
+  if (!Array.isArray(res) && res && typeof res === 'object') {
+    const data = res as {
+      balances?: Record<string, any>[];
+      summary?: { balanceAmount?: number; collectedAmount?: number; balanceCustomerCount?: number };
+    };
+    const rows = (data.balances ?? []).map((r) => ({
+      项目: r.projectName ?? '',
+      房号: r.roomNo ?? '',
+      业主: r.customerName ?? '',
+      交房时间: r.deliveryDate ?? '—',
+      '押金余额（元）': yuan(r.depositBalanceFen),
+    }));
+    rows.push({
+      项目: '全部',
+      房号: '—',
+      业主: `余额户数 ${data.summary?.balanceCustomerCount ?? 0}`,
+      交房时间: `期间实收押金 ${yuan(data.summary?.collectedAmount)}`,
+      '押金余额（元）': yuan(data.summary?.balanceAmount),
+    });
+    return rows;
+  }
   return list.map((r) => ({
-    项目编号: r.projectId ?? '',
-    '押金（元）': yuan(r.depositAmount),
+    项目: String(r.projectName ?? r.projectId ?? ''),
+    房号: '—',
+    业主: '—',
+    交房时间: '—',
+    '押金余额（元）': yuan(r.depositAmount),
   }));
 }
 

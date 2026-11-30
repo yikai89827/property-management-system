@@ -79,10 +79,23 @@ async function submit() {
       discountAmount: discountYuan.value > 0 ? Math.round(discountYuan.value * 100) : undefined,
       paymentMethodCode: paymentMethodCode.value,
     });
-    receipt.value = data;
+    const snap = (data as Record<string, any>).payerSnapshot ?? {};
+    receipt.value = {
+      ...data,
+      paidAt: data.paidAt ?? snap.paidAt,
+      payeeName: data.payeeName ?? snap.payee,
+    };
     receiptPayer.value = {
-      projectName: projectName.value,
-      paymentMethodName: methods.value.find((m) => m.code === paymentMethodCode.value)?.name,
+      ...snap,
+      projectName: snap.projectName ?? projectName.value,
+      customerName: snap.customerName,
+      roomNo: snap.roomNo,
+      houseStatus: snap.houseStatus,
+      houseStatusLabel: snap.houseStatusLabel,
+      payee: snap.payee ?? data.payeeName,
+      paidAt: snap.paidAt ?? data.paidAt,
+      paymentMethodName:
+        methods.value.find((m) => m.code === paymentMethodCode.value)?.name ?? snap.paymentMethodName,
     };
     receiptVisible.value = true;
     ElMessage.success(`缴费成功，单据编号 ${data.orderNo}`);

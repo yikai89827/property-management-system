@@ -2,7 +2,7 @@
   <el-card>
     <template #header>
       <div class="card-header">
-        <span>客户档案（手机号主识别 · 支持跨项目多房）</span>
+        <span>客户档案</span>
         <div class="header-actions">
           <el-button v-if="auth.hasPermission('customer:create')" @click="downloadTemplate">下载导入模板</el-button>
           <el-button v-if="auth.hasPermission('customer:create')" @click="openImport">Excel 一键导入</el-button>
@@ -41,24 +41,30 @@
       </el-form-item>
     </el-form>
     <el-table :data="list" v-loading="loading" border>
-      <el-table-column prop="id" label="编号" width="70" />
-      <el-table-column prop="projectName" label="所属项目" min-width="120" />
-      <el-table-column prop="name" label="姓名" width="100" />
-      <el-table-column label="身份" width="80">
+      <el-table-column prop="id" label="编号" width="70" sortable />
+      <el-table-column prop="projectName" label="所属项目" min-width="120" sortable />
+      <el-table-column prop="name" label="姓名" width="100" sortable />
+      <el-table-column prop="residentType" label="身份" width="80" sortable>
         <template #default="{ row }">{{ residentLabels[row.residentType] ?? row.residentType }}</template>
       </el-table-column>
-      <el-table-column label="房屋性质" width="80">
+      <el-table-column prop="propertyType" label="房屋性质" width="110" sortable>
         <template #default="{ row }">{{ propertyLabels[row.propertyType] ?? '住房' }}</template>
       </el-table-column>
-      <el-table-column prop="roomNo" label="房号" width="100" />
+      <el-table-column prop="roomNo" label="房号" width="100" sortable />
       <el-table-column prop="idCardMasked" label="身份证号" min-width="140">
         <template #default="{ row }">{{ row.idCardMasked || '—' }}</template>
       </el-table-column>
-      <el-table-column label="面积（㎡）" width="100">
+      <el-table-column prop="houseAreaFen" label="面积（㎡）" width="100" sortable>
         <template #default="{ row }">{{ (row.houseAreaFen / 100).toFixed(2) }}</template>
       </el-table-column>
-      <el-table-column label="房屋状态" width="100">
+      <el-table-column prop="houseStatus" label="房屋状态" width="100" sortable>
         <template #default="{ row }">{{ statusLabels[row.houseStatus] ?? row.houseStatus }}</template>
+      </el-table-column>
+      <el-table-column prop="deliveryDate" label="交房时间" width="120" sortable>
+        <template #default="{ row }">{{ row.deliveryDate || '未交房' }}</template>
+      </el-table-column>
+      <el-table-column prop="depositBalanceFen" label="押金余额" width="110" sortable>
+        <template #default="{ row }">{{ ((row.depositBalanceFen ?? 0) / 100).toFixed(2) }}</template>
       </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
@@ -68,45 +74,95 @@
     </el-table>
     <el-pagination
       v-model:current-page="page"
-      :page-size="pageSize"
+      v-model:page-size="pageSize"
+      :page-sizes="[...PAGE_SIZE_OPTIONS]"
       :total="total"
-      layout="total, prev, pager, next"
-      @current-change="load"
+      :layout="PAGINATION_LAYOUT"
+      background
       style="margin-top: 12px"
+      @current-change="load"
+      @size-change="onPageSizeChange"
     />
 
-    <el-dialog v-model="importVisible" title="Excel 一键导入客户（期初数据）" width="640">
-      <p class="import-tip">
-        请先下载模板，按列填写后上传。支持导入物业费起始日期与「已缴月数」作为期初台账（例如系统 2017-01 启用，可填起始日与已缴月数）。
-        未填项目编号时，使用下方默认项目。
-      </p>
-      <el-form label-width="120px">
-        <el-form-item label="默认项目">
+    <el-dialog
+      v-model="importVisible"
+      title="Excel 一键导入客户"
+      width="720"
+      class="import-dialog"
+      destroy-on-close
+    >
+      <el-alert type="info" :closable="false" show-icon class="import-tip-alert">
+        <template #title>
+          请先下载模板，按列填写后上传。支持物业费起始日期、「已缴月数」、交房时间与装修押金余额作为期初台账；未填项目时使用当前顶部项目。
+        </template>
+      </el-alert>
+
+      <div class="import-meta">
+        <div class="meta-item">
+          <span class="meta-label">默认项目</span>
           <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
-          <span class="import-project-hint">（随顶部当前项目）</span>
-        </el-form-item>
-        <el-form-item label="导入后确认">
-          <el-checkbox v-model="importConfirmProfile">导入成功后自动确认档案</el-checkbox>
-        </el-form-item>
-        <el-form-item label="选择文件">
-          <input ref="fileInput" type="file" accept=".xlsx,.xls" @change="onImportFile" />
-        </el-form-item>
-      </el-form>
+        </div>
+        <el-checkbox v-model="importConfirmProfile">导入成功后自动确认档案</el-checkbox>
+      </div>
+
+      <el-upload
+        class="import-uploader"
+        drag
+        :auto-upload="false"
+        :show-file-list="false"
+        accept=".xlsx,.xls"
+        :disabled="importing"
+        @change="onUploadChange"
+      >
+        <div class="upload-inner">
+          <el-icon class="upload-icon" :size="40"><UploadFilled /></el-icon>
+          <div class="upload-title">将 Excel 拖到此处，或<em>点击选择文件</em></div>
+          <div class="upload-sub">仅支持 .xlsx / .xls，建议单次不超过 2000 行</div>
+        </div>
+      </el-upload>
+
+      <div v-if="importFileName" class="file-chip">
+        <el-icon><Document /></el-icon>
+        <span class="file-name" :title="importFileName">{{ importFileName }}</span>
+        <el-tag size="small" type="success" effect="plain">已读取 {{ importRows.length }} 行</el-tag>
+        <el-button link type="danger" @click="clearImportFile">清除</el-button>
+      </div>
+
       <div v-if="importResult" class="import-result">
-        <p>
-          成功 <b>{{ importResult.successCount }}</b> 户，失败
-          <b>{{ importResult.failedCount }}</b> 户（共 {{ importResult.total }} 行）
-        </p>
-        <el-table v-if="importResult.failed?.length" :data="importResult.failed" size="small" border max-height="240">
+        <div class="result-stats">
+          <div class="stat-card total">
+            <div class="stat-num">{{ importResult.total }}</div>
+            <div class="stat-label">合计行数</div>
+          </div>
+          <div class="stat-card success">
+            <div class="stat-num">{{ importResult.successCount }}</div>
+            <div class="stat-label">成功</div>
+          </div>
+          <div class="stat-card fail">
+            <div class="stat-num">{{ importResult.failedCount }}</div>
+            <div class="stat-label">失败</div>
+          </div>
+        </div>
+        <el-table
+          v-if="importResult.failed?.length"
+          :data="importResult.failed"
+          size="small"
+          border
+          stripe
+          max-height="240"
+          class="fail-table"
+        >
           <el-table-column prop="row" label="行号" width="70" />
           <el-table-column prop="roomNo" label="房号" width="100" />
-          <el-table-column prop="reason" label="失败原因" min-width="200" show-overflow-tooltip />
+          <el-table-column prop="reason" label="失败原因" min-width="220" show-overflow-tooltip />
         </el-table>
       </div>
+
       <template #footer>
+        <el-button @click="downloadTemplate">下载模板</el-button>
         <el-button @click="importVisible = false">关闭</el-button>
         <el-button type="primary" :loading="importing" :disabled="!importRows.length" @click="submitImport">
-          开始导入（{{ importRows.length }} 行）
+          开始导入{{ importRows.length ? `（${importRows.length} 行）` : '' }}
         </el-button>
       </template>
     </el-dialog>
@@ -175,7 +231,8 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, type UploadFile } from 'element-plus';
+import { Document, UploadFilled } from '@element-plus/icons-vue';
 import * as XLSX from 'xlsx';
 import {
   HOUSE_STATUS_LABELS,
@@ -185,6 +242,7 @@ import {
   RESIDENT_TYPE_LABELS,
   ResidentType,
 } from '@pms/shared';
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 import { http } from '@/api/request';
 import { useAuthStore } from '@/stores/auth';
 import { useCurrentProject } from '@/composables/useCurrentProject';
@@ -218,7 +276,7 @@ const propertyOptions = [
 const list = ref<Record<string, unknown>[]>([]);
 const total = ref(0);
 const page = ref(1);
-const pageSize = 20;
+const pageSize = ref(DEFAULT_PAGE_SIZE);
 const loading = ref(false);
 const query = reactive({
   roomNo: '',
@@ -239,7 +297,7 @@ const importResult = ref<{
   failedCount: number;
   failed: { row: number; roomNo?: string; reason: string }[];
 } | null>(null);
-const fileInput = ref<HTMLInputElement>();
+const importFileName = ref('');
 
 const TEMPLATE_HEADERS = [
   '项目编号',
@@ -252,6 +310,8 @@ const TEMPLATE_HEADERS = [
   '房屋面积',
   '物业费起始日期',
   '已缴月数',
+  '交房时间',
+  '装修押金余额',
   '房屋状态',
   '住户类型',
   '合同日期',
@@ -280,7 +340,7 @@ async function load() {
         ...query,
         projectId: currentProjectId.value ?? undefined,
         page: page.value,
-        pageSize,
+        pageSize: pageSize.value,
       },
     });
     list.value = data.list;
@@ -288,6 +348,11 @@ async function load() {
   } finally {
     loading.value = false;
   }
+}
+
+function onPageSizeChange() {
+  page.value = 1;
+  void load();
 }
 
 function openCreate() {
@@ -315,9 +380,11 @@ function downloadTemplate() {
       '',
       '住房',
       98.5,
-      '2017-01-01',
-      96,
-      '入住',
+      '2023-01-01',
+      24,
+      '2022-12-20',
+      2000,
+      '未装修',
       '业主',
       '2016-12-15',
       '',
@@ -333,10 +400,12 @@ function downloadTemplate() {
       60,
       '2018-06-01',
       24,
-      '入住',
+      '2018-05-15',
+      0,
+      '已装修',
       '业主',
       '',
-      '',
+      '2019-03-01',
     ],
   ];
   const sheet = XLSX.utils.aoa_to_sheet(sample);
@@ -346,11 +415,13 @@ function downloadTemplate() {
     ['1. 必填：房号、姓名、手机号、房屋面积、物业费起始日期（身份证号可选）'],
     ['2. 项目：可填「项目编号」或「项目名称」；都空则使用导入弹窗中的默认项目'],
     ['3. 房屋性质：住房 / 门面一楼（面积×2）/ 门面二楼（面积×0.7）；也可填「一楼」「二楼」'],
-    ['4. 物业费起始日期：建议 YYYY-MM-DD；也可填 YYYY-MM'],
+    ['4. 物业费起始日期：建议 YYYY-MM-DD（按日历日，不会因时区偏到前一天）；也可填 YYYY-MM'],
     ['5. 已缴月数：期初已缴清的月份数（从起始月起连续已缴），用于系统启用前的历史缴费'],
-    ['6. 房屋状态：未交房 / 未装修 / 已装修'],
-    ['7. 住户类型：业主 / 租户'],
-    ['8. 请删除示例行后再导入正式数据；单次建议不超过 2000 行'],
+    ['6. 交房时间：期初已交房客户请填写；填写后房屋状态不会再显示为「未交房」'],
+    ['7. 装修押金余额：单位元，填写尚未抵扣的剩余装修押金；与交房收取的押金统一在「押金统计」查询'],
+    ['8. 房屋状态：未交房 / 未装修 / 已装修；有装修日期或完成装修报备后系统记为已装修'],
+    ['9. 住户类型：业主 / 租户'],
+    ['10. 请删除示例行后再导入正式数据；单次建议不超过 2000 行'],
   ]);
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, '客户导入');
@@ -361,15 +432,20 @@ function downloadTemplate() {
 
 function openImport() {
   if (!requireProjectId()) return;
-  importRows.value = [];
-  importResult.value = null;
+  clearImportFile();
   importVisible.value = true;
-  if (fileInput.value) fileInput.value.value = '';
 }
 
-function onImportFile(ev: Event) {
-  const file = (ev.target as HTMLInputElement).files?.[0];
+function clearImportFile() {
+  importRows.value = [];
+  importResult.value = null;
+  importFileName.value = '';
+}
+
+function onUploadChange(uploadFile: UploadFile) {
+  const file = uploadFile.raw;
   if (!file) return;
+  importFileName.value = file.name;
   const reader = new FileReader();
   reader.onload = () => {
     try {
@@ -384,7 +460,7 @@ function onImportFile(ev: Event) {
       ElMessage.success(`已读取 ${importRows.value.length} 行，请点击开始导入`);
     } catch {
       ElMessage.error('无法解析 Excel，请使用下载的模板');
-      importRows.value = [];
+      clearImportFile();
     }
   };
   reader.readAsArrayBuffer(file);
@@ -475,7 +551,80 @@ onMounted(async () => {
 <style scoped>
 .card-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.import-tip { margin: 0 0 12px; font-size: 13px; color: var(--el-text-color-secondary); line-height: 1.5; }
-.import-result { margin-top: 12px; font-size: 13px; }
-.import-project-hint { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
+
+.import-tip-alert { margin-bottom: 16px; }
+.import-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
+}
+.meta-item { display: flex; align-items: center; gap: 8px; }
+.meta-label { font-size: 13px; color: var(--el-text-color-secondary); }
+
+.import-uploader :deep(.el-upload) { width: 100%; }
+.import-uploader :deep(.el-upload-dragger) {
+  width: 100%;
+  padding: 28px 16px;
+  border-radius: 10px;
+  border: 1px dashed var(--el-border-color);
+  background: linear-gradient(180deg, var(--el-fill-color-blank) 0%, var(--el-fill-color-lighter) 100%);
+  transition: border-color 0.2s, background 0.2s;
+}
+.import-uploader :deep(.el-upload-dragger:hover) {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+.upload-inner { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.upload-icon { color: var(--el-color-primary); }
+.upload-title { font-size: 14px; color: var(--el-text-color-regular); }
+.upload-title em { font-style: normal; color: var(--el-color-primary); font-weight: 600; }
+.upload-sub { font-size: 12px; color: var(--el-text-color-secondary); }
+
+.file-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--el-color-success-light-9);
+  border: 1px solid var(--el-color-success-light-5);
+  font-size: 13px;
+}
+.file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--el-text-color-primary);
+}
+
+.import-result { margin-top: 16px; }
+.result-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.stat-card {
+  text-align: center;
+  padding: 12px 8px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+}
+.stat-num { font-size: 22px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.stat-label { margin-top: 4px; font-size: 12px; color: var(--el-text-color-secondary); }
+.stat-card.total .stat-num { color: var(--el-text-color-primary); }
+.stat-card.success .stat-num { color: var(--el-color-success); }
+.stat-card.success { background: var(--el-color-success-light-9); }
+.stat-card.fail .stat-num { color: var(--el-color-danger); }
+.stat-card.fail { background: var(--el-color-danger-light-9); }
+.fail-table { width: 100%; }
 </style>

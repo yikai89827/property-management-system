@@ -7,8 +7,8 @@
       住房：物业费按住房单价；装修管理费面积×90×0.02。门面一楼物业费面积×2、二楼×0.7；门面装修管理费面积×0.01×90；垃圾清运面积×2.5（共用）。
     </p>
     <el-table :data="paramRows" border>
-      <el-table-column prop="label" label="参数项" />
-      <el-table-column label="当前值" width="160">
+      <el-table-column prop="label" label="参数项" sortable />
+      <el-table-column prop="display" label="当前值" width="160" sortable>
         <template #default="{ row }">{{ row.display }}</template>
       </el-table-column>
       <el-table-column label="新值" width="200">
@@ -37,9 +37,9 @@
       <el-col :span="12">
         <h4>费用类别（其他缴费筛选项）</h4>
         <el-table :data="categories" border size="small">
-          <el-table-column prop="code" label="编码" width="150" />
-          <el-table-column prop="name" label="名称" />
-          <el-table-column label="状态" width="80">
+          <el-table-column prop="code" label="编码" width="150" sortable />
+          <el-table-column prop="name" label="名称" sortable />
+          <el-table-column prop="enabled" label="状态" width="80" sortable>
             <template #default="{ row }">
               <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
             </template>
@@ -67,9 +67,9 @@
       <el-col :span="12">
         <h4>收款方式</h4>
         <el-table :data="methods" border size="small">
-          <el-table-column prop="code" label="编码" width="150" />
-          <el-table-column prop="name" label="名称" />
-          <el-table-column label="状态" width="80">
+          <el-table-column prop="code" label="编码" width="150" sortable />
+          <el-table-column prop="name" label="名称" sortable />
+          <el-table-column prop="enabled" label="状态" width="80" sortable>
             <template #default="{ row }">
               <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
             </template>

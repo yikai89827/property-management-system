@@ -20,24 +20,24 @@
       </el-form-item>
     </el-form>
     <el-table :data="list" v-loading="loading" border>
-      <el-table-column prop="orderNo" label="单据编号" width="170" />
-      <el-table-column prop="projectName" label="项目名称" />
-      <el-table-column prop="customerName" label="姓名" width="90" />
-      <el-table-column prop="roomNo" label="房号" width="90" />
-      <el-table-column label="类型" width="100">
+      <el-table-column prop="orderNo" label="单据编号" width="170" sortable />
+      <el-table-column prop="projectName" label="项目名称" sortable />
+      <el-table-column prop="customerName" label="姓名" width="90" sortable />
+      <el-table-column prop="roomNo" label="房号" width="90" sortable />
+      <el-table-column prop="chargeType" label="类型" width="100" sortable>
         <template #default="{ row }">{{ typeLabels[row.chargeType] ?? row.chargeType }}</template>
       </el-table-column>
-      <el-table-column label="应交（元）" width="110" align="right">
+      <el-table-column prop="receivableAmount" label="应交（元）" width="110" align="right" sortable>
         <template #default="{ row }">{{ (row.receivableAmount / 100).toFixed(2) }}</template>
       </el-table-column>
-      <el-table-column label="优惠（元）" width="100" align="right">
+      <el-table-column prop="discountAmount" label="优惠（元）" width="100" align="right" sortable>
         <template #default="{ row }">{{ (row.discountAmount / 100).toFixed(2) }}</template>
       </el-table-column>
-      <el-table-column label="实收（元）" width="110" align="right">
+      <el-table-column prop="receivedAmount" label="实收（元）" width="110" align="right" sortable>
         <template #default="{ row }">{{ (row.receivedAmount / 100).toFixed(2) }}</template>
       </el-table-column>
-      <el-table-column prop="payeeName" label="收款人" width="100" />
-      <el-table-column label="收款日期" width="170">
+      <el-table-column prop="payeeName" label="收款人" width="100" sortable />
+      <el-table-column prop="paidAt" label="收款日期" width="170" sortable>
         <template #default="{ row }">{{ formatDateTime(row.paidAt) }}</template>
       </el-table-column>
       <el-table-column label="操作" width="80">
@@ -48,35 +48,37 @@
     </el-table>
     <el-pagination
       v-model:current-page="page"
-      :page-size="pageSize"
+      v-model:page-size="pageSize"
+      :page-sizes="[...PAGE_SIZE_OPTIONS]"
       :total="total"
-      layout="total, prev, pager, next"
-      @current-change="load"
+      :layout="PAGINATION_LAYOUT"
+      background
       style="margin-top: 12px"
+      @current-change="load"
+      @size-change="onPageSizeChange"
     />
 
-    <el-drawer v-model="drawerVisible" title="收款单详情（含开单时刻快照）" size="600">
+    <el-drawer
+      v-model="drawerVisible"
+      size="720"
+      class="receipt-detail-drawer"
+      :with-header="false"
+      destroy-on-close
+    >
+      <div class="drawer-toolbar no-print">
+        <el-button text @click="drawerVisible = false">关闭</el-button>
+      </div>
       <template v-if="detail">
-        <el-descriptions :column="2" border>
-          <el-descriptions-item label="单据编号" :span="2">{{ detail.orderNo }}</el-descriptions-item>
-          <el-descriptions-item label="项目名称">{{ detail.projectName }}</el-descriptions-item>
-          <el-descriptions-item label="房号">{{ detail.roomNo }}</el-descriptions-item>
-        </el-descriptions>
-        <table class="mini">
-          <tr v-for="(i, k) in detail.items" :key="k">
-            <td>{{ i.calcBasis }}</td>
-            <td class="num">{{ (i.amount / 100).toFixed(2) }}</td>
-          </tr>
-        </table>
-        <p class="remark">{{ detail.remark }}</p>
-        <ReceiptPrint :order="detail" :payer="detail.payerSnapshot ?? {}" />
+        <ReceiptPrint :order="detail" :payer="detailPayer" @close="drawerVisible = false" />
       </template>
     </el-drawer>
   </el-card>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { HOUSE_STATUS_LABELS, normalizeHouseStatus } from '@pms/shared';
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 import { http } from '@/api/request';
 import { formatDateTime } from '@/utils/format';
 import ReceiptPreview from './ReceiptPreview.vue';
@@ -87,13 +89,31 @@ const typeLabels: Record<string, string> = { DELIVERY: '交房缴费', PROPERTY:
 const list = ref<Record<string, any>[]>([]);
 const total = ref(0);
 const page = ref(1);
-const pageSize = 20;
+const pageSize = ref(DEFAULT_PAGE_SIZE);
 const loading = ref(false);
 const range = ref<[string, string] | null>(null);
 const chargeType = ref('');
 const roomNo = ref('');
 const drawerVisible = ref(false);
 const detail = ref<Record<string, any> | null>(null);
+
+const detailPayer = computed(() => {
+  const d = detail.value;
+  if (!d) return {};
+  const snap = { ...(d.payerSnapshot ?? {}) };
+  const status = snap.houseStatus ?? d.houseStatus;
+  if (!snap.houseStatusLabel && status) {
+    const normalized = normalizeHouseStatus(status);
+    snap.houseStatusLabel =
+      HOUSE_STATUS_LABELS[normalized] ?? HOUSE_STATUS_LABELS[status as keyof typeof HOUSE_STATUS_LABELS];
+  }
+  snap.houseStatus = status;
+  snap.projectName = snap.projectName ?? d.projectName;
+  snap.customerName = snap.customerName ?? d.customerName;
+  snap.roomNo = snap.roomNo ?? d.roomNo;
+  snap.payee = snap.payee ?? d.payeeName;
+  return snap;
+});
 
 async function load() {
   loading.value = true;
@@ -105,7 +125,7 @@ async function load() {
         chargeType: chargeType.value || undefined,
         roomNo: roomNo.value || undefined,
         page: page.value,
-        pageSize,
+        pageSize: pageSize.value,
       },
     });
     list.value = data.list;
@@ -113,6 +133,11 @@ async function load() {
   } finally {
     loading.value = false;
   }
+}
+
+function onPageSizeChange() {
+  page.value = 1;
+  void load();
 }
 
 async function showDetail(orderNo: string) {
@@ -124,8 +149,16 @@ onMounted(load);
 </script>
 
 <style scoped>
-.mini { width: 100%; border-collapse: collapse; margin-top: 12px; }
-.mini td { border: 1px solid #ebeef5; padding: 8px; font-size: 13px; }
-.num { text-align: right; width: 120px; }
-.remark { color: #909399; font-size: 12px; margin-top: 12px; }
+:deep(.receipt-detail-drawer .el-drawer__body) {
+  overflow: auto;
+  padding-bottom: 24px;
+}
+.drawer-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+@media print {
+  .no-print { display: none !important; }
+}
 </style>

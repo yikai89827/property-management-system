@@ -161,11 +161,14 @@ export class CustomerService {
     contractDate?: string;
     feeStartDate: string;
     decorateDate?: string;
+    deliveryDate?: string;
     houseStatus: HouseStatus;
     residentType?: ResidentType;
     propertyType?: PropertyType;
     /** 期初已缴月数（导入用，写入台账） */
     paidMonths?: number;
+    /** 期初装修押金余额（元），写入 depositBalanceFen */
+    depositBalanceYuan?: number;
     ext?: Record<string, unknown>;
   }) {
     const companyId = this.tenantService.requireCompanyId();
@@ -198,6 +201,10 @@ export class CustomerService {
     const residentType = input.residentType ?? ResidentType.OWNER;
     const propertyType = normalizePropertyType(input.propertyType);
 
+    const depositBalanceFen =
+      input.depositBalanceYuan != null && Number.isFinite(input.depositBalanceYuan)
+        ? Math.max(0, Math.round(Number(input.depositBalanceYuan) * 100))
+        : 0;
     const customer = await this.customerRepo.save(
       this.customerRepo.create({
         companyId,
@@ -215,6 +222,8 @@ export class CustomerService {
         contractDate: input.contractDate,
         feeStartDate: input.feeStartDate,
         decorateDate: input.decorateDate,
+        deliveryDate: input.deliveryDate,
+        depositBalanceFen,
         houseStatus: input.houseStatus,
         ext: extJson ? JSON.stringify(extJson) : undefined,
       }),
@@ -305,10 +314,12 @@ export class CustomerService {
           feeStartDate: mapped.feeStartDate,
           contractDate: mapped.contractDate,
           decorateDate: mapped.decorateDate,
+          deliveryDate: mapped.deliveryDate,
           houseStatus: mapped.houseStatus,
           residentType: mapped.residentType,
           propertyType: mapped.propertyType,
           paidMonths: mapped.paidMonths,
+          depositBalanceYuan: mapped.depositBalanceYuan,
         });
 
         if (input.confirmProfile && created.id) {
@@ -370,7 +381,24 @@ export class CustomerService {
     const paidMonths = Number(get('已缴月数', '期初已缴月数', 'paidMonths') ?? 0);
     const contractDate = this.normalizeImportDate(get('合同日期', '合同签约时间', 'contractDate'), true);
     const decorateDate = this.normalizeImportDate(get('装修日期', '装修时间', 'decorateDate'), true);
-    const houseStatus = this.parseHouseStatus(String(get('房屋状态', 'houseStatus') ?? '未装修'));
+    const deliveryDate = this.normalizeImportDate(get('交房时间', '交房日期', 'deliveryDate'), true);
+    const depositBalanceRaw = get('装修押金余额', '押金余额', 'depositBalance');
+    const depositBalanceYuan =
+      depositBalanceRaw === undefined || depositBalanceRaw === null || String(depositBalanceRaw).trim() === ''
+        ? undefined
+        : Number(depositBalanceRaw);
+    if (depositBalanceYuan != null && (!Number.isFinite(depositBalanceYuan) || depositBalanceYuan < 0)) {
+      throw new Error('装修押金余额须为 ≥0 的数字（元）');
+    }
+
+    const statusRaw = get('房屋状态', 'houseStatus');
+    let houseStatus = this.parseHouseStatus(String(statusRaw ?? (decorateDate ? '已装修' : deliveryDate ? '未装修' : '未装修')));
+    // 有装修日期 → 已装修；有交房无装修 → 至少未装修
+    if (decorateDate) houseStatus = HouseStatus.DECORATED;
+    else if (deliveryDate && normalizeHouseStatus(houseStatus) === HouseStatus.UNDELIVERED) {
+      houseStatus = HouseStatus.UNDECORATED;
+    }
+
     const residentType = this.parseResidentType(String(get('住户类型', '身份', 'residentType') ?? '业主'));
     const propertyType = this.parsePropertyType(String(get('房屋性质', '物业类型', 'propertyType') ?? '住房'));
 
@@ -393,28 +421,44 @@ export class CustomerService {
       paidMonths: Math.floor(paidMonths),
       contractDate,
       decorateDate,
+      deliveryDate,
+      depositBalanceYuan,
       houseStatus,
       residentType,
       propertyType,
     };
   }
 
+  /** 导入日期统一为 YYYY-MM-DD（按日历日，避免 UTC 偏移成前一天） */
   private normalizeImportDate(v: unknown, optional = false): string | undefined {
     if (v === undefined || v === null || String(v).trim() === '') {
       if (optional) return undefined;
       throw new Error('日期不能为空');
     }
+    if (v instanceof Date && !Number.isNaN(v.getTime())) {
+      const y = v.getFullYear();
+      const m = String(v.getMonth() + 1).padStart(2, '0');
+      const d = String(v.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
     if (typeof v === 'number' && Number.isFinite(v)) {
-      // Excel 序列日
-      const epoch = new Date(Date.UTC(1899, 11, 30));
-      const d = new Date(epoch.getTime() + v * 86400000);
-      return d.toISOString().slice(0, 10);
+      // Excel 序列日（按 UTC 日历部件取日，避免再二次时区偏移）
+      const epoch = Date.UTC(1899, 11, 30);
+      const d = new Date(epoch + Math.round(v) * 86400000);
+      const y = d.getUTCFullYear();
+      const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(d.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
     }
     const s = String(v).trim().replace(/\//g, '-');
-    if (/^\d{4}-\d{2}$/.test(s)) return `${s}-01`;
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-    const parsed = new Date(s);
-    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+    // 2023-1-1 / 2023-01-01 / 带时间的 ISO
+    const mdy = s.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?(?:[T\s].*)?$/);
+    if (mdy) {
+      const y = mdy[1];
+      const m = mdy[2].padStart(2, '0');
+      const d = (mdy[3] ?? '01').padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
     throw new Error(`无法识别的日期：${s}`);
   }
 
@@ -739,9 +783,15 @@ export class CustomerService {
       }),
     );
     customer.decorateDate = input.startDate;
-    // 装修报备后：未装修 → 已装修（未交房须先交房缴费）
+    // 完成装修报备后房屋状态即为已装修（期初/业务口径）
     const before = normalizeHouseStatus(customer.houseStatus);
-    if (before === HouseStatus.UNDECORATED) {
+    if (before !== HouseStatus.DECORATED) {
+      if (before === HouseStatus.UNDELIVERED) {
+        throw new BusinessException(
+          ErrorCodes.VALIDATION_FAILED,
+          '未交房不可直接装修报备；请先完成交房缴费或在档案中填写交房时间',
+        );
+      }
       const from = customer.houseStatus;
       customer.houseStatus = HouseStatus.DECORATED;
       await this.changeLogRepo.save(
@@ -1087,6 +1137,8 @@ export class CustomerService {
       residentType: c.residentType ?? ResidentType.OWNER,
       propertyType: normalizePropertyType(c.propertyType),
       idCardMasked: this.maskIdCardSafe(c.idCardEncrypted),
+      deliveryDate: c.deliveryDate ?? null,
+      depositBalanceFen: c.depositBalanceFen ?? 0,
     };
   }
 
@@ -1109,6 +1161,7 @@ export class CustomerService {
       feeStartDate: c.feeStartDate,
       decorateDate: c.decorateDate,
       deliveryDate: c.deliveryDate,
+      depositBalanceFen: c.depositBalanceFen ?? 0,
       profileConfirmedAt: c.profileConfirmedAt ?? null,
       profileUnlockUntil: c.profileUnlockUntil ?? null,
       profileLocked: locked,

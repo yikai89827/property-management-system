@@ -68,17 +68,17 @@
       <div v-show="hasProject" ref="projectRef" class="chart chart-sm" />
       <el-empty v-if="!loading && !hasProject" description="暂无项目收费" :image-size="64" />
       <el-table v-if="byProject.length" :data="byProject" size="small" border style="margin-top: 12px">
-        <el-table-column prop="projectName" label="项目" min-width="140" />
-        <el-table-column label="实收" align="right" width="120">
+        <el-table-column prop="projectName" label="项目" min-width="140" sortable />
+        <el-table-column prop="receivedAmount" label="实收" align="right" width="120" sortable>
           <template #default="{ row }">{{ yuan(row.receivedAmount) }}</template>
         </el-table-column>
-        <el-table-column label="应收" align="right" width="120">
+        <el-table-column prop="receivableAmount" label="应收" align="right" width="120" sortable>
           <template #default="{ row }">{{ yuan(row.receivableAmount) }}</template>
         </el-table-column>
-        <el-table-column label="优惠" align="right" width="110">
+        <el-table-column prop="discountAmount" label="优惠" align="right" width="110" sortable>
           <template #default="{ row }">{{ yuan(row.discountAmount) }}</template>
         </el-table-column>
-        <el-table-column prop="orderCount" label="笔数" width="80" align="right" />
+        <el-table-column prop="orderCount" label="笔数" width="80" align="right" sortable />
       </el-table>
     </el-card>
 
@@ -87,11 +87,11 @@
         <el-card shadow="never">
           <template #header>分类汇总表</template>
           <el-table v-if="byCategory.length" :data="byCategory" size="small" border max-height="360">
-            <el-table-column prop="categoryLabel" label="费用类别" min-width="120" />
-            <el-table-column label="实收" align="right" width="110">
+            <el-table-column prop="categoryLabel" label="费用类别" min-width="120" sortable />
+            <el-table-column prop="receivedAmount" label="实收" align="right" width="110" sortable>
               <template #default="{ row }">{{ yuan(row.receivedAmount) }}</template>
             </el-table-column>
-            <el-table-column prop="orderCount" label="笔数" width="70" align="right" />
+            <el-table-column prop="orderCount" label="笔数" width="70" align="right" sortable />
           </el-table>
           <el-empty v-else description="暂无分类" :image-size="56" />
         </el-card>
@@ -105,14 +105,14 @@
             </div>
           </template>
           <el-table v-if="details.length" :data="details" size="small" border max-height="360">
-            <el-table-column prop="createdAt" label="时间" width="160">
+            <el-table-column prop="createdAt" label="时间" width="160" sortable>
               <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
             </el-table-column>
-            <el-table-column prop="projectName" label="项目" min-width="100" show-overflow-tooltip />
-            <el-table-column prop="roomNo" label="房号" width="80" />
-            <el-table-column prop="customerName" label="业主" width="90" show-overflow-tooltip />
-            <el-table-column prop="chargeTypeLabel" label="类型" width="100" />
-            <el-table-column label="实收" align="right" width="100">
+            <el-table-column prop="projectName" label="项目" min-width="100" show-overflow-tooltip sortable />
+            <el-table-column prop="roomNo" label="房号" width="80" sortable />
+            <el-table-column prop="customerName" label="业主" width="90" show-overflow-tooltip sortable />
+            <el-table-column prop="chargeTypeLabel" label="类型" width="100" sortable />
+            <el-table-column prop="receivedAmount" label="实收" align="right" width="100" sortable>
               <template #default="{ row }">{{ yuan(row.receivedAmount) }}</template>
             </el-table-column>
           </el-table>

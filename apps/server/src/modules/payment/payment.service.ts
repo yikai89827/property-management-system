@@ -73,38 +73,82 @@ export class PaymentService {
     private readonly notificationService: NotificationService,
   ) {}
 
-  /** 收款记录列表（pending 待确认筛选） */
-  async listRecords(companyId: number, status?: ReceiptStatus | PaymentStatus, page = 1, pageSize = 20) {
+  /** 收款记录列表（支持状态 / 项目 / 房号 / 单号 / 业主 / 方式 / 时间筛选） */
+  async listRecords(
+    companyId: number,
+    query: {
+      status?: PaymentStatus | string;
+      projectId?: number;
+      roomNo?: string;
+      orderNo?: string;
+      customerName?: string;
+      methodCode?: string;
+      startTime?: string;
+      endTime?: string;
+      page?: number;
+      pageSize?: number;
+    } = {},
+  ) {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 20;
     const qb = this.paymentRepo
       .createQueryBuilder('p')
       .leftJoin(ReceiptOrderEntity, 'r', 'r.id = p.receiptOrderId')
       .where('p.companyId = :companyId', { companyId })
-      .orderBy('p.createdAt', 'DESC')
+      .orderBy('p.paidAt', 'DESC')
+      .addOrderBy('p.id', 'DESC')
       .skip((page - 1) * pageSize)
       .take(pageSize);
-    if (status) qb.andWhere('p.status = :status', { status });
+    if (query.status) qb.andWhere('p.status = :status', { status: query.status });
+    if (query.projectId) qb.andWhere('r.projectId = :projectId', { projectId: query.projectId });
+    if (query.orderNo?.trim()) {
+      qb.andWhere('r.orderNo LIKE :orderNo', { orderNo: `%${query.orderNo.trim()}%` });
+    }
+    if (query.methodCode) qb.andWhere('p.methodCode = :methodCode', { methodCode: query.methodCode });
+    if (query.startTime) qb.andWhere('p.paidAt >= :startTime', { startTime: query.startTime });
+    if (query.endTime) {
+      const end = query.endTime.length <= 10 ? `${query.endTime} 23:59:59` : query.endTime;
+      qb.andWhere('p.paidAt <= :endTime', { endTime: end });
+    }
+    if (query.roomNo?.trim()) {
+      qb.andWhere(
+        `(JSON_EXTRACT(r.snapshotJson, '$.roomNo') LIKE :roomNo OR JSON_EXTRACT(r.payerSnapshot, '$.roomNo') LIKE :roomNo)`,
+        { roomNo: `%${query.roomNo.trim()}%` },
+      );
+    }
+    if (query.customerName?.trim()) {
+      qb.andWhere(
+        `(JSON_EXTRACT(r.snapshotJson, '$.customerName') LIKE :customerName OR JSON_EXTRACT(r.payerSnapshot, '$.customerName') LIKE :customerName)`,
+        { customerName: `%${query.customerName.trim()}%` },
+      );
+    }
+
     const [records, total] = await qb.getManyAndCount();
     const orderIds = records.map((r) => r.receiptOrderId);
-    const orders = orderIds.length > 0
-      ? await this.receiptRepo.find({ where: { id: In(orderIds) } })
-      : [];
+    const orders =
+      orderIds.length > 0 ? await this.receiptRepo.find({ where: { id: In(orderIds) } }) : [];
     const orderMap = new Map(orders.map((o) => [o.id, o]));
     return {
       list: records.map((p) => {
         const order = orderMap.get(p.receiptOrderId);
+        const snapshot = order ? JSON.parse(order.snapshotJson || '{}') : {};
+        const payer = order ? JSON.parse(order.payerSnapshot || '{}') : {};
         return {
           id: p.id,
           receiptOrderId: p.receiptOrderId,
+          projectId: order?.projectId,
+          projectName: snapshot.projectName ?? payer.projectName ?? '',
           orderNo: order?.orderNo,
           amount: p.amount,
           methodCode: p.methodCode,
           channelType: p.channelType,
           channelTradeNo: p.channelTradeNo,
           status: p.status,
-          paidAt: p.paidAt,
+          paidAt: p.paidAt ?? order?.paidAt,
+          payeeName: order?.payeeName ?? payer.payee ?? '',
           receiptStatus: order?.status,
-          customerName: order ? (JSON.parse(order.payerSnapshot || '{}').customerName ?? '') : '',
-          roomNo: order ? (JSON.parse(order.snapshotJson || '{}').roomNo ?? '') : '',
+          customerName: payer.customerName ?? snapshot.customerName ?? '',
+          roomNo: payer.roomNo ?? snapshot.roomNo ?? '',
         };
       }),
       total,

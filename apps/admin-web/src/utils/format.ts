@@ -43,6 +43,94 @@ export function formatDate(value?: string | null): string {
   return String(value).trim().slice(0, 10);
 }
 
+const CN_DIGITS = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖'];
+const CN_INT_UNITS = ['', '拾', '佰', '仟'];
+const CN_SEC_UNITS = ['', '万', '亿', '兆'];
+
+/** 金额（分）→ 人民币大写，如 470800 → 人民币肆仟柒佰零捌元整 */
+export function amountFenToChineseUpper(fen?: number | null): string {
+  if (fen == null || Number.isNaN(Number(fen))) return '—';
+  let n = Math.round(Number(fen));
+  if (n < 0) return `负${amountFenToChineseUpper(-n).replace(/^人民币/, '')}`;
+  if (n === 0) return '人民币零元整';
+
+  const yuan = Math.floor(n / 100);
+  const jiao = Math.floor((n % 100) / 10);
+  const fenPart = n % 10;
+
+  const sectionToChinese = (section: number): string => {
+    let str = '';
+    let zero = false;
+    for (let i = 0; i < 4 && section > 0; i++) {
+      const d = section % 10;
+      if (d === 0) {
+        if (!zero) {
+          zero = true;
+          str = CN_DIGITS[0] + str;
+        }
+      } else {
+        zero = false;
+        str = CN_DIGITS[d] + CN_INT_UNITS[i] + str;
+      }
+      section = Math.floor(section / 10);
+    }
+    return str.replace(/零+$/, '');
+  };
+
+  let intStr = '';
+  if (yuan === 0) {
+    intStr = '';
+  } else {
+    let rest = yuan;
+    let secIdx = 0;
+    let needZero = false;
+    while (rest > 0) {
+      const section = rest % 10000;
+      if (section === 0) {
+        if (intStr && !needZero) {
+          needZero = true;
+        }
+      } else {
+        const part = sectionToChinese(section) + CN_SEC_UNITS[secIdx];
+        intStr = (needZero ? CN_DIGITS[0] : '') + part + intStr;
+        needZero = false;
+      }
+      // 万位后若下一段不足 1000 需补零，由下一轮 section 处理
+      if (section < 1000 && section > 0 && rest >= 10000) {
+        needZero = true;
+      }
+      rest = Math.floor(rest / 10000);
+      secIdx += 1;
+    }
+    intStr = intStr.replace(/零+/g, '零').replace(/^零/, '').replace(/零$/, '');
+  }
+
+  let result = '人民币';
+  if (yuan > 0) {
+    result += `${intStr}元`;
+  } else {
+    result += '';
+  }
+
+  if (jiao === 0 && fenPart === 0) {
+    result += yuan > 0 ? '整' : '零元整';
+  } else {
+    if (yuan > 0 && jiao === 0) result += '零';
+    if (jiao > 0) result += `${CN_DIGITS[jiao]}角`;
+    if (fenPart > 0) result += `${CN_DIGITS[fenPart]}分`;
+    else if (jiao > 0) result += '';
+  }
+
+  // 仅有角分、无元
+  if (yuan === 0 && (jiao > 0 || fenPart > 0)) {
+    result = '人民币';
+    if (jiao > 0) result += `${CN_DIGITS[jiao]}角`;
+    if (fenPart > 0) result += `${CN_DIGITS[fenPart]}分`;
+  }
+
+  return result;
+}
+
 /** 客户变更字段英文码 → 中文 */
 export const CUSTOMER_FIELD_LABELS: Record<string, string> = {
   name: '姓名',

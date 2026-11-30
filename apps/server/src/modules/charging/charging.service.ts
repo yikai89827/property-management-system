@@ -1,20 +1,23 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+import { ConfigService } from '@nestjs/config';
 import {
   ChargeType,
   DiscountType,
   ErrorCodes,
+  evaluateVacantDiscount,
   FeeItemCode,
   HOUSE_STATUS_LABELS,
   HouseStatus,
-  isVacantDiscountEligible,
   LedgerStatus,
   normalizeHouseStatus,
+  parseVacantDiscountPolicy,
   PaymentStatus,
   ReceiptStatus,
   RECEIPT_DELIVERY_PROPERTY_REMARK,
   RECEIPT_FIXED_REMARK,
+  VacantDiscountPolicy,
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { TenantService } from '../../common/tenant/tenant.service';
@@ -59,27 +62,52 @@ export class ChargingService {
     private readonly sequenceService: SequenceService,
     private readonly tenantService: TenantService,
     private readonly customerService: CustomerService,
+    private readonly configService: ConfigService,
   ) {}
 
-  /** 空置房优惠：未交房/未装修可享；已装修不可 */
-  private assertVacantDiscountAllowed(customer: CustomerEntity, discountType?: DiscountType) {
+  private vacantPolicy(): VacantDiscountPolicy {
+    return parseVacantDiscountPolicy(this.configService.get<string>('vacantDiscountPolicy'));
+  }
+
+  /** 空置房优惠：策略可配置（HOUSE_STATUS / BY_MONTH / BY_YEAR） */
+  private assertVacantDiscountAllowed(
+    customer: CustomerEntity,
+    discountType?: DiscountType,
+    range?: { startMonth: string; months: number },
+  ) {
     if (discountType !== DiscountType.VACANT) return;
-    if (!isVacantDiscountEligible(customer.houseStatus)) {
-      throw new BusinessException(
-        ErrorCodes.VALIDATION_FAILED,
-        '空置房优惠仅适用于未装修房屋；装修报备后房屋为已装修，不可再享空置优惠',
-      );
+    const result = evaluateVacantDiscount({
+      policy: this.vacantPolicy(),
+      houseStatus: customer.houseStatus,
+      decorateDate: customer.decorateDate,
+      startMonth: range?.startMonth ?? FeeCalculationService.monthOf(new Date().toISOString()),
+      months: range?.months ?? 1,
+    });
+    if (!result.allowed) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, result.reason ?? '不可享受空置房优惠');
     }
   }
 
-  /** 未装修报备不可押金抵扣 */
-  private async assertDepositDeductAllowed(companyId: number, customerId: number, depositDeduct?: number) {
+  /** 押金抵扣：须装修报备，且不超过押金余额（交房当场收取时可把本笔押金计入可用） */
+  private async assertDepositDeductAllowed(
+    companyId: number,
+    customer: CustomerEntity,
+    depositDeduct?: number,
+    extraAvailableFen = 0,
+  ) {
     if (!depositDeduct || depositDeduct <= 0) return;
-    const ok = await this.customerService.hasActiveDecorateFiling(companyId, customerId);
+    const ok = await this.customerService.hasActiveDecorateFiling(companyId, customer.id);
     if (!ok) {
       throw new BusinessException(
         ErrorCodes.VALIDATION_FAILED,
         '未进行装修报备不可押金抵扣；请先在客户档案中登记装修报备',
+      );
+    }
+    const balance = (customer.depositBalanceFen ?? 0) + extraAvailableFen;
+    if (depositDeduct > balance) {
+      throw new BusinessException(
+        ErrorCodes.DEDUCT_EXCEED_LIMIT,
+        `押金抵扣超出剩余押金（剩余 ${(balance / 100).toFixed(2)} 元）`,
       );
     }
   }
@@ -107,7 +135,6 @@ export class ChargingService {
       const project = await manager.findOne(ProjectEntity, { where: { id: input.projectId, companyId } });
       if (!project) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目不存在');
       this.assertVacantDiscountAllowed(customer, input.discountType);
-      await this.assertDepositDeductAllowed(companyId, customer.id, input.depositDeduct);
 
       // ①a 复查押金/装修管理费/垃圾清运费未缴（重复拦截）
       const existingDelivery = await manager.findOne(ReceiptOrderEntity, {
@@ -132,6 +159,8 @@ export class ChargingService {
         customer.feeStartDate,
       );
       const receivable = items.reduce((s, i) => s + i.amount, 0);
+      const depositCollected =
+        items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION)?.amount ?? 0;
 
       // ②a 校验优惠 + 押金抵扣 ≤ 应交；实收 ≥ 0
       const discountAmount = input.discountAmount ?? 0;
@@ -142,6 +171,7 @@ export class ChargingService {
       if (depositDeduct > receivable - discountAmount) {
         throw new BusinessException(ErrorCodes.DEDUCT_EXCEED_LIMIT, '抵扣金额超出可抵扣上限');
       }
+      await this.assertDepositDeductAllowed(companyId, customer, depositDeduct, depositCollected);
       const received = receivable - discountAmount - depositDeduct;
       if (received < 0) {
         throw new BusinessException(ErrorCodes.RECEIVED_NEGATIVE);
@@ -174,7 +204,8 @@ export class ChargingService {
             projectName: project.name,
             customerName: customer.name,
             roomNo: customer.roomNo,
-            houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS],
+            houseStatus: customer.houseStatus,
+            houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS] ?? '',
             items,
           }),
           status: ReceiptStatus.EFFECTIVE,
@@ -228,9 +259,16 @@ export class ChargingService {
         }),
       );
 
-      // ⑦ 交房完成：未交房 → 未装修
-      customer.deliveryDate = now;
+      // ⑦ 交房完成：未交房 → 未装修；装修押金计入余额
+      customer.deliveryDate = now.slice(0, 10);
       customer.houseStatus = HouseStatus.UNDECORATED;
+      const depositItem = items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION);
+      if (depositItem?.amount) {
+        customer.depositBalanceFen = (customer.depositBalanceFen ?? 0) + depositItem.amount;
+      }
+      if (depositDeduct > 0) {
+        customer.depositBalanceFen = Math.max(0, (customer.depositBalanceFen ?? 0) - depositDeduct);
+      }
       await manager.save(customer);
 
       return {
@@ -241,6 +279,9 @@ export class ChargingService {
         receivedAmount: received,
         items,
         remark: RECEIPT_DELIVERY_PROPERTY_REMARK,
+        paidAt: now,
+        payeeName: (receipt as ReceiptOrderEntity).payeeName,
+        payerSnapshot: JSON.parse((receipt as ReceiptOrderEntity).payerSnapshot || '{}'),
       };
       // ⑧ 审计日志由 @Audit 拦截器在成功后写入
     });
@@ -269,10 +310,13 @@ export class ChargingService {
       if (!customer || customer.deletedAt) throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
       const project = await manager.findOne(ProjectEntity, { where: { id: input.projectId, companyId } });
       if (!project) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目不存在');
-      this.assertVacantDiscountAllowed(customer, input.discountType);
-      await this.assertDepositDeductAllowed(companyId, customer.id, input.depositDeduct);
+      this.assertVacantDiscountAllowed(customer, input.discountType, {
+        startMonth: input.startMonth,
+        months: input.months,
+      });
+      await this.assertDepositDeductAllowed(companyId, customer, input.depositDeduct);
 
-      // 事务内复查剩余应交费月份 > 0
+      // 允许预缴：月数 1～120，仅校验与已缴/预占月段不重叠（可缴到明年）
       const ledgers = await manager.find(PropertyFeeLedgerEntity, { where: { companyId, customerId: customer.id } });
       const ctx = await this.feeCalculationService.resolveParameters(
         companyId,
@@ -282,14 +326,9 @@ export class ChargingService {
       const totalBillableMonths = this.feeCalculationService.totalBillableMonths(customer.feeStartDate);
       const paidMonths = this.feeCalculationService.paidMonths(ledgers);
       const remainingMonths = Math.max(0, totalBillableMonths - paidMonths);
-      if (remainingMonths === 0) {
-        throw new BusinessException(ErrorCodes.PROPERTY_FEE_PAID_OFF, '该客户物业费已缴清');
+      if (!Number.isInteger(input.months) || input.months <= 0 || input.months > 120) {
+        throw new BusinessException(ErrorCodes.CHARGE_MONTHS_INVALID, '续费月数须为 1～120 的整数');
       }
-      // 续费月数为正整数且不超剩余范围
-      if (!Number.isInteger(input.months) || input.months <= 0 || input.months > remainingMonths) {
-        throw new BusinessException(ErrorCodes.CHARGE_MONTHS_INVALID);
-      }
-      // 新月段与既有 pending+effective 月段无重叠
       if (FeeCalculationService.hasOverlap(input.startMonth, input.months, ledgers)) {
         throw new BusinessException(ErrorCodes.FEE_ALREADY_PAID, '所选月段与已缴/预占月段重叠');
       }
@@ -330,6 +369,7 @@ export class ChargingService {
             roomNo: customer.roomNo,
             customerName: customer.name,
             houseAreaFen: customer.houseArea,
+            houseStatus: customer.houseStatus,
           }),
           discountType: input.discountType,
           discountAmount,
@@ -341,7 +381,8 @@ export class ChargingService {
             projectName: project.name,
             customerName: customer.name,
             roomNo: customer.roomNo,
-            houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS],
+            houseStatus: customer.houseStatus,
+            houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS] ?? '',
             orderNo,
             feeStartMonth: input.startMonth,
             feeEndMonth: endMonth,
@@ -406,6 +447,11 @@ export class ChargingService {
         }),
       );
 
+      if (depositDeduct > 0) {
+        customer.depositBalanceFen = Math.max(0, (customer.depositBalanceFen ?? 0) - depositDeduct);
+        await manager.save(customer);
+      }
+
       return {
         orderNo,
         receivableAmount: receivable,
@@ -414,13 +460,16 @@ export class ChargingService {
         receivedAmount: received,
         items: [calcItem],
         remark: RECEIPT_DELIVERY_PROPERTY_REMARK,
+        paidAt: now,
+        payeeName: (receipt as ReceiptOrderEntity).payeeName,
+        payerSnapshot: JSON.parse((receipt as ReceiptOrderEntity).payerSnapshot || '{}'),
         billingInfo: {
           feeStartMonth: input.startMonth,
           feeEndMonth: endMonth,
           months: input.months,
           totalBillableMonths,
           paidMonths: paidMonths + input.months,
-          remainingMonths: remainingMonths - input.months,
+          remainingMonths: Math.max(0, remainingMonths - input.months),
           houseAreaSnapshot: customer.houseArea,
           unitPriceSnapshot: ctx.unitPrice,
         },
@@ -486,6 +535,7 @@ export class ChargingService {
             projectName: project.name,
             roomNo: customer.roomNo,
             customerName: customer.name,
+            houseStatus: customer.houseStatus,
             feeCategoryCode: category.code,
             feeCategoryName: category.name,
           }),
@@ -497,6 +547,8 @@ export class ChargingService {
             projectName: project.name,
             customerName: customer.name,
             roomNo: customer.roomNo,
+            houseStatus: customer.houseStatus,
+            houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS] ?? '',
             feeCategoryName: category.name,
             amount: input.amount,
             discountAmount,
@@ -551,6 +603,9 @@ export class ChargingService {
           },
         ],
         remark: RECEIPT_FIXED_REMARK,
+        paidAt: now,
+        payeeName: (receipt as ReceiptOrderEntity).payeeName,
+        payerSnapshot: JSON.parse((receipt as ReceiptOrderEntity).payerSnapshot || '{}'),
       };
     });
   }
@@ -610,14 +665,24 @@ export class ChargingService {
     if (!receipt) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不存在');
     const items = await this.itemRepo.find({ where: { orderId: receipt.id } });
     const snapshot = JSON.parse(receipt.snapshotJson || '{}');
+    const payerSnapshot = JSON.parse(receipt.payerSnapshot || '{}') as Record<string, unknown>;
     const customer = await this.customerRepo.findOne({ where: { id: receipt.customerId } });
+    const houseStatus =
+      (payerSnapshot.houseStatus as string | undefined) ??
+      snapshot.houseStatus ??
+      customer?.houseStatus;
+    const houseStatusLabel =
+      (payerSnapshot.houseStatusLabel as string | undefined) ||
+      (houseStatus
+        ? HOUSE_STATUS_LABELS[houseStatus as keyof typeof HOUSE_STATUS_LABELS] ?? ''
+        : '');
     return {
       id: receipt.id,
       orderNo: receipt.orderNo,
-      projectName: snapshot.projectName ?? '',
-      customerName: snapshot.customerName ?? customer?.name ?? '',
-      roomNo: snapshot.roomNo ?? customer?.roomNo ?? '',
-      houseStatus: snapshot.houseStatus ?? customer?.houseStatus,
+      projectName: snapshot.projectName ?? payerSnapshot.projectName ?? '',
+      customerName: snapshot.customerName ?? payerSnapshot.customerName ?? customer?.name ?? '',
+      roomNo: snapshot.roomNo ?? payerSnapshot.roomNo ?? customer?.roomNo ?? '',
+      houseStatus,
       chargeType: receipt.chargeType,
       receivableAmount: receipt.receivableAmount,
       discountAmount: receipt.discountAmount,
@@ -633,7 +698,11 @@ export class ChargingService {
         parameterSnapshot: i.parameterSnapshot ? JSON.parse(i.parameterSnapshot) : {},
       })),
       remark: receipt.remark,
-      payerSnapshot: JSON.parse(receipt.payerSnapshot || '{}'),
+      payerSnapshot: {
+        ...payerSnapshot,
+        houseStatus,
+        houseStatusLabel,
+      },
     };
   }
 }

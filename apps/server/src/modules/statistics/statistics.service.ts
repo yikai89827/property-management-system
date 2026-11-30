@@ -274,37 +274,121 @@ export class StatisticsService {
     return { year: y, months, total: this.summarize(orders) };
   }
 
-  /** 分类统计（按收费类别：交房缴费各费用项/物业费/其他缴费各字典类别） */
+  /**
+   * 分类统计：大类（交房缴费 / 物业费续费 / 其他缴费）+ 费用子项明细 + 各大类汇总 + 全部汇总。
+   */
   async category(companyId: number, startTime?: string, endTime?: string, projectIds?: number[]) {
     const orders = await this.effectiveWhere(companyId, startTime, endTime, projectIds).getMany();
-    if (orders.length === 0) return [];
+    if (orders.length === 0) {
+      return { groups: [], summary: this.emptyAmountSummary() };
+    }
     const items = await this.itemRepo
       .createQueryBuilder('i')
       .where('i.orderId IN (:...orderIds)', { orderIds: orders.map((o) => o.id) })
       .getMany();
     const orderMap = new Map(orders.map((o) => [o.id, o]));
-    const byCategory = new Map<string, { receivable: number; received: number; discount: number; count: number }>();
+
+    type Agg = { receivable: number; received: number; discount: number; count: number };
+    const byParent = new Map<string, Map<string, Agg>>();
+
     for (const item of items) {
       const order = orderMap.get(item.orderId);
       if (!order) continue;
-      const category = item.feeCategoryRef
-        ? `OTHER:${item.feeItemCode}`
-        : item.feeItemCode;
-      const entry = byCategory.get(category) ?? { receivable: 0, received: 0, discount: 0, count: 0 };
+      const parent = String(order.chargeType || ChargeType.OTHER);
+      const category = item.feeCategoryRef ? `OTHER:${item.feeItemCode}` : String(item.feeItemCode);
+      if (!byParent.has(parent)) byParent.set(parent, new Map());
+      const childMap = byParent.get(parent)!;
+      const entry = childMap.get(category) ?? { receivable: 0, received: 0, discount: 0, count: 0 };
       entry.receivable += item.amount;
       entry.received += item.amount;
-      entry.discount += order.discountAmount;
+      entry.discount += 0; // 优惠挂在单据级，汇总行单独统计
       entry.count += 1;
-      byCategory.set(category, entry);
+      childMap.set(category, entry);
     }
-    return [...byCategory.entries()].map(([category, v]) => ({
-      category,
-      categoryLabel: this.categoryLabel(category),
-      receivableAmount: v.receivable,
-      receivedAmount: v.received,
-      discountAmount: v.discount,
-      orderCount: v.count,
-    }));
+
+    // 单据级优惠按收费类型归入大类汇总
+    const discountByParent = new Map<string, number>();
+    for (const o of orders) {
+      const parent = String(o.chargeType || ChargeType.OTHER);
+      discountByParent.set(parent, (discountByParent.get(parent) ?? 0) + Number(o.discountAmount || 0));
+    }
+
+    const parentOrder = [ChargeType.DELIVERY, ChargeType.PROPERTY, ChargeType.OTHER];
+    const groups: {
+      parentCode: string;
+      parentLabel: string;
+      children: {
+        category: string;
+        categoryLabel: string;
+        receivableAmount: number;
+        receivedAmount: number;
+        discountAmount: number;
+        orderCount: number;
+      }[];
+      summary: { receivableAmount: number; receivedAmount: number; discountAmount: number; orderCount: number };
+    }[] = parentOrder
+      .filter((p) => byParent.has(p) || (discountByParent.get(p) ?? 0) > 0)
+      .map((parent) => {
+        const childMap = byParent.get(parent) ?? new Map();
+        const children = [...childMap.entries()]
+          .map(([category, v]) => ({
+            category,
+            categoryLabel: this.categoryLabel(category),
+            receivableAmount: v.receivable,
+            receivedAmount: v.received,
+            discountAmount: 0,
+            orderCount: v.count,
+          }))
+          .sort((a, b) => a.categoryLabel.localeCompare(b.categoryLabel, 'zh-CN'));
+        const summary = {
+          receivableAmount: children.reduce((s, c) => s + c.receivableAmount, 0),
+          receivedAmount: children.reduce((s, c) => s + c.receivedAmount, 0),
+          discountAmount: discountByParent.get(parent) ?? 0,
+          orderCount: orders.filter((o) => String(o.chargeType || ChargeType.OTHER) === parent).length,
+        };
+        return {
+          parentCode: parent,
+          parentLabel: CHARGE_TYPE_LABELS[parent] ?? parent,
+          children,
+          summary,
+        };
+      });
+
+    // 未落入三态的零散类型
+    for (const [parent, childMap] of byParent.entries()) {
+      if (parentOrder.includes(parent as ChargeType)) continue;
+      const children = [...childMap.entries()].map(([category, v]) => ({
+        category,
+        categoryLabel: this.categoryLabel(category),
+        receivableAmount: v.receivable,
+        receivedAmount: v.received,
+        discountAmount: 0,
+        orderCount: v.count,
+      }));
+      groups.push({
+        parentCode: parent,
+        parentLabel: CHARGE_TYPE_LABELS[parent as ChargeType] ?? parent,
+        children,
+        summary: {
+          receivableAmount: children.reduce((s, c) => s + c.receivableAmount, 0),
+          receivedAmount: children.reduce((s, c) => s + c.receivedAmount, 0),
+          discountAmount: discountByParent.get(parent) ?? 0,
+          orderCount: orders.filter((o) => String(o.chargeType || ChargeType.OTHER) === parent).length,
+        },
+      });
+    }
+
+    const summary = {
+      receivableAmount: groups.reduce((s, g) => s + g.summary.receivableAmount, 0),
+      receivedAmount: groups.reduce((s, g) => s + g.summary.receivedAmount, 0),
+      discountAmount: groups.reduce((s, g) => s + g.summary.discountAmount, 0),
+      orderCount: orders.length,
+    };
+    return { groups, summary };
+  }
+
+  private emptyAmountSummary() {
+    return { receivableAmount: 0, receivedAmount: 0, discountAmount: 0, orderCount: 0 };
   }
 
   /**
@@ -386,14 +470,55 @@ export class StatisticsService {
     if (kind === 'discount') {
       return orders.filter((o) => o.discountAmount > 0).map((o) => ({ orderNo: o.orderNo, discountType: o.discountType, discountAmount: o.discountAmount }));
     }
-    // deposit：押金统计 = 交房缴费中押金抵扣前的押金项（按项目维度汇总）
-    const byProject = new Map<number, number>();
+    // deposit：交房实收押金（历史收取）+ 客户档案押金余额（含期初未抵扣，统一口径）
+    const collectedByProject = new Map<number, number>();
     for (const o of orders) {
       const snapshot = this.parsePayerSnapshot(o.payerSnapshot);
-      const deposit = (snapshot.items ?? []).find((i) => i.feeItemCode === 'DEPOSIT_DECORATION');
-      byProject.set(o.projectId, (byProject.get(o.projectId) ?? 0) + Number(deposit?.amount ?? 0));
+      const deposit = (snapshot.items ?? []).find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION);
+      collectedByProject.set(o.projectId, (collectedByProject.get(o.projectId) ?? 0) + Number(deposit?.amount ?? 0));
     }
-    return [...byProject.entries()].map(([projectId, amount]) => ({ projectId, depositAmount: amount }));
+
+    const scoped = this.scopedProjectIds(companyId, projectIds);
+    const scopedSet = new Set(scoped);
+    const customers = await this.customerRepo.find({ where: { companyId } });
+    const inScope =
+      scopedSet.size > 0
+        ? customers.filter((c) => scopedSet.has(c.projectId))
+        : this.tenantService.get()?.allProjectsScope
+          ? customers
+          : [];
+    const projects = await this.projectRepo.find({ where: { companyId } });
+    const projectMap = new Map(projects.map((p) => [p.id, p.name]));
+
+    const balances = inScope
+      .filter((c) => (c.depositBalanceFen ?? 0) > 0 || (c.deliveryDate != null && c.deliveryDate !== ''))
+      .map((c) => ({
+        projectId: c.projectId,
+        projectName: projectMap.get(c.projectId) ?? `项目${c.projectId}`,
+        customerId: c.id,
+        roomNo: c.roomNo,
+        customerName: c.name,
+        deliveryDate: c.deliveryDate ?? null,
+        depositBalanceFen: c.depositBalanceFen ?? 0,
+      }))
+      .sort((a, b) => b.depositBalanceFen - a.depositBalanceFen || a.roomNo.localeCompare(b.roomNo, 'zh-CN'));
+
+    const collectedTotal = [...collectedByProject.values()].reduce((s, n) => s + n, 0);
+    const balanceTotal = balances.reduce((s, r) => s + r.depositBalanceFen, 0);
+
+    return {
+      collectedByProject: [...collectedByProject.entries()].map(([projectId, amount]) => ({
+        projectId,
+        projectName: projectMap.get(projectId) ?? `项目${projectId}`,
+        depositAmount: amount,
+      })),
+      balances,
+      summary: {
+        collectedAmount: collectedTotal,
+        balanceAmount: balanceTotal,
+        balanceCustomerCount: balances.filter((b) => b.depositBalanceFen > 0).length,
+      },
+    };
   }
 
   private parsePayerSnapshot(raw?: string | null): { items?: { feeItemCode: string; amount?: number }[] } {

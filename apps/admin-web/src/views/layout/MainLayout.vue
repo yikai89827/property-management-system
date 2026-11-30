@@ -247,7 +247,7 @@ onMounted(() => {
   color: var(--pms-text-secondary);
   padding: 4px;
 }
-.project-switcher { width: 280px; }
+.project-switcher { width: 420px; min-width: 320px; max-width: min(520px, 42vw); }
 .user-area { display: flex; align-items: center; gap: 12px; }
 .user-name { color: var(--pms-text-secondary); }
 .theme-btn { font-weight: 600; }

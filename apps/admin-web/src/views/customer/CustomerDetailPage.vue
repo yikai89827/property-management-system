@@ -37,16 +37,17 @@
             <el-descriptions-item label="房屋状态">{{ statusLabels[detail.houseStatus] ?? detail.houseStatus }}</el-descriptions-item>
             <el-descriptions-item label="物业费起始">{{ detail.feeStartDate }}</el-descriptions-item>
             <el-descriptions-item label="装修时间">{{ detail.decorateDate ?? '—' }}</el-descriptions-item>
-            <el-descriptions-item label="交房时间">{{ detail.deliveryDate ? formatDateTime(detail.deliveryDate) : '未交房' }}</el-descriptions-item>
+            <el-descriptions-item label="交房时间">{{ detail.deliveryDate ? formatDate(detail.deliveryDate) : '未交房' }}</el-descriptions-item>
+            <el-descriptions-item label="装修押金余额">{{ ((detail.depositBalanceFen ?? 0) / 100).toFixed(2) }} 元</el-descriptions-item>
             <el-descriptions-item label="合同签约">{{ detail.contractDate ?? '—' }}</el-descriptions-item>
           </el-descriptions>
 
           <template v-if="detail.relatedProperties?.length">
             <el-divider>同一手机号下的其他房源（跨项目）</el-divider>
             <el-table :data="detail.relatedProperties" size="small" border>
-              <el-table-column prop="projectName" label="项目" />
-              <el-table-column prop="roomNo" label="房号" width="100" />
-              <el-table-column label="身份" width="80">
+              <el-table-column prop="projectName" label="项目" sortable />
+              <el-table-column prop="roomNo" label="房号" width="100" sortable />
+              <el-table-column prop="residentType" label="身份" width="80" sortable>
                 <template #default="{ row }">{{ residentLabels[row.residentType] ?? row.residentType }}</template>
               </el-table-column>
               <el-table-column label="操作" width="90">
@@ -162,9 +163,9 @@
             </el-form-item>
           </el-form>
           <el-table :data="detail.decorateFilings ?? []" size="small" border>
-            <el-table-column prop="startDate" label="开始" width="110" />
-            <el-table-column prop="endDate" label="结束" width="110" />
-            <el-table-column label="状态" width="90">
+            <el-table-column prop="startDate" label="开始" width="110" sortable />
+            <el-table-column prop="endDate" label="结束" width="110" sortable />
+            <el-table-column prop="status" label="状态" width="90" sortable>
               <template #default="{ row }">{{ decorateStatusLabel(row.status) }}</template>
             </el-table-column>
             <el-table-column prop="remark" label="备注" />
@@ -280,7 +281,7 @@ import {
   ResidentType,
 } from '@pms/shared';
 import { http } from '@/api/request';
-import { decorateStatusLabel, fieldLabel, formatDateTime } from '@/utils/format';
+import { decorateStatusLabel, fieldLabel, formatDate, formatDateTime } from '@/utils/format';
 
 const route = useRoute();
 const customerId = computed(() => Number(route.params.id));

@@ -5,13 +5,13 @@
       <el-tab-pane label="员工账号" name="users">
         <el-button type="primary" style="margin-bottom: 12px" @click="openCreateUser">新建员工账号</el-button>
         <el-table :data="users" border>
-          <el-table-column prop="id" label="ID" width="60" />
-          <el-table-column prop="username" label="用户名" />
-          <el-table-column prop="realName" label="姓名" />
+          <el-table-column prop="id" label="ID" width="60" sortable />
+          <el-table-column prop="username" label="用户名" sortable />
+          <el-table-column prop="realName" label="姓名" sortable />
           <el-table-column prop="roles" label="角色">
             <template #default="{ row }">{{ formatRoles(row.roles) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="90">
+          <el-table-column prop="status" label="状态" width="90" sortable>
             <template #default="{ row }">
               <el-tag :type="row.status === 'active' ? 'success' : 'danger'">{{ row.status === 'active' ? '启用' : '停用' }}</el-tag>
             </template>
@@ -19,7 +19,7 @@
           <el-table-column label="数据范围" min-width="120">
             <template #default="{ row }">{{ row.allProjectsScope ? '全部项目' : `授权 ${row.projectScopes?.length ?? 0} 个项目` }}</template>
           </el-table-column>
-          <el-table-column label="最近登录时间" width="170">
+          <el-table-column prop="lastLoginAt" label="最近登录时间" width="170" sortable>
             <template #default="{ row }">
               <span v-if="row.lastLoginAt">{{ formatDateTime(row.lastLoginAt) }}</span>
               <el-tag v-else type="info" size="small" effect="plain">从未登录</el-tag>
@@ -53,9 +53,9 @@
 
       <el-tab-pane label="角色管理" name="roles">
         <el-table :data="roles" border table-layout="auto" style="width: 100%">
-          <el-table-column prop="code" label="编码" min-width="160" />
-          <el-table-column prop="name" label="名称" min-width="160" />
-          <el-table-column label="类型" min-width="140" width="160">
+          <el-table-column prop="code" label="编码" min-width="160" sortable />
+          <el-table-column prop="name" label="名称" min-width="160" sortable />
+          <el-table-column prop="builtIn" label="类型" min-width="140" width="160" sortable>
             <template #default="{ row }">
               <el-tag v-if="row.builtIn" type="warning" effect="plain">内置（禁删）</el-tag>
               <el-tag v-else type="info" effect="plain">自定义</el-tag>
@@ -66,15 +66,15 @@
 
       <el-tab-pane label="审计日志" name="audit">
         <el-table :data="auditLogs" border>
-          <el-table-column prop="id" label="ID" width="70" />
-          <el-table-column prop="actionType" label="操作类型" width="160" />
-          <el-table-column prop="result" label="结果" width="100" />
+          <el-table-column prop="id" label="ID" width="70" sortable />
+          <el-table-column prop="actionType" label="操作类型" width="160" sortable />
+          <el-table-column prop="result" label="结果" width="100" sortable />
           <el-table-column label="内容">
             <template #default="{ row }">
               <span class="audit-content">{{ row.actionContent?.slice(0, 120) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="时间" width="170">
+          <el-table-column prop="createdAt" label="时间" width="170" sortable>
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
         </el-table>

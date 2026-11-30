@@ -27,6 +27,11 @@ class PreviewDto {
   @IsOptional()
   @IsNumber()
   months?: number;
+
+  /** 续费起缴月 YYYY-MM（预缴可自选） */
+  @IsOptional()
+  @IsString()
+  startMonth?: string;
 }
 
 @ApiTags('fees')
@@ -100,11 +105,12 @@ export class FeeCalculationController {
     const totalBillableMonths = this.feeCalculationService.totalBillableMonths(customer.feeStartDate);
     const paidMonths = this.feeCalculationService.paidMonths(ledgers);
     const remainingMonths = Math.max(0, totalBillableMonths - paidMonths);
-    if (remainingMonths === 0) {
-      throw new BusinessException(ErrorCodes.PROPERTY_FEE_PAID_OFF, '该客户物业费已缴清');
-    }
-    const months = dto.months ?? remainingMonths;
-    const feeStartMonth = this.feeCalculationService.earliestUnpaidMonth(customer.feeStartDate, ledgers);
+    // 允许预缴：已缴清到当前月时仍可续缴未来月；默认月数取欠费月或 12
+    const feeStartMonth =
+      dto.startMonth && /^\d{4}-\d{2}$/.test(dto.startMonth)
+        ? dto.startMonth
+        : this.feeCalculationService.earliestUnpaidMonth(customer.feeStartDate, ledgers);
+    const months = dto.months ?? (remainingMonths > 0 ? remainingMonths : 12);
     const feeEndMonth = FeeCalculationService.addMonths(feeStartMonth, months - 1);
     const unitPrice = ctx.unitPrice;
     const propertyItem = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
@@ -114,13 +120,16 @@ export class FeeCalculationController {
       customer.feeStartDate,
       ctx,
     );
-    const arrearsItem = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-      customer.houseArea,
-      feeStartMonth,
-      remainingMonths,
-      customer.feeStartDate,
-      ctx,
-    );
+    const arrearsAmount =
+      remainingMonths > 0
+        ? this.feeCalculationService.calcPropertyFeeMonthsWithProration(
+            customer.houseArea,
+            feeStartMonth,
+            remainingMonths,
+            customer.feeStartDate,
+            ctx,
+          ).amount
+        : 0;
     const vacantEligible = isVacantDiscountEligible(customer.houseStatus);
     const depositDeductAllowed = await this.customerService.hasActiveDecorateFiling(this.companyId(), customer.id);
 
@@ -130,8 +139,11 @@ export class FeeCalculationController {
         houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS],
         feeStartDate: customer.feeStartDate,
         decorateDate: customer.decorateDate ?? null,
+        deliveryDate: customer.deliveryDate ?? null,
+        depositBalanceFen: customer.depositBalanceFen ?? 0,
         vacantEligible,
         depositDeductAllowed,
+        canPrepaid: remainingMonths === 0,
       },
       billingInfo: {
         feeStartMonth,
@@ -142,12 +154,13 @@ export class FeeCalculationController {
         paidMonths,
         remainingMonths,
         arrearsMonths: remainingMonths,
-        arrearsAmount: arrearsItem.amount,
+        arrearsAmount,
         houseAreaSnapshot: customer.houseArea,
         unitPriceSnapshot: unitPrice,
         months,
         receivableAmount: propertyItem.amount,
         calcBasis: propertyItem.calcBasis,
+        prepaidHint: remainingMonths === 0 ? '当前无欠费，可选择未来月段预缴' : undefined,
       },
     };
   }
