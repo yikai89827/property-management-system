@@ -226,6 +226,26 @@ export const FEE_ITEM_LABELS: Record<FeeItemCode, string> = {
   [FeeItemCode.PROPERTY_FEE]: '物业费',
 };
 
+/**
+ * 物业费计费周期（欠费/计费截止月口径）：
+ * - BY_YEAR：默认，计费截止到当年 12 月（攸县等按年收口径）
+ * - BY_MONTH：计费截止到当前自然月
+ */
+export enum BillingPeriodMode {
+  BY_YEAR = 'BY_YEAR',
+  BY_MONTH = 'BY_MONTH',
+}
+
+export const BILLING_PERIOD_MODE_LABELS: Record<BillingPeriodMode, string> = {
+  [BillingPeriodMode.BY_YEAR]: '按年（截止到当年 12 月）',
+  [BillingPeriodMode.BY_MONTH]: '按月（截止到当前月）',
+};
+
+export function parseBillingPeriodMode(raw?: string | null): BillingPeriodMode {
+  if (raw === BillingPeriodMode.BY_MONTH) return BillingPeriodMode.BY_MONTH;
+  return BillingPeriodMode.BY_YEAR;
+}
+
 /** 费用参数项编码（费用参数配置表 item_code） */
 export enum FeeParameterCode {
   DEPOSIT_DECORATION_AMOUNT = 'DEPOSIT_DECORATION_AMOUNT',
@@ -311,12 +331,25 @@ export enum ChannelType {
   ALIPAY = 'alipay',
 }
 
-/** 通知类型 */
+/** 通知类型（业主侧 outbox / 渠道投递） */
 export enum NotificationType {
   ARREARS_REMIND = 'ARREARS_REMIND',
   PAYMENT_RESULT = 'PAYMENT_RESULT',
   WORK_ORDER_STATUS = 'WORK_ORDER_STATUS',
 }
+
+/** 管理端站内消息类型 */
+export enum AdminInboxType {
+  /** 业主端提交缴费待确认 */
+  OWNER_PAYMENT_SUBMIT = 'OWNER_PAYMENT_SUBMIT',
+  /** 系统提示 */
+  SYSTEM = 'SYSTEM',
+}
+
+export const ADMIN_INBOX_TYPE_LABELS: Record<AdminInboxType, string> = {
+  [AdminInboxType.OWNER_PAYMENT_SUBMIT]: '业主缴费待确认',
+  [AdminInboxType.SYSTEM]: '系统消息',
+};
 
 /** 通知 outbox 状态 */
 export enum NotificationOutboxStatus {

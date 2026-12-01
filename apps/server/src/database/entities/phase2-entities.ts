@@ -260,6 +260,64 @@ export class NotificationOutboxEntity {
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: string;
 }
+
+/**
+ * 管理端站内消息（公司级广播；已读按用户维度记录）。
+ * 业主提交缴费等事件写入此处，供顶栏铃铛与消息中心展示；HTTPS 域名下可再弹桌面通知。
+ */
+@Entity('admin_inbox_message')
+@Index(['companyId', 'createdAt'])
+@Index(['companyId', 'type'])
+export class AdminInboxMessageEntity {
+  @PrimaryGeneratedColumn()
+  id!: number;
+
+  @Column({ name: 'company_id' })
+  companyId!: number;
+
+  @Column({ name: 'project_id', nullable: true })
+  projectId?: number;
+
+  @Column({ name: 'type', type: 'text' })
+  type!: string;
+
+  @Column({ name: 'title' })
+  title!: string;
+
+  @Column({ name: 'content', type: 'text' })
+  content!: string;
+
+  /** 前端跳转路径，如 /payment-confirm */
+  @Column({ name: 'link_path', nullable: true })
+  linkPath?: string;
+
+  @Column({ name: 'biz_ref', nullable: true })
+  bizRef?: string;
+
+  @CreateDateColumn({ name: 'created_at' })
+  createdAt!: string;
+}
+
+@Entity('admin_inbox_read')
+@Index(['messageId', 'userId'], { unique: true })
+@Index(['userId', 'readAt'])
+export class AdminInboxReadEntity {
+  @PrimaryGeneratedColumn()
+  id!: number;
+
+  @Column({ name: 'company_id' })
+  companyId!: number;
+
+  @Column({ name: 'message_id' })
+  messageId!: number;
+
+  @Column({ name: 'user_id' })
+  userId!: number;
+
+  @Column({ name: 'read_at' })
+  readAt!: string;
+}
+
 export const phase2Entities = [
   WorkOrderEntity,
   WorkOrderEventEntity,
@@ -270,4 +328,6 @@ export const phase2Entities = [
   ValueAddedServiceEntity,
   ServiceOrderEntity,
   NotificationOutboxEntity,
+  AdminInboxMessageEntity,
+  AdminInboxReadEntity,
 ];

@@ -32,6 +32,7 @@ import { FeeCalculationService } from '../fee-calculation/fee-calculation.servic
 
 const SENSITIVE_FIELDS = new Set(['phone', 'idCard']);
 /** 档案确认后需解锁才能改的核心字段 */
+/** 核心档案字段（变更会写变更历史；有 customer:update 即可改） */
 const PROTECTED_PROFILE_FIELDS = new Set([
   'name',
   'phone',
@@ -41,6 +42,8 @@ const PROTECTED_PROFILE_FIELDS = new Set([
   'feeStartDate',
   'contractDate',
   'decorateDate',
+  'deliveryDate',
+  'depositBalanceYuan',
   'residentType',
   'propertyType',
   'projectId',
@@ -429,20 +432,33 @@ export class CustomerService {
     };
   }
 
-  /** 导入日期统一为 YYYY-MM-DD（按日历日，避免 UTC 偏移成前一天） */
+  /** 瞬时时间 → 东八区日历日 YYYY-MM-DD（避免 ISO/UTC 截出前一天） */
+  private formatShanghaiDate(d: Date): string {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(d);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '01';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  }
+
+  /**
+   * 导入日期统一为 YYYY-MM-DD（东八区日历日）。
+   * 注意：前端 XLSX cellDates 后经 JSON 会变成如 2022-12-31T16:00:00.000Z（实为北京时间 2023-01-01），
+   * 不可直接截取字符串前 10 位。
+   */
   private normalizeImportDate(v: unknown, optional = false): string | undefined {
     if (v === undefined || v === null || String(v).trim() === '') {
       if (optional) return undefined;
       throw new Error('日期不能为空');
     }
     if (v instanceof Date && !Number.isNaN(v.getTime())) {
-      const y = v.getFullYear();
-      const m = String(v.getMonth() + 1).padStart(2, '0');
-      const d = String(v.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
+      return this.formatShanghaiDate(v);
     }
     if (typeof v === 'number' && Number.isFinite(v)) {
-      // Excel 序列日（按 UTC 日历部件取日，避免再二次时区偏移）
+      // Excel 序列日（1900 日期系统，基准 1899-12-30）
       const epoch = Date.UTC(1899, 11, 30);
       const d = new Date(epoch + Math.round(v) * 86400000);
       const y = d.getUTCFullYear();
@@ -451,13 +467,20 @@ export class CustomerService {
       return `${y}-${m}-${day}`;
     }
     const s = String(v).trim().replace(/\//g, '-');
-    // 2023-1-1 / 2023-01-01 / 带时间的 ISO
-    const mdy = s.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?(?:[T\s].*)?$/);
-    if (mdy) {
-      const y = mdy[1];
-      const m = mdy[2].padStart(2, '0');
-      const d = (mdy[3] ?? '01').padStart(2, '0');
-      return `${y}-${m}-${d}`;
+    // 纯日期 2023-1-1 / 2023-01-01（无时分秒）→ 按字面日历日
+    const plain = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (plain) {
+      return `${plain[1]}-${plain[2].padStart(2, '0')}-${plain[3].padStart(2, '0')}`;
+    }
+    // 仅年月
+    const ym = s.match(/^(\d{4})-(\d{1,2})$/);
+    if (ym) {
+      return `${ym[1]}-${ym[2].padStart(2, '0')}-01`;
+    }
+    // 带时间的 ISO / 空格时间：按东八区取日历日
+    if (/^\d{4}-\d{1,2}-\d{1,2}[T\s]/.test(s)) {
+      const d = new Date(s);
+      if (!Number.isNaN(d.getTime())) return this.formatShanghaiDate(d);
     }
     throw new Error(`无法识别的日期：${s}`);
   }
@@ -825,17 +848,13 @@ export class CustomerService {
     return n > 0;
   }
 
-  /** 客户修改（自动留痕：字段名/旧值/新值，敏感字段脱敏存留） */
+  /**
+   * 客户修改（自动留痕）。
+   * 有 customer:update 权限即可改核心资料（导入纠错等）；变更写入变更历史与审计。
+   * 装修报备导致的「已装修」状态不可由此回退——仍走状态机/报备流程。
+   */
   async update(companyId: number, userId: number, id: number, patch: Record<string, unknown>) {
     const customer = await this.getOrThrow(companyId, id);
-    const locked = this.isProfileLocked(customer);
-    const touchingProtected = Object.keys(patch).some((k) => PROTECTED_PROFILE_FIELDS.has(k) && patch[k] !== undefined);
-    if (locked && touchingProtected) {
-      throw new BusinessException(
-        ErrorCodes.FORBIDDEN,
-        '档案已确认锁定，请先由授权人员解锁后再修改核心信息',
-      );
-    }
     const trackable: Record<string, unknown> = {};
     const allowedFields: { [k: string]: (v: unknown) => void } = {
       name: (v) => {
@@ -892,7 +911,20 @@ export class CustomerService {
       },
       decorateDate: (v) => {
         trackable['decorateDate'] = v;
-        customer.decorateDate = String(v);
+        customer.decorateDate = v ? String(v) : undefined;
+      },
+      deliveryDate: (v) => {
+        trackable['deliveryDate'] = v;
+        customer.deliveryDate = v ? String(v) : undefined;
+      },
+      depositBalanceYuan: (v) => {
+        const yuan = Number(v);
+        if (!Number.isFinite(yuan) || yuan < 0) {
+          throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '装修押金余额须为 ≥0 的数字（元）');
+        }
+        const fen = Math.round(yuan * 100);
+        trackable['depositBalanceYuan'] = yuan;
+        customer.depositBalanceFen = fen;
       },
     };
     const oldSnapshot: Record<string, unknown> = {
@@ -905,6 +937,8 @@ export class CustomerService {
       contractDate: customer.contractDate,
       feeStartDate: customer.feeStartDate,
       decorateDate: customer.decorateDate,
+      deliveryDate: customer.deliveryDate,
+      depositBalanceYuan: (customer.depositBalanceFen ?? 0) / 100,
     };
     for (const [key, value] of Object.entries(patch)) {
       if (key === 'houseStatus') continue;
@@ -930,11 +964,6 @@ export class CustomerService {
       customer.name = person.name;
     }
 
-    // 解锁窗口：成功修改核心字段后立即重新上锁
-    if (customer.profileConfirmedAt && touchingProtected && Object.keys(trackable).length > 0) {
-      customer.profileUnlockUntil = undefined;
-    }
-
     await this.customerRepo.save(customer);
 
     const newSnapshot: Record<string, unknown> = {
@@ -947,6 +976,8 @@ export class CustomerService {
       contractDate: customer.contractDate,
       feeStartDate: customer.feeStartDate,
       decorateDate: customer.decorateDate,
+      deliveryDate: customer.deliveryDate,
+      depositBalanceYuan: (customer.depositBalanceFen ?? 0) / 100,
     };
     const changedAt = new Date().toISOString();
     for (const key of Object.keys(trackable)) {
@@ -1144,6 +1175,8 @@ export class CustomerService {
 
   toView(c: CustomerEntity, projectName?: string) {
     const locked = this.isProfileLocked(c);
+    const phonePlain = this.crypto.decrypt(c.phoneEncrypted);
+    const idCardPlain = c.idCardEncrypted ? this.crypto.decrypt(c.idCardEncrypted) : '';
     return {
       id: c.id,
       personId: c.personId,
@@ -1153,7 +1186,9 @@ export class CustomerService {
       propertyType: normalizePropertyType(c.propertyType),
       name: c.name,
       roomNo: c.roomNo,
-      phoneMasked: CryptoService.maskPhone(this.crypto.decrypt(c.phoneEncrypted)),
+      phone: phonePlain,
+      phoneMasked: CryptoService.maskPhone(phonePlain),
+      idCard: idCardPlain || null,
       idCardMasked: this.maskIdCardSafe(c.idCardEncrypted),
       houseAreaFen: c.houseArea,
       houseStatus: c.houseStatus,
@@ -1164,7 +1199,9 @@ export class CustomerService {
       depositBalanceFen: c.depositBalanceFen ?? 0,
       profileConfirmedAt: c.profileConfirmedAt ?? null,
       profileUnlockUntil: c.profileUnlockUntil ?? null,
+      /** 提示用：核心资料已有 customer:update 即可改，不再强制解锁 */
       profileLocked: locked,
+      canEditProfile: true,
       ext: c.ext ? JSON.parse(c.ext) : undefined,
     };
   }

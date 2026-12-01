@@ -10,7 +10,7 @@
         </div>
       </div>
     </template>
-    <el-form inline>
+    <el-form inline @submit.prevent="load">
       <el-form-item label="当前项目">
         <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
       </el-form-item>
@@ -37,7 +37,7 @@
         </el-select>
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" @click="load">查询</el-button>
+        <el-button type="primary" native-type="submit">查询</el-button>
       </el-form-item>
     </el-form>
     <el-table :data="list" v-loading="loading" border>
@@ -102,7 +102,7 @@
           <span class="meta-label">默认项目</span>
           <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
         </div>
-        <el-checkbox v-model="importConfirmProfile">导入成功后自动确认档案</el-checkbox>
+        <el-checkbox v-model="importConfirmProfile">导入成功后自动确认档案（仍可在详情页「编辑资料」修改）</el-checkbox>
       </div>
 
       <el-upload
@@ -218,7 +218,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="建档后">
-          <el-checkbox v-model="form.confirmAfterCreate">立即确认档案（确认后核心字段锁定）</el-checkbox>
+          <el-checkbox v-model="form.confirmAfterCreate">立即确认档案（有权限仍可编辑修改）</el-checkbox>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -442,6 +442,25 @@ function clearImportFile() {
   importFileName.value = '';
 }
 
+/** Excel Date → 本地日历日字符串，避免 JSON 序列化成 UTC ISO 后偏一天 */
+function excelDateToYmd(v: unknown): unknown {
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    const y = v.getFullYear();
+    const m = String(v.getMonth() + 1).padStart(2, '0');
+    const d = String(v.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return v;
+}
+
+function normalizeImportRow(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) {
+    out[k] = excelDateToYmd(v);
+  }
+  return out;
+}
+
 function onUploadChange(uploadFile: UploadFile) {
   const file = uploadFile.raw;
   if (!file) return;
@@ -453,9 +472,9 @@ function onUploadChange(uploadFile: UploadFile) {
       const wb = XLSX.read(data, { type: 'array', cellDates: true });
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
-      importRows.value = rows.filter((r) =>
-        Object.values(r).some((v) => String(v ?? '').trim() !== ''),
-      );
+      importRows.value = rows
+        .filter((r) => Object.values(r).some((v) => String(v ?? '').trim() !== ''))
+        .map(normalizeImportRow);
       importResult.value = null;
       ElMessage.success(`已读取 ${importRows.value.length} 行，请点击开始导入`);
     } catch {
@@ -522,14 +541,15 @@ async function submit() {
     return;
   }
   try {
+    const { confirmAfterCreate, ...payload } = form;
     const created = await http.post<never, { id: number }>('/customers', {
-      ...form,
+      ...payload,
       projectId: pid,
       idCard: form.idCard.trim() || undefined,
       contractDate: form.contractDate || undefined,
       decorateDate: form.decorateDate || undefined,
     });
-    if (form.confirmAfterCreate && created?.id) {
+    if (confirmAfterCreate && created?.id) {
       await http.post(`/customers/${created.id}/confirm-profile`);
       ElMessage.success('客户档案已创建并确认锁定');
     } else {

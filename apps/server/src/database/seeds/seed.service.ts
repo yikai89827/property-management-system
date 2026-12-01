@@ -180,6 +180,7 @@ export class SeedService implements OnModuleInit {
           'statistic:received:view',
           'statistic:discount:view',
           'statistic:deposit:view',
+          'notification:view',
         ],
       },
       {
@@ -194,6 +195,7 @@ export class SeedService implements OnModuleInit {
           'customer:update',
           'charge:receipt:view',
           'payment:record:confirm',
+          'notification:view',
         ],
       },
       {
@@ -208,6 +210,7 @@ export class SeedService implements OnModuleInit {
           'charge:other:execute',
           'charge:receipt:view',
           'payment:record:confirm',
+          'notification:view',
         ],
       },
       { code: BuiltInRoles.STAFF, name: '普通员工', permissions: ['customer:view'] },
@@ -344,30 +347,35 @@ export class SeedService implements OnModuleInit {
       }
     }
 
-    // 8. 演示多项目（同公司多小区），中文名称；仅首次创建
-    const demoProjects = [
-      { name: '卓信花园', landArea: 52000, address: '湖南省株洲市天元区长江南路 88 号' },
-      { name: '滨江壹号', landArea: 38000, address: '湖南省株洲市芦淞区建设中路 168 号' },
-      { name: '神农城公馆', landArea: 41000, address: '湖南省株洲市天元区神农大道 66 号' },
-      { name: '河东馨苑', landArea: 28600, address: '湖南省株洲市荷塘区新华东路 128 号' },
-    ];
-    for (const demo of demoProjects) {
-      const exists = await this.projectRepo.findOne({ where: { companyId: company.id, name: demo.name } });
-      if (!exists) {
-        await this.projectRepo.save(
-          this.projectRepo.create({
-            companyId: company.id,
-            name: demo.name,
-            landArea: Math.round(demo.landArea * 100),
-            address: demo.address,
-            status: 'active',
-          }),
-        );
-        this.logger.log(`seed project: ${demo.name}`);
+    // 8. 演示项目：仅显式开启时创建（SEED_DEMO_PROJECTS=true）
+    // 生产清库后若每次启动都自动种回，会让「清空项目」看起来无效
+    if (process.env.SEED_DEMO_PROJECTS === 'true') {
+      const demoProjects = [
+        { name: '卓信花园', landArea: 52000, address: '湖南省株洲市天元区长江南路 88 号' },
+        { name: '滨江壹号', landArea: 38000, address: '湖南省株洲市芦淞区建设中路 168 号' },
+        { name: '神农城公馆', landArea: 41000, address: '湖南省株洲市天元区神农大道 66 号' },
+        { name: '河东馨苑', landArea: 28600, address: '湖南省株洲市荷塘区新华东路 128 号' },
+      ];
+      for (const demo of demoProjects) {
+        const exists = await this.projectRepo.findOne({ where: { companyId: company.id, name: demo.name } });
+        if (!exists) {
+          await this.projectRepo.save(
+            this.projectRepo.create({
+              companyId: company.id,
+              name: demo.name,
+              landArea: Math.round(demo.landArea * 100),
+              address: demo.address,
+              status: 'active',
+            }),
+          );
+          this.logger.log(`seed project: ${demo.name}`);
+        }
       }
+    } else {
+      this.logger.log('skip demo projects (set SEED_DEMO_PROJECTS=true to enable)');
     }
 
-    // 8.1 清理历史英文/测试项目名，改为中文演示名（幂等）
+    // 8.1 清理历史英文/测试项目名（不自动新建演示项目）
     const renamePool = ['石峰和园', '云龙金谷', '天元雅居', '芦淞翠庭', '荷塘锦绣', '清水塘府'];
     const dirty = (await this.projectRepo.find({ where: { companyId: company.id } })).filter(
       (p) => /^测试项目/.test(p.name) || /^test/i.test(p.name),

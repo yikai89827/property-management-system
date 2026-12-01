@@ -1,15 +1,15 @@
 <template>
   <el-card>
     <template #header>交房缴费工作台</template>
-    <el-form inline>
+    <el-form inline @submit.prevent="preview">
       <el-form-item label="当前项目">
         <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
       </el-form-item>
       <el-form-item label="房号">
-        <el-input v-model="roomNo" placeholder="如 1-101" style="width: 140px" @keyup.enter="preview" />
+        <el-input v-model="roomNo" placeholder="如 1-101" style="width: 140px" />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" :loading="loading" @click="preview">查询应缴费信息</el-button>
+        <el-button type="primary" native-type="submit" :loading="loading">查询应缴费信息</el-button>
       </el-form-item>
     </el-form>
 

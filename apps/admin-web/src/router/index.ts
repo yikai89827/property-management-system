@@ -25,7 +25,13 @@ export type MenuIconName =
   | 'Setting'
   | 'List'
   | 'Avatar'
-  | 'Present';
+  | 'Present'
+  | 'Bell'
+  | 'Monitor'
+  | 'Document'
+  | 'Folder'
+  | 'Collection'
+  | 'Tools';
 
 /** 权限路由注册表：路由 → 所需权限点 */
 const permissionRoutes: {
@@ -45,27 +51,142 @@ const permissionRoutes: {
   { path: '/charging/receipts', component: () => import('@/views/charging/ReceiptListPage.vue'), permission: PermissionCodes.CHARGE_RECEIPT_VIEW, title: '收款单查询', icon: 'Tickets' },
   { path: '/payment-confirm', component: () => import('@/views/payment/PaymentConfirmPage.vue'), permission: PermissionCodes.PAYMENT_RECORD_CONFIRM, title: '收款确认', icon: 'CircleCheck' },
   { path: '/statistics', component: () => import('@/views/statistics/StatisticsPage.vue'), permission: PermissionCodes.STATISTIC_MONTHLY_VIEW, title: '统计报表', icon: 'DataAnalysis' },
+  { path: '/notifications', component: () => import('@/views/notification/NotificationListPage.vue'), permission: PermissionCodes.NOTIFICATION_VIEW, title: '消息中心', icon: 'Bell' },
   { path: '/permission', component: () => import('@/views/permission/PermissionManagePage.vue'), permission: PermissionCodes.USER_MANAGE, title: '权限管理', icon: 'Lock' },
+  { path: '/login-logs', component: () => import('@/views/audit/LoginLogPage.vue'), permission: PermissionCodes.AUDIT_VIEW, title: '登录记录', icon: 'Monitor' },
+  { path: '/audit-logs', component: () => import('@/views/audit/AuditLogPage.vue'), permission: PermissionCodes.AUDIT_VIEW, title: '操作日志', icon: 'Document' },
   { path: '/settings', component: () => import('@/views/settings/SettingsPage.vue'), permission: PermissionCodes.FEE_PARAMETER_MANAGE, title: '系统配置', icon: 'Setting' },
+];
+
+/** 侧栏分组定义（二级菜单） */
+const menuGroupDefs: {
+  key: string;
+  title: string;
+  icon: MenuIconName;
+  paths: string[];
+}[] = [
+  {
+    key: 'archive',
+    title: '基础档案',
+    icon: 'Folder',
+    paths: ['/projects', '/customers'],
+  },
+  {
+    key: 'charging',
+    title: '收费管理',
+    icon: 'Wallet',
+    paths: ['/charging/delivery', '/charging/property', '/charging/other', '/charging/receipts', '/payment-confirm'],
+  },
+  {
+    key: 'stats',
+    title: '数据统计',
+    icon: 'DataAnalysis',
+    paths: ['/statistics'],
+  },
+  {
+    key: 'system',
+    title: '系统管理',
+    icon: 'Tools',
+    paths: ['/notifications', '/permission', '/login-logs', '/audit-logs', '/settings'],
+  },
 ];
 
 /** 二期灰置菜单（不可点击） */
 export const phase2Menus: { title: string; icon: MenuIconName }[] = [
-  { title: '工单管理（二期）', icon: 'List' },
-  { title: '人力资源（二期）', icon: 'Avatar' },
-  { title: '增值服务（二期）', icon: 'Present' },
+  { title: '工单管理', icon: 'List' },
+  { title: '人力资源', icon: 'Avatar' },
+  { title: '增值服务', icon: 'Present' },
 ];
 
-export function buildMenus(permissions: string[]) {
-  const menus = permissionRoutes
-    // 带动态参数的详情页不进侧栏（否则会导航到字面量 `/customers/:id` → NaN）
-    .filter((r) => !r.path.includes(':'))
-    .filter((r) => !r.permission || permissions.includes(r.permission))
-    .map((r) => ({ path: r.path, title: r.title, icon: r.icon ?? 'HomeFilled', phase2: false as const }));
-  return [
-    ...menus,
-    ...phase2Menus.map((m) => ({ path: '', title: m.title, icon: m.icon, phase2: true as const })),
-  ];
+export type MenuLeaf = {
+  path: string;
+  title: string;
+  icon: MenuIconName;
+};
+
+export type MenuGroup = {
+  type: 'group';
+  key: string;
+  title: string;
+  icon: MenuIconName;
+  children: MenuLeaf[];
+};
+
+export type MenuTopItem = {
+  type: 'item';
+  path: string;
+  title: string;
+  icon: MenuIconName;
+};
+
+export type MenuPhase2Group = {
+  type: 'phase2';
+  key: string;
+  title: string;
+  icon: MenuIconName;
+  children: { title: string; icon: MenuIconName }[];
+};
+
+export type MenuNode = MenuTopItem | MenuGroup | MenuPhase2Group;
+
+export function buildMenus(permissions: string[]): MenuNode[] {
+  const can = (permission: string) => !permission || permissions.includes(permission);
+  const routeByPath = new Map(permissionRoutes.map((r) => [r.path, r]));
+
+  const nodes: MenuNode[] = [];
+
+  // 首页置顶
+  const home = routeByPath.get('/home');
+  if (home && can(home.permission)) {
+    nodes.push({
+      type: 'item',
+      path: home.path,
+      title: home.title,
+      icon: home.icon ?? 'HomeFilled',
+    });
+  }
+
+  for (const g of menuGroupDefs) {
+    const children: MenuLeaf[] = [];
+    for (const path of g.paths) {
+      const r = routeByPath.get(path);
+      if (!r || r.path.includes(':')) continue;
+      if (!can(r.permission)) continue;
+      children.push({
+        path: r.path,
+        title: r.title,
+        icon: r.icon ?? 'HomeFilled',
+      });
+    }
+    if (!children.length) continue;
+    nodes.push({
+      type: 'group',
+      key: g.key,
+      title: g.title,
+      icon: g.icon,
+      children,
+    });
+  }
+
+  nodes.push({
+    type: 'phase2',
+    key: 'phase2',
+    title: '二期规划',
+    icon: 'Collection',
+    children: phase2Menus,
+  });
+
+  return nodes;
+}
+
+/** 根据当前路径找出应展开的一级分组 key */
+export function findOpenMenuKeys(path: string, menus: MenuNode[]): string[] {
+  for (const m of menus) {
+    if (m.type === 'group' && m.children.some((c) => path === c.path || path.startsWith(`${c.path}/`))) {
+      return [m.key];
+    }
+  }
+  return [];
 }
 
 const router = createRouter({

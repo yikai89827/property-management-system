@@ -1,12 +1,23 @@
 import { Body, Controller, Get, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsEnum, IsNumber, IsOptional } from 'class-validator';
-import { FeeParameterCode, PermissionCodes } from '@pms/shared';
+import {
+  BILLING_PERIOD_MODE_LABELS,
+  BillingPeriodMode,
+  FeeParameterCode,
+  PermissionCodes,
+} from '@pms/shared';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
 import { TenantContext } from '../../common/tenant/tenant-context';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { Audit } from '../../common/interceptors/audit.decorator';
 import { FeeParameterService } from './fee-parameter.service';
+import { FeeCalculationService } from '../fee-calculation/fee-calculation.service';
+
+class UpdateBillingPeriodDto {
+  @IsEnum(BillingPeriodMode)
+  mode!: BillingPeriodMode;
+}
 
 class UpdateFeeParameterDto {
   @IsEnum(FeeParameterCode)
@@ -26,7 +37,39 @@ class UpdateFeeParameterDto {
 @UseGuards(JwtAuthGuard)
 @Controller('fee-parameters')
 export class FeeParameterController {
-  constructor(private readonly feeParameterService: FeeParameterService) {}
+  constructor(
+    private readonly feeParameterService: FeeParameterService,
+    private readonly feeCalculationService: FeeCalculationService,
+  ) {}
+
+  /** 物业费计费周期（按年/按月） */
+  @RequirePermissions(PermissionCodes.FEE_PARAMETER_MANAGE)
+  @Get('billing-period-mode')
+  async getBillingPeriodMode() {
+    const mode = await this.feeCalculationService.getBillingPeriodMode(TenantContext.getCompanyId()!);
+    const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(TenantContext.getCompanyId()!);
+    return {
+      mode,
+      label: BILLING_PERIOD_MODE_LABELS[mode],
+      asOfMonth,
+      options: Object.values(BillingPeriodMode).map((m) => ({
+        value: m,
+        label: BILLING_PERIOD_MODE_LABELS[m],
+      })),
+    };
+  }
+
+  @RequirePermissions(PermissionCodes.FEE_PARAMETER_MANAGE)
+  @Audit('BILLING_PERIOD_MODE_UPDATE')
+  @Put('billing-period-mode')
+  async setBillingPeriodMode(@Body() dto: UpdateBillingPeriodDto) {
+    const mode = await this.feeCalculationService.setBillingPeriodMode(
+      TenantContext.getCompanyId()!,
+      dto.mode,
+    );
+    const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(TenantContext.getCompanyId()!);
+    return { mode, label: BILLING_PERIOD_MODE_LABELS[mode], asOfMonth };
+  }
 
   /** 当前生效参数（项目级覆盖公司级）；detail=1 时带上来源 */
   @RequirePermissions(PermissionCodes.FEE_PARAMETER_MANAGE)

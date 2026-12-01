@@ -12,6 +12,8 @@
     "test": "pnpm --filter @pms/server test",
     "lint": "pnpm -r run lint",
     "seed": "pnpm --filter @pms/server exec ts-node -T src/database/seeds/run-seed.ts",
+    "clear:business": "node ./apps/server/scripts/clear-business-data.cjs ./apps/server/data/pms.db --yes",
+    "clear:prod-business": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/clear-prod-business-data.ps1",
     "publish:prod": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/publish.ps1"
   },
   "engines": {

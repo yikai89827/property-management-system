@@ -1,12 +1,13 @@
 import { Global, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { PropertyFeeLedgerEntity } from '../../database/entities/charging-entities';
+import { CompanyEntity } from '../../database/entities/org-entities';
 import { FeeCalculationService } from './fee-calculation.service';
 import { FeeCalculationController } from './fee-calculation.controller';
 
 @Global()
 @Module({
-  imports: [TypeOrmModule.forFeature([PropertyFeeLedgerEntity])],
+  imports: [TypeOrmModule.forFeature([PropertyFeeLedgerEntity, CompanyEntity])],
   providers: [FeeCalculationService],
   controllers: [FeeCalculationController],
   exports: [FeeCalculationService],

@@ -71,6 +71,7 @@ export class ProjectController {
   }
 
   @RequirePermissions(PermissionCodes.PROJECT_CREATE)
+  @Audit('PROJECT_CREATE')
   @Post()
   create(@Body() dto: CreateProjectDto) {
     return this.projectService.create(TenantContext.getCompanyId()!, dto.name, dto.landArea, dto.address);
@@ -104,6 +105,7 @@ export class ProjectController {
   }
 
   @RequirePermissions(PermissionCodes.PROJECT_UPDATE)
+  @Audit('PROJECT_UPDATE')
   @Patch(':id')
   update(@Param('id') id: string, @Body() dto: UpdateProjectDto) {
     return this.projectService.update(TenantContext.getCompanyId()!, Number(id), dto);

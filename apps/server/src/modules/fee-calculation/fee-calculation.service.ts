@@ -1,16 +1,20 @@
 import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import {
+  BillingPeriodMode,
   FeeItemCode,
   FeeParameterCode,
   HouseStatus,
   PropertyType,
   isCommercialProperty,
   normalizePropertyType,
+  parseBillingPeriodMode,
   PROPERTY_TYPE_LABELS,
 } from '@pms/shared';
 import { FeeParameterService } from '../fee-parameter/fee-parameter.service';
 import { PropertyFeeLedgerEntity } from '../../database/entities/charging-entities';
-import { CustomerEntity } from '../../database/entities/org-entities';
+import { CompanyEntity, CustomerEntity } from '../../database/entities/org-entities';
 
 export interface FeeCalcResult {
   feeItemCode: FeeItemCode;
@@ -47,7 +51,41 @@ export interface ParameterContext {
  */
 @Injectable()
 export class FeeCalculationService {
-  constructor(private readonly feeParameterService: FeeParameterService) {}
+  constructor(
+    private readonly feeParameterService: FeeParameterService,
+    @InjectRepository(CompanyEntity) private readonly companyRepo: Repository<CompanyEntity>,
+  ) {}
+
+  async getBillingPeriodMode(companyId: number): Promise<BillingPeriodMode> {
+    const company = await this.companyRepo.findOne({ where: { id: companyId } });
+    return parseBillingPeriodMode(company?.billingPeriodMode);
+  }
+
+  async setBillingPeriodMode(companyId: number, mode: BillingPeriodMode): Promise<BillingPeriodMode> {
+    const company = await this.companyRepo.findOne({ where: { id: companyId } });
+    if (!company) return BillingPeriodMode.BY_YEAR;
+    company.billingPeriodMode = mode;
+    await this.companyRepo.save(company);
+    return mode;
+  }
+
+  /** 按公司计费周期解析「计费截止月」YYYY-MM（东八区日历） */
+  async resolveAsOfMonth(companyId: number, now: Date = new Date()): Promise<string> {
+    const mode = await this.getBillingPeriodMode(companyId);
+    return FeeCalculationService.asOfMonthForMode(mode, now);
+  }
+
+  static asOfMonthForMode(mode: BillingPeriodMode, now: Date = new Date()): string {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+    }).formatToParts(now);
+    const y = parts.find((p) => p.type === 'year')?.value ?? '1970';
+    const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+    if (mode === BillingPeriodMode.BY_YEAR) return `${y}-12`;
+    return `${y}-${m}`;
+  }
 
   /** 解析当前生效参数；propertyType 决定住房/门面楼层单价与装修管理费 */
   async resolveParameters(
@@ -313,11 +351,9 @@ export class FeeCalculationService {
     return ty * 12 + tm - (fy * 12 + fm);
   }
 
-  /** 累计计费月数：物业费起始月至当前月（含） */
+  /** @deprecated 请用 totalBillableMonthsAsOf；无 asOf 时按自然月 */
   totalBillableMonths(feeStartDate: string, now: Date = new Date()): number {
-    const startMonth = FeeCalculationService.monthOf(feeStartDate);
-    const currentMonth = FeeCalculationService.monthOf(now.toISOString());
-    return Math.max(1, FeeCalculationService.monthDiff(startMonth, currentMonth) + 1);
+    return this.totalBillableMonthsAsOf(feeStartDate, FeeCalculationService.monthOf(now.toISOString()));
   }
 
   /** 累计计费月数：起始月至 asOfMonth（YYYY-MM，含） */
@@ -347,17 +383,29 @@ export class FeeCalculationService {
   }
 
   /**
-   * 剩余应交费月份 / 累计欠费月份推导：
-   * 剩余 = max(0, 累计计费月数 − 已缴费月数)；欠费月份 = 剩余（截至当前月）。
+   * 剩余应交费月份：剩余 = max(0, 累计计费月数 − 已缴费月数)；asOfMonth 为计费截止月。
    */
-  remainingMonths(feeStartDate: string, ledgers: PropertyFeeLedgerEntity[], now: Date = new Date()): number {
-    return Math.max(0, this.totalBillableMonths(feeStartDate, now) - this.paidMonths(ledgers));
+  remainingMonths(feeStartDate: string, ledgers: PropertyFeeLedgerEntity[], asOfMonthOrNow?: string | Date): number {
+    const asOf =
+      typeof asOfMonthOrNow === 'string'
+        ? asOfMonthOrNow
+        : FeeCalculationService.monthOf((asOfMonthOrNow ?? new Date()).toISOString());
+    return Math.max(0, this.totalBillableMonthsAsOf(feeStartDate, asOf) - this.paidMonths(ledgers));
   }
 
-  /** 最早未缴月（续费默认起缴月） */
-  earliestUnpaidMonth(feeStartDate: string, ledgers: PropertyFeeLedgerEntity[], now: Date = new Date()): string {
+  /** 最早未缴月（续费默认起缴月）；上限为 asOfMonth */
+  earliestUnpaidMonth(
+    feeStartDate: string,
+    ledgers: PropertyFeeLedgerEntity[],
+    asOfMonthOrNow?: string | Date,
+  ): string {
     const startMonth = FeeCalculationService.monthOf(feeStartDate);
-    const currentMonth = FeeCalculationService.monthOf(now.toISOString());
+    const asOfMonth =
+      typeof asOfMonthOrNow === 'string'
+        ? asOfMonthOrNow
+        : asOfMonthOrNow instanceof Date
+          ? FeeCalculationService.monthOf(asOfMonthOrNow.toISOString())
+          : FeeCalculationService.monthOf(new Date().toISOString());
     const covered = new Set<string>();
     for (const l of ledgers.filter((x) => x.status === 'effective' || x.status === 'pending')) {
       let cursor = l.startMonth;
@@ -367,7 +415,7 @@ export class FeeCalculationService {
       }
     }
     let cursor = startMonth;
-    while (FeeCalculationService.monthDiff(cursor, currentMonth) >= 0) {
+    while (FeeCalculationService.monthDiff(cursor, asOfMonth) >= 0) {
       if (!covered.has(cursor)) return cursor;
       cursor = FeeCalculationService.addMonths(cursor, 1);
     }
@@ -392,11 +440,12 @@ export class FeeCalculationService {
     return false;
   }
 
-  /** 交房缴费的累计欠费月份数（无台账客户按起始时间推导） */
-  arrearsMonthsFor(customer: CustomerEntity, ledgers: PropertyFeeLedgerEntity[], now: Date = new Date()): number {
-    if (customer.houseStatus !== HouseStatus.UNDELIVERED && ledgers.length > 0) {
-      return this.remainingMonths(customer.feeStartDate, ledgers, now);
-    }
-    return this.remainingMonths(customer.feeStartDate, ledgers, now);
+  /** 交房缴费的累计欠费月份数（asOfMonth 为计费截止月） */
+  arrearsMonthsFor(
+    customer: CustomerEntity,
+    ledgers: PropertyFeeLedgerEntity[],
+    asOfMonthOrNow?: string | Date,
+  ): number {
+    return this.remainingMonths(customer.feeStartDate, ledgers, asOfMonthOrNow);
   }
 }

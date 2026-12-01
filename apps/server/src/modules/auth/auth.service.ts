@@ -4,7 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ErrorCodes } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
-import { UserEntity } from '../../database/entities/auth-entities';
+import { LoginLogEntity, UserEntity } from '../../database/entities/auth-entities';
 
 export interface LoginClaims {
   sub: number;
@@ -27,20 +27,105 @@ export class AuthService {
   constructor(
     private readonly jwtService: JwtService,
     @InjectRepository(UserEntity) private readonly userRepo: Repository<UserEntity>,
+    @InjectRepository(LoginLogEntity) private readonly loginLogRepo: Repository<LoginLogEntity>,
   ) {}
 
-  /** 登录：签发 Access/Refresh 双令牌 */
-  async login(username: string, password: string) {
+  /** 登录：签发 Access/Refresh 双令牌，并写入登录记录 */
+  async login(
+    username: string,
+    password: string,
+    meta?: { clientIp?: string; userAgent?: string },
+  ) {
     const user = await this.userRepo.findOne({ where: { username } });
     if (!user || !verifyPassword(password, user.passwordHash)) {
+      await this.writeLoginLog({
+        companyId: user?.companyId ?? 0,
+        userId: user?.id,
+        username,
+        realName: user?.realName,
+        result: 'FAILED',
+        failReason: '账号或密码错误',
+        clientIp: meta?.clientIp,
+        userAgent: meta?.userAgent,
+      });
       throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '账号或密码错误', 401);
     }
     if (user.status !== 'active') {
+      await this.writeLoginLog({
+        companyId: user.companyId,
+        userId: user.id,
+        username: user.username,
+        realName: user.realName,
+        result: 'FAILED',
+        failReason: '账号已停用',
+        clientIp: meta?.clientIp,
+        userAgent: meta?.userAgent,
+      });
       throw new BusinessException(ErrorCodes.ACCOUNT_DISABLED, undefined, 401);
     }
     user.lastLoginAt = new Date().toISOString();
     await this.userRepo.save(user);
+    await this.writeLoginLog({
+      companyId: user.companyId,
+      userId: user.id,
+      username: user.username,
+      realName: user.realName,
+      result: 'SUCCESS',
+      clientIp: meta?.clientIp,
+      userAgent: meta?.userAgent,
+    });
     return this.issueStaffTokens(user);
+  }
+
+  private async writeLoginLog(input: {
+    companyId: number;
+    userId?: number;
+    username: string;
+    realName?: string;
+    result: string;
+    failReason?: string;
+    clientIp?: string;
+    userAgent?: string;
+  }) {
+    try {
+      await this.loginLogRepo.save(
+        this.loginLogRepo.create({
+          ...input,
+          createdAt: new Date().toISOString(),
+        }),
+      );
+    } catch {
+      // 登录日志失败不阻断登录
+    }
+  }
+
+  /** 近一个月登录记录（默认 30 天） */
+  async listLoginLogs(
+    companyId: number,
+    opts?: { username?: string; result?: string; page?: number; pageSize?: number; days?: number },
+  ) {
+    const days = Math.min(Math.max(opts?.days ?? 30, 1), 90);
+    const page = Math.max(opts?.page ?? 1, 1);
+    const pageSize = Math.min(Math.max(opts?.pageSize ?? 50, 1), 200);
+    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    const qb = this.loginLogRepo
+      .createQueryBuilder('l')
+      .where('l.companyId = :companyId', { companyId })
+      .andWhere('l.createdAt >= :since', { since })
+      .orderBy('l.createdAt', 'DESC')
+      .addOrderBy('l.id', 'DESC')
+      .skip((page - 1) * pageSize)
+      .take(pageSize);
+    if (opts?.username?.trim()) {
+      qb.andWhere('(l.username LIKE :kw OR l.realName LIKE :kw)', {
+        kw: `%${opts.username.trim()}%`,
+      });
+    }
+    if (opts?.result === 'SUCCESS' || opts?.result === 'FAILED') {
+      qb.andWhere('l.result = :result', { result: opts.result });
+    }
+    const [list, total] = await qb.getManyAndCount();
+    return { list, total, page, pageSize, sinceDays: days };
   }
 
   async refresh(refreshToken: string) {
@@ -57,7 +142,7 @@ export class AuthService {
     if (!user || user.status !== 'active') {
       throw new BusinessException(ErrorCodes.ACCOUNT_DISABLED, undefined, 401);
     }
-    return { accessToken: this.jwtService.sign(this.staffClaims(user), { expiresIn: '2h' }) };
+    return { accessToken: this.jwtService.sign(this.staffClaims(user), { expiresIn: '12h' }) };
   }
 
   /** 登出（无状态令牌：前端删除即可，预留黑名单扩展点） */
@@ -68,7 +153,7 @@ export class AuthService {
   issueStaffTokens(user: UserEntity) {
     const claims = this.staffClaims(user);
     return {
-      accessToken: this.jwtService.sign(claims, { expiresIn: '2h' }),
+      accessToken: this.jwtService.sign(claims, { expiresIn: '12h' }),
       refreshToken: this.jwtService.sign({ ...claims, typ: 'refresh' }, { expiresIn: '7d' }),
     };
   }

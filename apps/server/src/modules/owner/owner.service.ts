@@ -1,7 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
-import { ErrorCodes, LedgerStatus, PaymentStatus, ReceiptStatus, ChargeType, FeeItemCode } from '@pms/shared';
+import {
+  AdminInboxType,
+  ErrorCodes,
+  LedgerStatus,
+  PaymentStatus,
+  ReceiptStatus,
+  ChargeType,
+  FeeItemCode,
+  RECEIPT_FIXED_REMARK,
+} from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { JwtService } from '@nestjs/jwt';
 import { TenantService } from '../../common/tenant/tenant.service';
@@ -18,7 +27,7 @@ import {
 import { FeeCalculationService } from '../fee-calculation/fee-calculation.service';
 import { SequenceService } from '../charging/sequence.service';
 import { AuthService } from '../auth/auth.service';
-import { RECEIPT_FIXED_REMARK } from '@pms/shared';
+import { AdminInboxService } from '../admin-inbox/admin-inbox.service';
 import { isValidIdCard, isValidPhone } from '../../common/crypto/crypto.service';
 
 const MAX_FAIL_COUNT = 5;
@@ -36,6 +45,7 @@ export class OwnerService {
     private readonly sequenceService: SequenceService,
     private readonly tenantService: TenantService,
     private readonly authService: AuthService,
+    private readonly adminInboxService: AdminInboxService,
     @InjectRepository(CustomerEntity) private readonly customerRepo: Repository<CustomerEntity>,
     @InjectRepository(PersonEntity) private readonly personRepo: Repository<PersonEntity>,
     @InjectRepository(ProjectEntity) private readonly projectRepo: Repository<ProjectEntity>,
@@ -266,11 +276,12 @@ export class OwnerService {
     };
   }
 
-  /** 我的欠费信息（仅令牌绑定 customer_id 本人） */
+  /** 我的欠费信息（仅令牌绑定 customer_id 本人；口径与管理端 fee-status 一致） */
   async arrears(customerId: number) {
     const companyId = this.tenantService.requireCompanyId();
     const customer = await this.customerRepo.findOne({ where: { id: customerId, companyId } });
     if (!customer) throw new BusinessException(ErrorCodes.UNAUTHORIZED, undefined, 401);
+    const project = await this.projectRepo.findOne({ where: { id: customer.projectId, companyId } });
     const ledgers = await this.dataSource.getRepository(PropertyFeeLedgerEntity).find({
       where: { companyId, customerId },
     });
@@ -279,18 +290,47 @@ export class OwnerService {
       customer.projectId,
       customer.propertyType,
     );
-    const feeEndMonth = new Date().toISOString().slice(0, 7);
-    const totalBillableMonths = this.feeCalculationService.totalBillableMonths(customer.feeStartDate);
-    const paidMonths = this.feeCalculationService.paidMonths(ledgers);
+    const feeEndMonth = await this.feeCalculationService.resolveAsOfMonth(companyId);
+    const feeStartMonth = FeeCalculationService.monthOf(customer.feeStartDate);
+    const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(customer.feeStartDate, feeEndMonth);
+    const paidMonths = this.feeCalculationService.paidMonthsUpTo(ledgers, feeEndMonth);
     const remainingMonths = Math.max(0, totalBillableMonths - paidMonths);
+    const unpaidStart = this.feeCalculationService.earliestUnpaidMonth(
+      customer.feeStartDate,
+      ledgers,
+      feeEndMonth,
+    );
+    const arrearsAmount =
+      remainingMonths > 0
+        ? this.feeCalculationService.calcPropertyFeeMonthsWithProration(
+            customer.houseArea,
+            unpaidStart,
+            remainingMonths,
+            customer.feeStartDate,
+            ctx,
+          ).amount
+        : 0;
+    const pendingMonths = ledgers
+      .filter((l) => l.status === LedgerStatus.PENDING)
+      .reduce((s, l) => s + l.months, 0);
     return {
-      feeStartMonth: customer.feeStartDate.slice(0, 7),
+      customerId: customer.id,
+      customerName: customer.name,
+      roomNo: customer.roomNo,
+      projectName: project?.name ?? '',
+      houseAreaFen: customer.houseArea,
+      feeStartMonth,
+      /** 续费起缴月：最早未缴月（勿与物业费起始月混淆） */
+      earliestUnpaidMonth: unpaidStart,
       feeEndMonth,
       totalBillableMonths,
       paidMonths,
       remainingMonths,
       arrearsMonths: remainingMonths,
-      arrearsAmount: Math.round((customer.houseArea * ctx.unitPrice) / 100) * remainingMonths,
+      arrearsAmount,
+      unitPrice: ctx.unitPrice,
+      pendingMonths,
+      hasPendingCharge: pendingMonths > 0,
       paidLedgers: ledgers.map((l) => ({ startMonth: l.startMonth, endMonth: l.endMonth, months: l.months, status: l.status })),
     };
   }
@@ -318,12 +358,17 @@ export class OwnerService {
         customer.propertyType,
       );
 
-      // 重复提交拦截：同月段 pending/effective 预占
-      if (FeeCalculationService.hasOverlap(input.startMonth, input.months, ledgers)) {
-        throw new BusinessException(ErrorCodes.DUPLICATE_PAYMENT);
-      }
-      // 月数不超剩余应交
-      const totalBillableMonths = this.feeCalculationService.totalBillableMonths(customer.feeStartDate);
+      const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(companyId);
+      // 起缴月以服务端最早未缴月为准，避免前端误传「物业费起始月」导致重叠拦截
+      const startMonth = this.feeCalculationService.earliestUnpaidMonth(
+        customer.feeStartDate,
+        ledgers,
+        asOfMonth,
+      );
+      const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(
+        customer.feeStartDate,
+        asOfMonth,
+      );
       const paidMonths = this.feeCalculationService.paidMonths(ledgers);
       const remainingMonths = Math.max(0, totalBillableMonths - paidMonths);
       if (remainingMonths === 0) {
@@ -332,12 +377,27 @@ export class OwnerService {
       if (input.months > remainingMonths) {
         throw new BusinessException(ErrorCodes.CHARGE_MONTHS_INVALID);
       }
+      if (FeeCalculationService.hasOverlap(startMonth, input.months, ledgers)) {
+        const hasPending = ledgers.some((l) => l.status === LedgerStatus.PENDING);
+        throw new BusinessException(
+          ErrorCodes.DUPLICATE_PAYMENT,
+          hasPending
+            ? '已有缴费登记待物业确认，请等待确认或驳回后再提交'
+            : '该月段已缴纳，请刷新后重试',
+        );
+      }
 
-      const receivable = Math.round((customer.houseArea * ctx.unitPrice) / 100) * input.months;
+      const endMonth = FeeCalculationService.addMonths(startMonth, input.months - 1);
+      const receivable = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
+        customer.houseArea,
+        startMonth,
+        input.months,
+        customer.feeStartDate,
+        ctx,
+      ).amount;
       const project = await manager.findOne(ProjectEntity, { where: { id: customer.projectId } });
       const orderNo = await this.sequenceService.nextOrderNo(manager, companyId, prefix, seqDate);
       const now = new Date().toISOString();
-      const endMonth = FeeCalculationService.addMonths(input.startMonth, input.months - 1);
 
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
@@ -360,7 +420,7 @@ export class OwnerService {
             roomNo: customer.roomNo,
             declaredPaymentMethodCode: input.declaredPaymentMethodCode,
             declaredTradeNo: input.declaredTradeNo,
-            feeStartMonth: input.startMonth,
+            feeStartMonth: startMonth,
             feeEndMonth: endMonth,
             months: input.months,
           }),
@@ -376,7 +436,7 @@ export class OwnerService {
           companyId,
           orderId,
           feeItemCode: FeeItemCode.PROPERTY_FEE,
-          calcBasisSnapshot: `${(customer.houseArea / 100).toFixed(2)}㎡ × ${ctx.unitPrice}分/㎡/月 × ${input.months}个月（${input.startMonth} 至 ${endMonth}）`,
+          calcBasisSnapshot: `${(customer.houseArea / 100).toFixed(2)}㎡ × ${ctx.unitPrice}分/㎡/月 × ${input.months}个月（${startMonth} 至 ${endMonth}）`,
           amount: receivable,
         }),
       );
@@ -387,7 +447,7 @@ export class OwnerService {
           companyId,
           customerId,
           receiptOrderId: orderId,
-          startMonth: input.startMonth,
+          startMonth,
           endMonth,
           months: input.months,
           unitPriceSnapshot: ctx.unitPrice,
@@ -410,7 +470,21 @@ export class OwnerService {
         }),
       );
 
-      return { orderNo, amount: receivable, status: ReceiptStatus.PENDING, months: input.months, startMonth: input.startMonth, endMonth };
+      const amountYuan = (receivable / 100).toFixed(2);
+      await this.adminInboxService.create(
+        {
+          companyId,
+          projectId: customer.projectId,
+          type: AdminInboxType.OWNER_PAYMENT_SUBMIT,
+          title: '业主提交缴费待确认',
+          content: `${project?.name ?? '项目'} ${customer.roomNo} ${customer.name} 申报物业费 ${input.months} 个月（${startMonth}~${endMonth}），金额 ¥${amountYuan}，单号 ${orderNo}`,
+          linkPath: '/payment-confirm',
+          bizRef: `receipt:${orderId}`,
+        },
+        manager,
+      );
+
+      return { orderNo, amount: receivable, status: ReceiptStatus.PENDING, months: input.months, startMonth, endMonth };
     });
   }
 

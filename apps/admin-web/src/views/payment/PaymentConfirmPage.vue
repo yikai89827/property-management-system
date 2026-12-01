@@ -15,7 +15,7 @@
       </el-radio-group>
     </div>
 
-    <el-form inline class="query-form" @submit.prevent>
+    <el-form inline class="query-form" @submit.prevent="onSearch">
       <el-form-item label="当前项目">
         <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
       </el-form-item>
@@ -44,8 +44,8 @@
         />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" @click="onSearch">查询</el-button>
-        <el-button @click="resetQuery">重置</el-button>
+        <el-button type="primary" native-type="submit">查询</el-button>
+        <el-button native-type="button" @click="resetQuery">重置</el-button>
       </el-form-item>
     </el-form>
 

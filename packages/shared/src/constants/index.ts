@@ -108,6 +108,8 @@ export const PermissionCodes = {
   AUDIT_VIEW: 'audit:view',
   FEE_PARAMETER_MANAGE: 'fee-parameter:manage',
   DICT_MANAGE: 'dict:manage',
+  /** 站内消息查看/处理 */
+  NOTIFICATION_VIEW: 'notification:view',
 } as const;
 
 export type PermissionCode = (typeof PermissionCodes)[keyof typeof PermissionCodes];
@@ -157,6 +159,7 @@ export const PERMISSION_GROUPS: { group: string; permissions: { code: Permission
       { code: PermissionCodes.AUDIT_VIEW, name: '审计日志查询', type: 'query_scope' },
       { code: PermissionCodes.FEE_PARAMETER_MANAGE, name: '费用参数配置', type: 'operation' },
       { code: PermissionCodes.DICT_MANAGE, name: '字典管理', type: 'operation' },
+      { code: PermissionCodes.NOTIFICATION_VIEW, name: '站内消息', type: 'query_scope' },
     ],
   },
 ];

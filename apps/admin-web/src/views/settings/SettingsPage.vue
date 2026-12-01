@@ -1,6 +1,26 @@
 <template>
   <el-card>
     <template #header>系统配置（费用参数 / 字典）</template>
+
+    <h4>物业费计费周期</h4>
+    <p class="hint">
+      影响欠费统计与「计费截止月」：按年则算到当年 12 月（攸县等常见口径）；按月则算到当前自然月。历史已出单不受影响。
+      当前截止月：{{ billingAsOfMonth || '—' }}
+    </p>
+    <el-radio-group v-model="billingMode" @change="saveBillingMode">
+      <el-radio
+        v-for="opt in billingOptions"
+        :key="opt.value"
+        :value="opt.value"
+        border
+        style="margin-right: 12px; margin-bottom: 8px"
+      >
+        {{ opt.label }}
+      </el-radio>
+    </el-radio-group>
+
+    <el-divider />
+
     <h4>公司默认费用参数</h4>
     <p class="hint">
       此处为全公司默认值；各小区可在「项目管理 → 费用设定」单独覆盖。调整仅对新生成缴费单生效，历史收款单不变。
@@ -101,11 +121,14 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { FEE_PARAMETER_LABELS, FeeParameterCode } from '@pms/shared';
+import { BillingPeriodMode, FEE_PARAMETER_LABELS, FeeParameterCode } from '@pms/shared';
 import { http } from '@/api/request';
 import { formatDateTime } from '@/utils/format';
 
 const paramLabels = FEE_PARAMETER_LABELS;
+const billingMode = ref<string>(BillingPeriodMode.BY_YEAR);
+const billingAsOfMonth = ref('');
+const billingOptions = ref<{ value: string; label: string }[]>([]);
 /** 显示换算：金额/平方米类参数以元展示 */
 const displayRules: Record<string, number> = {
   [FeeParameterCode.DEPOSIT_DECORATION_AMOUNT]: 100,
@@ -191,7 +214,28 @@ async function toggleMethod(row: Record<string, any>) {
   await loadDicts();
 }
 
+async function loadBillingMode() {
+  const data = await http.get<
+    never,
+    { mode: string; asOfMonth: string; options: { value: string; label: string }[] }
+  >('/fee-parameters/billing-period-mode');
+  billingMode.value = data.mode;
+  billingAsOfMonth.value = data.asOfMonth;
+  billingOptions.value = data.options ?? [];
+}
+
+async function saveBillingMode(mode: string | number | boolean | undefined) {
+  if (typeof mode !== 'string') return;
+  const data = await http.put<never, { mode: string; asOfMonth: string; label: string }>(
+    '/fee-parameters/billing-period-mode',
+    { mode },
+  );
+  billingAsOfMonth.value = data.asOfMonth;
+  ElMessage.success(`已切换为：${data.label}（当前截止月 ${data.asOfMonth}）`);
+}
+
 onMounted(async () => {
+  await loadBillingMode();
   await loadParams();
   await loadDicts();
 });

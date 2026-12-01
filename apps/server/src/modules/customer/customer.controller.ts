@@ -82,6 +82,8 @@ class UpdateCustomerDto {
   @IsOptional() contractDate?: string;
   @IsOptional() feeStartDate?: string;
   @IsOptional() decorateDate?: string;
+  @IsOptional() deliveryDate?: string;
+  @IsOptional() depositBalanceYuan?: number;
   @IsOptional()
   @IsIn(Object.values(ResidentType))
   residentType?: ResidentType;

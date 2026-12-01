@@ -1,7 +1,7 @@
 <template>
   <el-card>
     <template #header>收款单查询</template>
-    <el-form inline>
+    <el-form inline @submit.prevent="load">
       <el-form-item label="时间范围">
         <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" />
       </el-form-item>
@@ -16,7 +16,7 @@
         <el-input v-model="roomNo" style="width: 120px" />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" @click="load">查询</el-button>
+        <el-button type="primary" native-type="submit">查询</el-button>
       </el-form-item>
     </el-form>
     <el-table :data="list" v-loading="loading" border>

@@ -74,9 +74,11 @@ export class PermissionGuard implements CanActivate {
       dataSource.getRepository(AuditLogEntity).create({
         companyId,
         operatorId: userId,
+        operatorName: request.claims?.realName || request.claims?.username,
         actionType: 'PERMISSION_DENIED',
         actionContent: `越权访问 ${request.method} ${request.originalUrl}，缺少权限：${missing}`,
         result: 'DENIED',
+        createdAt: new Date().toISOString(),
       }),
     );
   }

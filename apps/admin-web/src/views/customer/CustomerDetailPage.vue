@@ -2,11 +2,10 @@
   <div v-if="detail">
     <el-page-header title="返回客户列表" @back="$router.back()" :content="`房源档案：${detail.name}（${detail.roomNo}）`" />
     <div class="toolbar">
-      <el-tag v-if="detail.profileLocked" type="warning">档案已锁定</el-tag>
-      <el-tag v-else-if="detail.profileConfirmedAt" type="success">已确认（临时解锁中）</el-tag>
+      <el-tag v-if="detail.profileConfirmedAt" type="success">已确认</el-tag>
       <el-tag v-else type="info">未确认</el-tag>
-      <el-button v-if="!detail.profileConfirmedAt" type="primary" size="small" @click="confirmProfile">确认档案</el-button>
-      <el-button v-if="detail.profileLocked" type="warning" size="small" @click="unlockProfile">解锁修改（30分钟）</el-button>
+      <el-button v-if="canEditProfile" type="primary" size="small" @click="openEdit">编辑资料</el-button>
+      <el-button v-if="!detail.profileConfirmedAt && canEditProfile" size="small" @click="confirmProfile">确认档案</el-button>
       <el-button type="danger" plain size="small" @click="resaleVisible = true">房屋转售</el-button>
     </div>
 
@@ -183,7 +182,12 @@
           <template #header>2. 计费总览（本房源一体）</template>
           <el-descriptions :column="2" border v-if="feeStatus">
             <el-descriptions-item label="计费起始月">{{ feeStatus.feeStartMonth }}</el-descriptions-item>
-            <el-descriptions-item label="计费截止月">{{ feeStatus.feeEndMonth }}</el-descriptions-item>
+            <el-descriptions-item label="计费截止月">
+              {{ feeStatus.feeEndMonth }}
+              <el-tag size="small" type="info" style="margin-left: 6px">
+                {{ feeStatus.billingPeriodMode === 'BY_MONTH' ? '按月' : '按年' }}
+              </el-tag>
+            </el-descriptions-item>
             <el-descriptions-item label="适用单价">
               {{ ((feeStatus.unitPrice ?? 0) / 100).toFixed(2) }} 元/㎡/月
               （{{ propertyLabels[feeStatus.propertyType] ?? '住房' }}）
@@ -235,6 +239,62 @@
       </el-col>
     </el-row>
 
+    <el-dialog v-model="editVisible" title="编辑客户资料" width="560" destroy-on-close>
+      <el-alert
+        type="info"
+        :closable="false"
+        style="margin-bottom: 12px"
+        title="修改会写入变更历史。装修报备后房屋状态为「已装修」不可回退；空置优惠以报备为准。"
+      />
+      <el-form :model="editForm" label-width="110px">
+        <el-form-item label="姓名" required>
+          <el-input v-model="editForm.name" maxlength="50" />
+        </el-form-item>
+        <el-form-item label="手机号" required>
+          <el-input v-model="editForm.phone" maxlength="11" />
+        </el-form-item>
+        <el-form-item label="身份证号">
+          <el-input v-model="editForm.idCard" maxlength="18" placeholder="可选" />
+        </el-form-item>
+        <el-form-item label="住户类型">
+          <el-radio-group v-model="editForm.residentType">
+            <el-radio v-for="(label, v) in residentLabels" :key="v" :value="v">{{ label }}</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="房屋性质">
+          <el-select v-model="editForm.propertyType" style="width: 100%">
+            <el-option :value="PropertyType.RESIDENTIAL" :label="propertyLabels[PropertyType.RESIDENTIAL]" />
+            <el-option :value="PropertyType.COMMERCIAL_L1" :label="propertyLabels[PropertyType.COMMERCIAL_L1]" />
+            <el-option :value="PropertyType.COMMERCIAL_L2" :label="propertyLabels[PropertyType.COMMERCIAL_L2]" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="房屋面积" required>
+          <el-input-number v-model="editForm.houseArea" :min="0.01" :precision="2" :step="1" />
+          <span style="margin-left: 8px">㎡</span>
+        </el-form-item>
+        <el-form-item label="物业费起始" required>
+          <el-date-picker v-model="editForm.feeStartDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="交房时间">
+          <el-date-picker v-model="editForm.deliveryDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" clearable />
+        </el-form-item>
+        <el-form-item label="装修时间">
+          <el-date-picker v-model="editForm.decorateDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" clearable />
+        </el-form-item>
+        <el-form-item label="合同签约">
+          <el-date-picker v-model="editForm.contractDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" clearable />
+        </el-form-item>
+        <el-form-item label="装修押金余额">
+          <el-input-number v-model="editForm.depositBalanceYuan" :min="0" :precision="2" :step="100" />
+          <span style="margin-left: 8px">元</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="editSaving" @click="submitEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="resaleVisible" title="房屋转售（缴费台账继承本房源）" width="520">
       <el-alert type="warning" :closable="false" style="margin-bottom: 12px" title="转售后新业主需重新确认档案；历史缴费仍保留在本房源。" />
       <el-form :model="resaleForm" label-width="100px">
@@ -280,11 +340,15 @@ import {
   RESIDENT_TYPE_LABELS,
   ResidentType,
 } from '@pms/shared';
+import { PermissionCodes } from '@pms/shared';
 import { http } from '@/api/request';
+import { useAuthStore } from '@/stores/auth';
 import { decorateStatusLabel, fieldLabel, formatDate, formatDateTime } from '@/utils/format';
 
 const route = useRoute();
+const auth = useAuthStore();
 const customerId = computed(() => Number(route.params.id));
+const canEditProfile = computed(() => auth.hasPermission(PermissionCodes.CUSTOMER_UPDATE));
 const detail = ref<Record<string, any> | null>(null);
 const feeStatus = ref<Record<string, any> | null>(null);
 const changeLogs = ref<Record<string, any>[]>([]);
@@ -331,7 +395,22 @@ function isValidPlateNoLocal(plate: string, kind: 'fuel' | 'nev'): boolean {
   return /^[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-HJ-NP-Z][A-HJ-NP-Z0-9]{5}[A-HJ-NP-Z0-9]$/.test(plate);
 }
 const resaleVisible = ref(false);
+const editVisible = ref(false);
+const editSaving = ref(false);
 const filingForm = reactive({ startDate: '', endDate: '', remark: '' });
+const editForm = reactive({
+  name: '',
+  phone: '',
+  idCard: '',
+  residentType: ResidentType.OWNER as string,
+  propertyType: PropertyType.RESIDENTIAL as string,
+  houseArea: 0,
+  feeStartDate: '',
+  deliveryDate: '' as string | undefined,
+  decorateDate: '' as string | undefined,
+  contractDate: '' as string | undefined,
+  depositBalanceYuan: 0,
+});
 const resaleForm = reactive({
   name: '',
   phone: '',
@@ -355,20 +434,60 @@ async function load() {
 async function confirmProfile() {
   try {
     await http.post(`/customers/${customerId.value}/confirm-profile`);
-    ElMessage.success('档案已确认锁定');
+    ElMessage.success('档案已确认');
     await load();
   } catch {
     /* interceptor */
   }
 }
 
-async function unlockProfile() {
+function openEdit() {
+  if (!detail.value) return;
+  editForm.name = detail.value.name ?? '';
+  editForm.phone = detail.value.phone ?? '';
+  editForm.idCard = detail.value.idCard ?? '';
+  editForm.residentType = detail.value.residentType ?? ResidentType.OWNER;
+  editForm.propertyType = detail.value.propertyType || PropertyType.RESIDENTIAL;
+  editForm.houseArea = Number(((detail.value.houseAreaFen ?? 0) / 100).toFixed(2));
+  editForm.feeStartDate = detail.value.feeStartDate ?? '';
+  editForm.deliveryDate = detail.value.deliveryDate || undefined;
+  editForm.decorateDate = detail.value.decorateDate || undefined;
+  editForm.contractDate = detail.value.contractDate || undefined;
+  editForm.depositBalanceYuan = Number(((detail.value.depositBalanceFen ?? 0) / 100).toFixed(2));
+  editVisible.value = true;
+}
+
+async function submitEdit() {
+  if (!editForm.name.trim() || !editForm.phone.trim() || !editForm.feeStartDate || !editForm.houseArea) {
+    ElMessage.warning('请填写姓名、手机号、房屋面积、物业费起始日期');
+    return;
+  }
+  if (!/^1[3-9]\d{9}$/.test(editForm.phone)) {
+    ElMessage.warning('手机号格式不正确');
+    return;
+  }
+  editSaving.value = true;
   try {
-    await http.post(`/customers/${customerId.value}/unlock-profile`);
-    ElMessage.success('已临时解锁，请尽快完成修改');
+    await http.patch(`/customers/${customerId.value}`, {
+      name: editForm.name.trim(),
+      phone: editForm.phone.trim(),
+      idCard: editForm.idCard.trim() || '',
+      residentType: editForm.residentType,
+      propertyType: editForm.propertyType,
+      houseArea: editForm.houseArea,
+      feeStartDate: editForm.feeStartDate,
+      deliveryDate: editForm.deliveryDate || '',
+      decorateDate: editForm.decorateDate || '',
+      contractDate: editForm.contractDate || '',
+      depositBalanceYuan: editForm.depositBalanceYuan,
+    });
+    ElMessage.success('资料已保存');
+    editVisible.value = false;
     await load();
   } catch {
     /* interceptor */
+  } finally {
+    editSaving.value = false;
   }
 }
 

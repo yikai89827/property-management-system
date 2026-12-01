@@ -183,6 +183,51 @@ export class AuditLogEntity {
   @Column({ name: 'result' })
   result!: string;
 
+  /** 客户端 IP（敏感操作追溯） */
+  @Column({ name: 'client_ip', nullable: true })
+  clientIp?: string;
+
+  /** User-Agent 摘要 */
+  @Column({ name: 'user_agent', nullable: true, length: 500 })
+  userAgent?: string;
+
+  @Column({ name: 'created_at' })
+  createdAt!: string;
+}
+
+/** 员工登录记录（保留近月查询；写入后不改不删） */
+@Entity('login_log')
+@Index(['companyId', 'createdAt'])
+@Index(['companyId', 'userId', 'createdAt'])
+export class LoginLogEntity {
+  @PrimaryGeneratedColumn()
+  id!: number;
+
+  @Column({ name: 'company_id' })
+  companyId!: number;
+
+  @Column({ name: 'user_id', nullable: true })
+  userId?: number;
+
+  @Column({ name: 'username' })
+  username!: string;
+
+  @Column({ name: 'real_name', nullable: true })
+  realName?: string;
+
+  /** SUCCESS / FAILED */
+  @Column({ name: 'result' })
+  result!: string;
+
+  @Column({ name: 'fail_reason', nullable: true })
+  failReason?: string;
+
+  @Column({ name: 'client_ip', nullable: true })
+  clientIp?: string;
+
+  @Column({ name: 'user_agent', nullable: true, length: 500 })
+  userAgent?: string;
+
   @Column({ name: 'created_at' })
   createdAt!: string;
 }
@@ -227,5 +272,6 @@ export const authEntities = [
   UserPermissionOverrideEntity,
   UserProjectScopeEntity,
   AuditLogEntity,
+  LoginLogEntity,
   ExtKeyRegistryEntity,
 ];

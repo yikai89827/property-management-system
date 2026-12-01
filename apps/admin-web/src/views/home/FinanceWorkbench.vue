@@ -1,7 +1,7 @@
 <template>
   <div class="finance" v-loading="loading">
     <el-card shadow="never" class="filter-card">
-      <el-form :inline="true" @submit.prevent>
+      <el-form :inline="true" @submit.prevent="load">
         <el-form-item label="当前项目">
           <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
         </el-form-item>
@@ -32,8 +32,8 @@
           />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="load">查询</el-button>
-          <el-button link type="primary" @click="$router.push('/statistics')">完整统计 →</el-button>
+          <el-button type="primary" native-type="submit">查询</el-button>
+          <el-button link type="primary" native-type="button" @click="$router.push('/statistics')">完整统计 →</el-button>
         </el-form-item>
       </el-form>
     </el-card>

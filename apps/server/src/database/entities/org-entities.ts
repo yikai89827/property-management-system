@@ -12,6 +12,10 @@ export class CompanyEntity {
   @Column({ name: 'status', default: CommonStatus.ACTIVE })
   status!: string;
 
+  /** 物业费计费周期：BY_YEAR（默认）/ BY_MONTH */
+  @Column({ name: 'billing_period_mode', default: 'BY_YEAR' })
+  billingPeriodMode!: string;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: string;
 

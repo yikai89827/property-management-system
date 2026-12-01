@@ -6,8 +6,10 @@
         <span v-else class="logo-text">{{ companyName }}</span>
       </div>
       <el-menu
+        :key="menuRenderKey"
         router
-        :default-active="$route.path"
+        :default-active="route.path"
+        :default-openeds="openedMenus"
         :collapse="collapsed"
         :collapse-transition="false"
         class="menu"
@@ -15,25 +17,42 @@
         :text-color="theme.isDark ? '#c9d1d9' : undefined"
         :active-text-color="theme.isDark ? '#409eff' : undefined"
       >
-        <template v-for="m in menus" :key="m.title + m.path">
-          <el-menu-item v-if="!m.phase2" :index="m.path">
-            <el-icon>
-              <component :is="iconMap[m.icon]" />
-            </el-icon>
+        <template v-for="m in menus" :key="m.type === 'item' ? m.path : m.key">
+          <el-menu-item v-if="m.type === 'item'" :index="m.path">
+            <el-icon><component :is="iconMap[m.icon]" /></el-icon>
             <template #title>{{ m.title }}</template>
           </el-menu-item>
-          <el-tooltip
-            v-else
-            :content="`${m.title}：属于二期开发范围`"
-            placement="right"
-          >
-            <li class="el-menu-item is-disabled phase2">
-              <el-icon>
-                <component :is="iconMap[m.icon]" />
-              </el-icon>
-              <span v-show="!collapsed" class="phase2-title">{{ m.title }}</span>
-            </li>
-          </el-tooltip>
+
+          <el-sub-menu v-else-if="m.type === 'group'" :index="m.key">
+            <template #title>
+              <el-icon><component :is="iconMap[m.icon]" /></el-icon>
+              <span>{{ m.title }}</span>
+            </template>
+            <el-menu-item v-for="c in m.children" :key="c.path" :index="c.path">
+              <el-icon><component :is="iconMap[c.icon]" /></el-icon>
+              <template #title>{{ c.title }}</template>
+            </el-menu-item>
+          </el-sub-menu>
+
+          <el-sub-menu v-else class="phase2-group" :index="m.key">
+            <template #title>
+              <el-icon><component :is="iconMap[m.icon]" /></el-icon>
+              <span>{{ m.title }}</span>
+            </template>
+            <el-menu-item
+              v-for="c in m.children"
+              :key="c.title"
+              :index="`phase2:${c.title}`"
+              disabled
+            >
+              <el-icon><component :is="iconMap[c.icon]" /></el-icon>
+              <template #title>
+                <el-tooltip content="属于二期开发范围" placement="right" :disabled="collapsed">
+                  <span>{{ c.title }}（二期）</span>
+                </el-tooltip>
+              </template>
+            </el-menu-item>
+          </el-sub-menu>
         </template>
       </el-menu>
       <div class="aside-footer">
@@ -77,6 +96,42 @@
           </el-select>
         </div>
         <div class="user-area">
+          <el-popover
+            v-if="inbox.canView.value"
+            v-model:visible="inboxPopoverVisible"
+            placement="bottom-end"
+            :width="360"
+            trigger="click"
+            :teleported="true"
+            @show="onInboxPopoverShow"
+          >
+            <template #reference>
+              <span class="bell-wrap" role="button" tabindex="0" title="消息通知" @keydown.enter.prevent="inboxPopoverVisible = !inboxPopoverVisible">
+                <el-badge :value="inbox.unreadCount.value" :hidden="!inbox.unreadCount.value" :max="99">
+                  <el-button class="bell-btn" circle type="primary" plain>
+                    <el-icon :size="18"><Bell /></el-icon>
+                  </el-button>
+                </el-badge>
+              </span>
+            </template>
+            <div class="inbox-pop">
+              <div class="inbox-pop-hd">
+                <strong>消息通知</strong>
+                <el-button link type="primary" @click="goNotifications">全部</el-button>
+              </div>
+              <el-empty v-if="!inbox.latest.value.length" description="暂无新消息" :image-size="56" />
+              <ul v-else class="inbox-list">
+                <li v-for="item in inbox.latest.value.slice(0, 8)" :key="item.id" @click="openInboxItem(item)">
+                  <div class="t">{{ item.title }}</div>
+                  <div class="c">{{ item.content }}</div>
+                </li>
+              </ul>
+              <div class="inbox-pop-ft">
+                <el-button type="primary" link @click="goNotifications">进入消息中心</el-button>
+              </div>
+              <div v-if="!inbox.canUseDesktopNotification" class="inbox-hint">配置 HTTPS 域名后可启用桌面通知</div>
+            </div>
+          </el-popover>
           <el-tooltip :content="theme.isDark ? '切换日间主题' : '切换夜间主题'" placement="bottom">
             <el-button class="theme-btn" circle @click="theme.toggle()">
               {{ theme.isDark ? '日' : '夜' }}
@@ -95,29 +150,37 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import {
   Avatar,
+  Bell,
   CircleCheck,
   Coin,
+  Collection,
   DataAnalysis,
+  Document,
   Expand,
   Fold,
+  Folder,
   HomeFilled,
   Key,
   List,
   Lock,
+  Monitor,
   OfficeBuilding,
   Present,
   Setting,
   Tickets,
+  Tools,
   User,
   Wallet,
 } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/stores/auth';
 import { useProjectStore } from '@/stores/project';
 import { useThemeStore } from '@/stores/theme';
-import { buildMenus, type MenuIconName } from '@/router';
+import { buildMenus, findOpenMenuKeys, type MenuIconName } from '@/router';
+import { useAdminInbox, type InboxItem } from '@/composables/useAdminInbox';
+import { http } from '@/api/request';
 
 const COLLAPSE_KEY = 'pms_aside_collapsed';
 
@@ -125,7 +188,11 @@ const auth = useAuthStore();
 const projectStore = useProjectStore();
 const theme = useThemeStore();
 const router = useRouter();
+const route = useRoute();
 const menus = computed(() => buildMenus(auth.userInfo?.permissions ?? []));
+const openedMenus = computed(() => findOpenMenuKeys(route.path, menus.value));
+/** 随当前分组重挂载，保证 default-openeds 生效 */
+const menuRenderKey = computed(() => `${collapsed.value ? 'c' : 'e'}:${openedMenus.value.join('|')}`);
 const companyName = computed(() => auth.userInfo?.companyName ?? '物业管理系统');
 
 const iconMap: Record<MenuIconName, unknown> = {
@@ -143,7 +210,40 @@ const iconMap: Record<MenuIconName, unknown> = {
   List,
   Avatar,
   Present,
+  Bell,
+  Monitor,
+  Document,
+  Folder,
+  Collection,
+  Tools,
 };
+
+const inbox = useAdminInbox();
+const inboxPopoverVisible = ref(false);
+
+function onInboxPopoverShow() {
+  void inbox.poll();
+}
+
+function goNotifications() {
+  inboxPopoverVisible.value = false;
+  void router.push('/notifications');
+}
+
+async function openInboxItem(item: InboxItem) {
+  inboxPopoverVisible.value = false;
+  try {
+    await http.post(`/admin-inbox/messages/${item.id}/read`);
+  } catch {
+    /* ignore */
+  }
+  inbox.unreadCount.value = Math.max(0, inbox.unreadCount.value - 1);
+  if (item.linkPath) {
+    await router.push(item.linkPath);
+  } else {
+    await router.push('/notifications');
+  }
+}
 
 const collapsed = ref(localStorage.getItem(COLLAPSE_KEY) === '1');
 const asideWidth = computed(() => (collapsed.value ? '64px' : '220px'));
@@ -251,24 +351,56 @@ onMounted(() => {
 .user-area { display: flex; align-items: center; gap: 12px; }
 .user-name { color: var(--pms-text-secondary); }
 .theme-btn { font-weight: 600; }
-.main { background: var(--pms-main-bg); }
-.phase2 {
-  cursor: not-allowed;
-  color: var(--pms-text-muted);
-  display: flex;
+.bell-wrap {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 56px;
-  padding: 0 20px;
+  cursor: pointer;
+  line-height: 1;
+}
+.bell-btn { color: var(--pms-text-secondary); }
+.inbox-pop-hd {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.inbox-pop-ft {
+  margin-top: 8px;
+  text-align: center;
+  border-top: 1px solid var(--pms-border);
+  padding-top: 6px;
+}
+.inbox-list {
   list-style: none;
-}
-.aside.collapsed .phase2 {
-  justify-content: center;
+  margin: 0;
   padding: 0;
+  max-height: 320px;
+  overflow: auto;
 }
-.phase2-title {
+.inbox-list li {
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--pms-border);
+  cursor: pointer;
+}
+.inbox-list li:hover { background: var(--el-fill-color-light); }
+.inbox-list .t { font-weight: 600; font-size: 13px; }
+.inbox-list .c {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--pms-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.inbox-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--pms-text-muted);
+}
+.main { background: var(--pms-main-bg); }
+.phase2-group :deep(.el-menu-item.is-disabled) {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 </style>

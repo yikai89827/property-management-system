@@ -21,6 +21,7 @@ import { PaymentModule } from './modules/payment/payment.module';
 import { OwnerModule } from './modules/owner/owner.module';
 import { StatisticsModule } from './modules/statistics/statistics.module';
 import { NotificationModule } from './modules/notification/notification.module';
+import { AdminInboxModule } from './modules/admin-inbox/admin-inbox.module';
 import { WorkOrderModule } from './modules/phase2/work-order.module';
 import { HrModule } from './modules/phase2/hr.module';
 import { ValueAddedServiceModule } from './modules/phase2/value-added-service.module';
@@ -42,6 +43,7 @@ import { ValueAddedServiceModule } from './modules/phase2/value-added-service.mo
     OwnerModule,
     StatisticsModule,
     NotificationModule,
+    AdminInboxModule,
     WorkOrderModule,
     HrModule,
     ValueAddedServiceModule,

@@ -1,7 +1,7 @@
 <template>
   <el-card>
     <template #header>统计报表（八类）</template>
-    <el-form inline>
+    <el-form inline @submit.prevent="load">
       <el-form-item label="当前项目">
         <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
       </el-form-item>
@@ -20,8 +20,8 @@
         <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" @click="load">查询</el-button>
-        <el-button :disabled="!exportRows.length" @click="exportXlsx">导出 Excel</el-button>
+        <el-button type="primary" native-type="submit">查询</el-button>
+        <el-button native-type="button" :disabled="!exportRows.length" @click="exportXlsx">导出 Excel</el-button>
       </el-form-item>
     </el-form>
 

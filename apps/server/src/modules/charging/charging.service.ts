@@ -151,7 +151,8 @@ export class ChargingService {
         input.projectId,
         customer.propertyType,
       );
-      const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers);
+      const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(companyId);
+      const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers, asOfMonth);
       const items = this.feeCalculationService.calcDeliveryFees(
         customer.houseArea,
         arrearsMonths,
@@ -323,7 +324,11 @@ export class ChargingService {
         input.projectId,
         customer.propertyType,
       );
-      const totalBillableMonths = this.feeCalculationService.totalBillableMonths(customer.feeStartDate);
+      const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(companyId);
+      const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(
+        customer.feeStartDate,
+        asOfMonth,
+      );
       const paidMonths = this.feeCalculationService.paidMonths(ledgers);
       const remainingMonths = Math.max(0, totalBillableMonths - paidMonths);
       if (!Number.isInteger(input.months) || input.months <= 0 || input.months > 120) {

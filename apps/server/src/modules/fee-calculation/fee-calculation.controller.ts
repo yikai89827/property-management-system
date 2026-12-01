@@ -61,7 +61,8 @@ export class FeeCalculationController {
       projectId,
       customer.propertyType,
     );
-    const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers);
+    const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(this.companyId());
+    const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers, asOfMonth);
     const feeItems = this.feeCalculationService.calcDeliveryFees(
       customer.houseArea,
       arrearsMonths,
@@ -71,7 +72,6 @@ export class FeeCalculationController {
     const vacantEligible = isVacantDiscountEligible(customer.houseStatus);
     const depositDeductAllowed = await this.customerService.hasActiveDecorateFiling(this.companyId(), customer.id);
     const feeStartMonth = FeeCalculationService.monthOf(customer.feeStartDate);
-    const feeEndMonth = FeeCalculationService.monthOf(new Date().toISOString());
     return {
       customer: {
         ...this.customerService.toSummary(customer),
@@ -83,7 +83,7 @@ export class FeeCalculationController {
       },
       arrearsMonths,
       feeStartMonth,
-      feeEndMonth,
+      feeEndMonth: asOfMonth,
       feeItems,
       totalReceivable: feeItems.reduce((sum, f) => sum + f.amount, 0),
     };
@@ -102,14 +102,16 @@ export class FeeCalculationController {
       customer.propertyType,
     );
 
-    const totalBillableMonths = this.feeCalculationService.totalBillableMonths(customer.feeStartDate);
+    const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(this.companyId());
+    const billingMode = await this.feeCalculationService.getBillingPeriodMode(this.companyId());
+    const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(customer.feeStartDate, asOfMonth);
     const paidMonths = this.feeCalculationService.paidMonths(ledgers);
     const remainingMonths = Math.max(0, totalBillableMonths - paidMonths);
-    // 允许预缴：已缴清到当前月时仍可续缴未来月；默认月数取欠费月或 12
+    // 允许预缴：已缴清到截止月时仍可续缴未来月；默认月数取欠费月或 12
     const feeStartMonth =
       dto.startMonth && /^\d{4}-\d{2}$/.test(dto.startMonth)
         ? dto.startMonth
-        : this.feeCalculationService.earliestUnpaidMonth(customer.feeStartDate, ledgers);
+        : this.feeCalculationService.earliestUnpaidMonth(customer.feeStartDate, ledgers, asOfMonth);
     const months = dto.months ?? (remainingMonths > 0 ? remainingMonths : 12);
     const feeEndMonth = FeeCalculationService.addMonths(feeStartMonth, months - 1);
     const unitPrice = ctx.unitPrice;
@@ -149,7 +151,8 @@ export class FeeCalculationController {
         feeStartMonth,
         feeEndMonth,
         billableFromMonth: FeeCalculationService.monthOf(customer.feeStartDate),
-        billableToMonth: FeeCalculationService.monthOf(new Date().toISOString()),
+        billableToMonth: asOfMonth,
+        billingPeriodMode: billingMode,
         totalBillableMonths,
         paidMonths,
         remainingMonths,
@@ -171,7 +174,11 @@ export class FeeCalculationController {
   async feeStatus(@Query('customerId') customerId: string, @Query('asOf') asOf?: string) {
     const customer = await this.customerService.getOrThrow(this.companyId(), Number(customerId));
     const ledgers = await this.ledgerRepo.find({ where: { companyId: this.companyId(), customerId: customer.id } });
-    const asOfMonth = asOf && /^\d{4}-\d{2}$/.test(asOf) ? asOf : FeeCalculationService.monthOf(new Date().toISOString());
+    const billingMode = await this.feeCalculationService.getBillingPeriodMode(this.companyId());
+    const asOfMonth =
+      asOf && /^\d{4}-\d{2}$/.test(asOf)
+        ? asOf
+        : await this.feeCalculationService.resolveAsOfMonth(this.companyId());
     const feeStartMonth = FeeCalculationService.monthOf(customer.feeStartDate);
     const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(customer.feeStartDate, asOfMonth);
     const paidMonths = this.feeCalculationService.paidMonthsUpTo(ledgers, asOfMonth);
@@ -181,11 +188,7 @@ export class FeeCalculationController {
       customer.projectId,
       customer.propertyType,
     );
-    const unpaidStart = this.feeCalculationService.earliestUnpaidMonth(
-      customer.feeStartDate,
-      ledgers,
-      new Date(`${asOfMonth}-28T00:00:00Z`),
-    );
+    const unpaidStart = this.feeCalculationService.earliestUnpaidMonth(customer.feeStartDate, ledgers, asOfMonth);
     const arrearsAmount =
       remainingMonths > 0
         ? this.feeCalculationService.calcPropertyFeeMonthsWithProration(
@@ -200,6 +203,7 @@ export class FeeCalculationController {
       feeStartDate: customer.feeStartDate,
       feeStartMonth,
       feeEndMonth: asOfMonth,
+      billingPeriodMode: billingMode,
       totalBillableMonths,
       paidMonths,
       remainingMonths,
