@@ -12,6 +12,7 @@ import {
   PropertyType,
   normalizePropertyType,
   ResidentType,
+  yuanToFen,
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { CryptoService, isValidIdCard, isValidPhone, isValidPlateNo } from '../../common/crypto/crypto.service';
@@ -183,9 +184,9 @@ export class CustomerService {
       throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '所属项目不存在');
     }
 
-    const houseAreaFen = Math.round(input.houseArea * 100);
-    if (houseAreaFen <= 0 || !Number.isFinite(input.houseArea) || Math.abs(input.houseArea * 100 - houseAreaFen) > 1e-9) {
-      throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID, '房屋面积必须大于 0 且最多两位小数');
+    const houseAreaFen = yuanToFen(input.houseArea);
+    if (houseAreaFen <= 0 || !Number.isFinite(input.houseArea)) {
+      throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID, '房屋面积必须大于 0');
     }
 
     const exists = await this.customerRepo.findOne({
@@ -206,7 +207,7 @@ export class CustomerService {
 
     const depositBalanceFen =
       input.depositBalanceYuan != null && Number.isFinite(input.depositBalanceYuan)
-        ? Math.max(0, Math.round(Number(input.depositBalanceYuan) * 100))
+        ? Math.max(0, yuanToFen(Number(input.depositBalanceYuan)))
         : 0;
     const customer = await this.customerRepo.save(
       this.customerRepo.create({
@@ -385,22 +386,19 @@ export class CustomerService {
     const contractDate = this.normalizeImportDate(get('合同日期', '合同签约时间', 'contractDate'), true);
     const decorateDate = this.normalizeImportDate(get('装修日期', '装修时间', 'decorateDate'), true);
     const deliveryDate = this.normalizeImportDate(get('交房时间', '交房日期', 'deliveryDate'), true);
-    const depositBalanceRaw = get('装修押金余额', '押金余额', 'depositBalance');
-    const depositBalanceYuan =
-      depositBalanceRaw === undefined || depositBalanceRaw === null || String(depositBalanceRaw).trim() === ''
-        ? undefined
-        : Number(depositBalanceRaw);
-    if (depositBalanceYuan != null && (!Number.isFinite(depositBalanceYuan) || depositBalanceYuan < 0)) {
-      throw new Error('装修押金余额须为 ≥0 的数字（元）');
-    }
+    const depositBalanceYuan = this.parseImportMoneyYuan(
+      get('装修押金余额', '押金余额', 'depositBalance'),
+      '装修押金余额',
+    );
 
     const statusRaw = get('房屋状态', 'houseStatus');
-    let houseStatus = this.parseHouseStatus(String(statusRaw ?? (decorateDate ? '已装修' : deliveryDate ? '未装修' : '未装修')));
-    // 有装修日期 → 已装修；有交房无装修 → 至少未装修
+    // 默认未交房：交房时间只作档案信息，不代表已在本系统交房缴费；交房缴费成功后才改为未装修
+    let houseStatus = statusRaw
+      ? this.parseHouseStatus(String(statusRaw))
+      : decorateDate
+        ? HouseStatus.DECORATED
+        : HouseStatus.UNDELIVERED;
     if (decorateDate) houseStatus = HouseStatus.DECORATED;
-    else if (deliveryDate && normalizeHouseStatus(houseStatus) === HouseStatus.UNDELIVERED) {
-      houseStatus = HouseStatus.UNDECORATED;
-    }
 
     const residentType = this.parseResidentType(String(get('住户类型', '身份', 'residentType') ?? '业主'));
     const propertyType = this.parsePropertyType(String(get('房屋性质', '物业类型', 'propertyType') ?? '住房'));
@@ -432,6 +430,25 @@ export class CustomerService {
     };
   }
 
+  /**
+   * 导入金额（元）：允许 0（存量已清零）；空则 undefined。
+   * 兼容 "0" / "0.00" / "2,096" / "2096元"。
+   */
+  private parseImportMoneyYuan(v: unknown, fieldLabel: string): number | undefined {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v) || v < 0) throw new Error(`${fieldLabel}须为 ≥0 的数字（元），允许为 0`);
+      return v;
+    }
+    const s = String(v).trim();
+    if (s === '') return undefined;
+    const n = Number(s.replace(/[,，\s]/g, '').replace(/元$/u, ''));
+    if (!Number.isFinite(n) || n < 0) {
+      throw new Error(`${fieldLabel}须为 ≥0 的数字（元），允许为 0`);
+    }
+    return n;
+  }
+
   /** 瞬时时间 → 东八区日历日 YYYY-MM-DD（避免 ISO/UTC 截出前一天） */
   private formatShanghaiDate(d: Date): string {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -457,17 +474,24 @@ export class CustomerService {
     if (v instanceof Date && !Number.isNaN(v.getTime())) {
       return this.formatShanghaiDate(v);
     }
-    if (typeof v === 'number' && Number.isFinite(v)) {
-      // Excel 序列日（1900 日期系统，基准 1899-12-30）
+    // Excel 序列日（含数字字符串 "44927"）
+    const asNum = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : NaN;
+    if (Number.isFinite(asNum) && asNum > 20000 && asNum < 80000) {
       const epoch = Date.UTC(1899, 11, 30);
-      const d = new Date(epoch + Math.round(v) * 86400000);
+      const d = new Date(epoch + Math.round(asNum) * 86400000);
       const y = d.getUTCFullYear();
       const m = String(d.getUTCMonth() + 1).padStart(2, '0');
       const day = String(d.getUTCDate()).padStart(2, '0');
       return `${y}-${m}-${day}`;
     }
-    const s = String(v).trim().replace(/\//g, '-');
-    // 纯日期 2023-1-1 / 2023-01-01（无时分秒）→ 按字面日历日
+    const raw = String(v).trim();
+    // 中文日期 2023年1月1日
+    const cn = raw.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/);
+    if (cn) {
+      return `${cn[1]}-${cn[2].padStart(2, '0')}-${cn[3].padStart(2, '0')}`;
+    }
+    const s = raw.replace(/\//g, '-').replace(/\./g, '-');
+    // 纯日期 2023-1-1 / 2023-01-01（无时分秒）→ 按字面日历日，禁止再按 UTC 截断
     const plain = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
     if (plain) {
       return `${plain[1]}-${plain[2].padStart(2, '0')}-${plain[3].padStart(2, '0')}`;
@@ -477,12 +501,12 @@ export class CustomerService {
     if (ym) {
       return `${ym[1]}-${ym[2].padStart(2, '0')}-01`;
     }
-    // 带时间的 ISO / 空格时间：按东八区取日历日
+    // 带时间的 ISO / 空格时间：按东八区取日历日（避免 2022-12-31T16:00:00.000Z → 截成 12-31）
     if (/^\d{4}-\d{1,2}-\d{1,2}[T\s]/.test(s)) {
       const d = new Date(s);
       if (!Number.isNaN(d.getTime())) return this.formatShanghaiDate(d);
     }
-    throw new Error(`无法识别的日期：${s}`);
+    throw new Error(`无法识别的日期：${raw}`);
   }
 
   private parseHouseStatus(label: string): HouseStatus {
@@ -503,7 +527,7 @@ export class CustomerService {
       空置: HouseStatus.UNDECORATED,
       VACANT: HouseStatus.UNDECORATED,
     };
-    return normalizeHouseStatus(map[label.trim()] ?? HouseStatus.UNDECORATED);
+    return normalizeHouseStatus(map[label.trim()] ?? HouseStatus.UNDELIVERED);
   }
 
   private parseResidentType(label: string): ResidentType {
@@ -896,7 +920,8 @@ export class CustomerService {
       },
       houseArea: (v) => {
         const area = Number(v);
-        const areaFen = Math.round(area * 100);
+        // 面积按三位小数 ×1000 再落到百分位存储，避免 *100 浮点误差
+        const areaFen = yuanToFen(area);
         if (areaFen <= 0) throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID);
         trackable['houseArea'] = area;
         customer.houseArea = areaFen;
@@ -920,9 +945,9 @@ export class CustomerService {
       depositBalanceYuan: (v) => {
         const yuan = Number(v);
         if (!Number.isFinite(yuan) || yuan < 0) {
-          throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '装修押金余额须为 ≥0 的数字（元）');
+          throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '装修押金余额须为 ≥0 的数字（元），允许为 0');
         }
-        const fen = Math.round(yuan * 100);
+        const fen = yuanToFen(yuan);
         trackable['depositBalanceYuan'] = yuan;
         customer.depositBalanceFen = fen;
       },
@@ -939,12 +964,41 @@ export class CustomerService {
       decorateDate: customer.decorateDate,
       deliveryDate: customer.deliveryDate,
       depositBalanceYuan: (customer.depositBalanceFen ?? 0) / 100,
+      houseStatus: customer.houseStatus,
     };
+    let requestedStatus: HouseStatus | undefined;
     for (const [key, value] of Object.entries(patch)) {
-      if (key === 'houseStatus') continue;
+      if (key === 'houseStatus') {
+        if (value != null && String(value).trim() !== '') {
+          requestedStatus = normalizeHouseStatus(String(value));
+        }
+        continue;
+      }
       if (key === 'ext') continue;
       const handler = allowedFields[key];
       if (handler) handler(value);
+    }
+
+    const beforeStatus = customer.houseStatus as HouseStatus;
+    let nextStatus = requestedStatus ?? normalizeHouseStatus(beforeStatus);
+    // 填写交房时间后，未交房自动变为未装修；已装修不因交房时间回退
+    if (customer.deliveryDate && nextStatus === HouseStatus.UNDELIVERED) {
+      nextStatus = HouseStatus.UNDECORATED;
+    }
+    if (normalizeHouseStatus(beforeStatus) === HouseStatus.DECORATED && nextStatus !== HouseStatus.DECORATED) {
+      const activeFilings = await this.decorateRepo.count({
+        where: { companyId, customerId: id, status: 'active' },
+      });
+      if (activeFilings > 0) {
+        throw new BusinessException(
+          ErrorCodes.STATUS_TRANSITION_INVALID,
+          '已有有效装修报备，房屋状态不可从已装修回退',
+        );
+      }
+    }
+    if (nextStatus !== beforeStatus) {
+      customer.houseStatus = nextStatus;
+      trackable['houseStatus'] = nextStatus;
     }
 
     // 身份信息变更时重建/关联自然人（以手机号为主键）

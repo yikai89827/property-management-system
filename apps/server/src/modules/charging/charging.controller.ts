@@ -1,12 +1,23 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { ChargeType, DiscountType, PermissionCodes } from '@pms/shared';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
 import { TenantContext } from '../../common/tenant/tenant-context';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { Audit } from '../../common/interceptors/audit.decorator';
 import { ChargingService } from './charging.service';
+
+class VoidApplyDto {
+  @IsString()
+  @MinLength(2)
+  reason!: string;
+}
+
+class VoidConfirmDto {
+  @IsBoolean()
+  approve!: boolean;
+}
 
 class DeliveryChargeDto {
   @IsString()
@@ -31,6 +42,11 @@ class DeliveryChargeDto {
 
   @IsString()
   paymentMethodCode!: string;
+
+  /** 物业费截止月 YYYY-MM；不传则按公司默认计费截止月（通常年底） */
+  @IsOptional()
+  @IsString()
+  feeEndMonth?: string;
 }
 
 class PropertyChargeDto extends DeliveryChargeDto {
@@ -84,6 +100,7 @@ export class ChargingController {
       discountAmount: dto.discountAmount,
       depositDeduct: dto.depositDeduct,
       paymentMethodCode: dto.paymentMethodCode,
+      feeEndMonth: dto.feeEndMonth,
     });
   }
 
@@ -147,5 +164,31 @@ export class ChargingController {
   @Get('charges/:orderNo')
   detail(@Param('orderNo') orderNo: string) {
     return this.chargingService.receiptDetail(TenantContext.getCompanyId()!, orderNo);
+  }
+
+  /** 申请作废收款单（待财务确认） */
+  @RequirePermissions(PermissionCodes.CHARGE_RECEIPT_VOID_APPLY)
+  @Audit('CHARGE_VOID_APPLY')
+  @Post('charges/:orderNo/void-apply')
+  voidApply(@Param('orderNo') orderNo: string, @Body() dto: VoidApplyDto) {
+    return this.chargingService.applyVoid(
+      TenantContext.getCompanyId()!,
+      TenantContext.getUserId()!,
+      orderNo,
+      dto.reason,
+    );
+  }
+
+  /** 财务确认/驳回作废申请 */
+  @RequirePermissions(PermissionCodes.CHARGE_RECEIPT_VOID_CONFIRM)
+  @Audit('CHARGE_VOID_CONFIRM')
+  @Post('charges/:orderNo/void-confirm')
+  voidConfirm(@Param('orderNo') orderNo: string, @Body() dto: VoidConfirmDto) {
+    return this.chargingService.confirmVoid(
+      TenantContext.getCompanyId()!,
+      TenantContext.getUserId()!,
+      orderNo,
+      dto.approve,
+    );
   }
 }

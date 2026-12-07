@@ -104,7 +104,7 @@ export function isVacantDiscountEligible(status: HouseStatus | string | undefine
  * 空置房优惠策略（政策未最终确认，可配置切换）：
  * - HOUSE_STATUS：按房屋状态（已装修不可享）——当前默认
  * - BY_MONTH：以装修报备日起算，报备月及之后不可享；跨报备日需拆成两段缴费
- * - BY_YEAR：报备当年整年不可享空置优惠
+ * - BY_YEAR：报备当年及之后不可享空置优惠（报备年前可享）
  */
 export enum VacantDiscountPolicy {
   HOUSE_STATUS = 'HOUSE_STATUS',
@@ -115,7 +115,7 @@ export enum VacantDiscountPolicy {
 export const VACANT_DISCOUNT_POLICY_LABELS: Record<VacantDiscountPolicy, string> = {
   [VacantDiscountPolicy.HOUSE_STATUS]: '按房屋状态（已装修不可享）',
   [VacantDiscountPolicy.BY_MONTH]: '按月（报备日起不可享，跨段需拆单）',
-  [VacantDiscountPolicy.BY_YEAR]: '按年（报备当年不可享）',
+  [VacantDiscountPolicy.BY_YEAR]: '按年（报备当年及之后不可享）',
 };
 
 export function parseVacantDiscountPolicy(raw?: string | null): VacantDiscountPolicy {
@@ -158,19 +158,19 @@ export function evaluateVacantDiscount(input: {
   })();
 
   if (policy === VacantDiscountPolicy.BY_YEAR) {
-    const years = new Set<string>();
+    const decorateY = Number(decorateYear);
     let cursor = startMonth;
     for (let i = 0; i < months; i++) {
-      years.add(cursor.slice(0, 4));
-      const [y, m] = cursor.split('-').map(Number);
-      const total = y * 12 + m;
+      const y = Number(cursor.slice(0, 4));
+      if (y >= decorateY) {
+        return {
+          allowed: false,
+          reason: `空置优惠按年策略：装修报备年（${decorateYear}）及之后不可享受；请仅对报备年前的月段使用空置优惠`,
+        };
+      }
+      const [yy, m] = cursor.split('-').map(Number);
+      const total = yy * 12 + m;
       cursor = `${String(Math.floor(total / 12)).padStart(4, '0')}-${String((total % 12) + 1).padStart(2, '0')}`;
-    }
-    if (years.has(decorateYear)) {
-      return {
-        allowed: false,
-        reason: `空置优惠按年策略：装修报备年（${decorateYear}）不可享受；请勿对含该年的月段使用空置优惠`,
-      };
     }
     return { allowed: true };
   }
@@ -189,6 +189,49 @@ export function evaluateVacantDiscount(input: {
     };
   }
   return { allowed: true };
+}
+
+/**
+ * 计算空置优惠可用月段提示（按年策略：报备年之前可享）。
+ * 返回可展示文案与是否允许对当前月段使用空置优惠。
+ */
+export function vacantDiscountPeriodHint(input: {
+  policy: VacantDiscountPolicy;
+  houseStatus?: HouseStatus | string | null;
+  decorateDate?: string | null;
+  startMonth: string;
+  months: number;
+}): { eligibleLabel: string; periodLabel: string; allowed: boolean; reason?: string } {
+  const evaled = evaluateVacantDiscount(input);
+  const decorateDate = input.decorateDate?.trim();
+  if (input.policy === VacantDiscountPolicy.BY_YEAR && decorateDate) {
+    const y = Number(decorateDate.slice(0, 4));
+    const lastEligible = `${y - 1}-12`;
+    return {
+      eligibleLabel: evaled.allowed ? '报备年前可用' : '本段含报备年不可用',
+      periodLabel: `空置优惠可用至 ${lastEligible}（${y} 年起不可享）`,
+      allowed: evaled.allowed,
+      reason: evaled.reason,
+    };
+  }
+  if (input.policy === VacantDiscountPolicy.BY_MONTH && decorateDate) {
+    const decorateMonth = decorateDate.slice(0, 7);
+    return {
+      eligibleLabel: evaled.allowed ? '报备月前可用' : '本段含报备月后不可用',
+      periodLabel: `空置优惠可用至报备月前（报备月 ${decorateMonth} 起不可享）`,
+      allowed: evaled.allowed,
+      reason: evaled.reason,
+    };
+  }
+  if (isVacantDiscountEligible(input.houseStatus)) {
+    return { eligibleLabel: '未装修可选用', periodLabel: '按房屋状态：未装修可享空置优惠', allowed: true };
+  }
+  return {
+    eligibleLabel: '已装修不可用',
+    periodLabel: '按房屋状态：已装修不可享空置优惠',
+    allowed: false,
+    reason: evaled.reason,
+  };
 }
 
 /** 界面可选的三种房屋状态 */
@@ -228,7 +271,7 @@ export const FEE_ITEM_LABELS: Record<FeeItemCode, string> = {
 
 /**
  * 物业费计费周期（欠费/计费截止月口径）：
- * - BY_YEAR：默认，计费截止到当年 12 月（攸县等按年收口径）
+ * - BY_YEAR：默认，从该户物业费起始月起每 12 个月为一年，截止到该年最后一月（1 月起→当年 12 月；5 月起→次年 4 月）
  * - BY_MONTH：计费截止到当前自然月
  */
 export enum BillingPeriodMode {
@@ -237,7 +280,7 @@ export enum BillingPeriodMode {
 }
 
 export const BILLING_PERIOD_MODE_LABELS: Record<BillingPeriodMode, string> = {
-  [BillingPeriodMode.BY_YEAR]: '按年（截止到当年 12 月）',
+  [BillingPeriodMode.BY_YEAR]: '按年（自起始月起每 12 个月）',
   [BillingPeriodMode.BY_MONTH]: '按月（截止到当前月）',
 };
 
@@ -289,12 +332,15 @@ export const DISCOUNT_TYPE_LABELS: Record<DiscountType, string> = {
 export enum ReceiptStatus {
   PENDING = 'pending',
   EFFECTIVE = 'effective',
+  /** 已申请作废，待财务确认 */
+  VOID_PENDING = 'void_pending',
   VOID = 'void',
 }
 
 export const RECEIPT_STATUS_LABELS: Record<ReceiptStatus, string> = {
   [ReceiptStatus.PENDING]: '待确认',
   [ReceiptStatus.EFFECTIVE]: '已生效',
+  [ReceiptStatus.VOID_PENDING]: '作废待确认',
   [ReceiptStatus.VOID]: '已作废',
 };
 

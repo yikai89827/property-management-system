@@ -55,9 +55,9 @@ export const ErrorMessages: Record<ErrorCode, string> = {
 
 /**
  * 房屋状态流转矩阵：
- * - 未交房→未装修：仅交房缴费事务触发；
+ * - 未交房→未装修：交房缴费，或档案中填写交房时间；
  * - 未装修→已装修：装修报备登记触发（亦可手工）；
- * - 已装修不可退回未交房。
+ * - 已有有效装修报备时，已装修不可由此回退。
  */
 export const HouseStatusTransitionMatrix: Record<HouseStatus, HouseStatus[]> = {
   [HouseStatus.UNDELIVERED]: [HouseStatus.UNDECORATED],
@@ -90,10 +90,16 @@ export const PermissionCodes = {
   CUSTOMER_VIEW: 'customer:view',
   /** 已确认档案的核心字段解锁修改 */
   CUSTOMER_PROFILE_UNLOCK: 'customer:profile_unlock',
+  /** 客户档案中登记/关闭装修报备 */
+  CUSTOMER_DECORATE: 'customer:decorate',
   CHARGE_DELIVERY_EXECUTE: 'charge:delivery:execute',
   CHARGE_PROPERTY_EXECUTE: 'charge:property:execute',
   CHARGE_OTHER_EXECUTE: 'charge:other:execute',
   CHARGE_RECEIPT_VIEW: 'charge:receipt:view',
+  /** 申请作废交房/续费等收款单 */
+  CHARGE_RECEIPT_VOID_APPLY: 'charge:receipt:void_apply',
+  /** 财务确认作废收款单 */
+  CHARGE_RECEIPT_VOID_CONFIRM: 'charge:receipt:void_confirm',
   PAYMENT_RECORD_CONFIRM: 'payment:record:confirm',
   STATISTIC_MONTHLY_VIEW: 'statistic:monthly:view',
   STATISTIC_YEARLY_VIEW: 'statistic:yearly:view',
@@ -126,6 +132,7 @@ export const PERMISSION_GROUPS: { group: string; permissions: { code: Permission
       { code: PermissionCodes.CUSTOMER_CREATE, name: '客户新建', type: 'operation' },
       { code: PermissionCodes.CUSTOMER_UPDATE, name: '客户修改', type: 'operation' },
       { code: PermissionCodes.CUSTOMER_PROFILE_UNLOCK, name: '客户档案解锁修改', type: 'operation' },
+      { code: PermissionCodes.CUSTOMER_DECORATE, name: '装修报备', type: 'operation' },
     ],
   },
   {
@@ -135,6 +142,8 @@ export const PERMISSION_GROUPS: { group: string; permissions: { code: Permission
       { code: PermissionCodes.CHARGE_PROPERTY_EXECUTE, name: '物业费续费办理', type: 'operation' },
       { code: PermissionCodes.CHARGE_OTHER_EXECUTE, name: '其他缴费办理', type: 'operation' },
       { code: PermissionCodes.CHARGE_RECEIPT_VIEW, name: '收款单查询', type: 'query_scope' },
+      { code: PermissionCodes.CHARGE_RECEIPT_VOID_APPLY, name: '申请作废收款单', type: 'operation' },
+      { code: PermissionCodes.CHARGE_RECEIPT_VOID_CONFIRM, name: '确认作废收款单', type: 'operation' },
       { code: PermissionCodes.PAYMENT_RECORD_CONFIRM, name: '收款确认', type: 'operation' },
     ],
   },

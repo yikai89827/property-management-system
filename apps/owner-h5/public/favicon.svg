@@ -1,0 +1,16 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="物业管理系统">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0F766E"/>
+      <stop offset="1" stop-color="#115E59"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <path fill="#ECFDF5" d="M14 50V28.5L32 14l18 14.5V50H40.5V36.5h-17V50H14z"/>
+  <rect x="27.5" y="39.5" width="9" height="10.5" rx="1.2" fill="#0F766E"/>
+  <rect x="20" y="31" width="6" height="5" rx="1" fill="#0F766E"/>
+  <rect x="38" y="31" width="6" height="5" rx="1" fill="#0F766E"/>
+  <rect x="20" y="22.5" width="6" height="5" rx="1" fill="#0F766E"/>
+  <rect x="29" y="22.5" width="6" height="5" rx="1" fill="#0F766E"/>
+  <rect x="38" y="22.5" width="6" height="5" rx="1" fill="#0F766E"/>
+</svg>

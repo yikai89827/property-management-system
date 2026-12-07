@@ -11,6 +11,6 @@ export default () => ({
   defaultCompanyName: process.env.DEFAULT_COMPANY_NAME ?? '株洲卓信物业管理有限责任公司',
   receiptNoPrefix: process.env.RECEIPT_NO_PREFIX ?? 'PM',
   h5BaseUrl: process.env.H5_BASE_URL ?? 'http://localhost:5171',
-  /** 空置房优惠策略：HOUSE_STATUS | BY_MONTH | BY_YEAR（政策未定前可灵活切换） */
-  vacantDiscountPolicy: process.env.VACANT_DISCOUNT_POLICY ?? 'HOUSE_STATUS',
+  /** 空置房优惠策略：默认按年（报备当年及之后不可享）；可选 HOUSE_STATUS | BY_MONTH | BY_YEAR */
+  vacantDiscountPolicy: process.env.VACANT_DISCOUNT_POLICY ?? 'BY_YEAR',
 });

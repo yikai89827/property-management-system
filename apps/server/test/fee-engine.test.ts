@@ -1,5 +1,13 @@
 import { FeeCalculationService, ParameterContext } from '../src/modules/fee-calculation/fee-calculation.service';
-import { LedgerStatus, PropertyType } from '@pms/shared';
+import {
+  fenToMilli,
+  LedgerStatus,
+  lineFeeFen,
+  propertyFeeFullMonthsFen,
+  PropertyType,
+  yuanToFen,
+  yuanToMilli,
+} from '@pms/shared';
 
 function makeCtx(partial: Partial<ParameterContext> = {}): ParameterContext {
   const unitPriceResidential = partial.unitPriceResidential ?? 120;
@@ -35,7 +43,7 @@ function makeCtx(partial: Partial<ParameterContext> = {}): ParameterContext {
 }
 
 describe('费用计算引擎（住房口径）', () => {
-  const service = new FeeCalculationService(null as never);
+  const service = new FeeCalculationService(null as never, null as never);
   const ctx = makeCtx({ propertyType: PropertyType.RESIDENTIAL });
 
   it('交房四项：面积 100㎡、欠费 3 个月（住房装修 1.8、物业 1.2）', () => {
@@ -67,6 +75,17 @@ describe('费用计算引擎（住房口径）', () => {
     expect(service.calcPropertyFee(10000, 6, ctx).amount).toBe(72000); // 100×1.2×6 = 720 元
   });
 
+  it('千分位整数：多月先 ×1000 运算，最终再落到分', () => {
+    // 128.68→128680，1.20→1200；128680×1200×48 / 1e6 = 7411.968元 → 7411.97元
+    expect(service.calcPropertyFee(12868, 48, ctx).amount).toBe(741197);
+  });
+
+  it('按天折算：通分累加千分位，最终再落到分', () => {
+    // 33.33×1.20×17/31 = 21.933…元 → 21.93元（中间不按月先取整）
+    const item = service.calcPropertyFeeByDateRange(3333, '2022-05-15', '2022-05-31', ctx);
+    expect(item.amount).toBe(2193);
+  });
+
   it('起始日非 1 号时按天折算首月', () => {
     // 月租 12000 分；2022-05-15~31：17/31；再加 6 月整月
     const item = service.calcPropertyFeeByDateRange(10000, '2022-05-15', '2022-06-30', ctx);
@@ -84,7 +103,7 @@ describe('费用计算引擎（住房口径）', () => {
 });
 
 describe('费用计算引擎（门面口径）', () => {
-  const service = new FeeCalculationService(null as never);
+  const service = new FeeCalculationService(null as never, null as never);
 
   it('门面一楼：物业费面积×2，装修管理费面积×0.01×90', () => {
     const ctx = makeCtx({ propertyType: PropertyType.COMMERCIAL_L1 });
@@ -126,7 +145,7 @@ describe('费用计算引擎（门面口径）', () => {
         PROPERTY_FEE_UNIT_PRICE_COMMERCIAL_L2: 70,
       }),
     };
-    const svc = new FeeCalculationService(feeParameterService as never);
+    const svc = new FeeCalculationService(feeParameterService as never, null as never);
     const ctx = await svc.resolveParameters(1, 1, PropertyType.COMMERCIAL);
     expect(ctx.propertyType).toBe(PropertyType.COMMERCIAL_L1);
     expect(ctx.unitPrice).toBe(200);
@@ -135,7 +154,7 @@ describe('费用计算引擎（门面口径）', () => {
 });
 
 describe('月段推导与重叠校验', () => {
-  const service = new FeeCalculationService(null as never);
+  const service = new FeeCalculationService(null as never, null as never);
   const fakeLedgers = [
     { startMonth: '2026-01', endMonth: '2026-06', months: 6, status: LedgerStatus.EFFECTIVE },
   ] as never[];
@@ -176,5 +195,21 @@ describe('优惠/抵扣/实收金额公式', () => {
     const discount = 5000;
     const deduct = 200000;
     expect(receivable - discount - deduct).toBe(161000);
+  });
+});
+
+describe('千分位金额工具', () => {
+  it('元先 ×1000 再落到分，避开 *100 浮点', () => {
+    expect(yuanToMilli(1.005)).toBe(1005n);
+    expect(yuanToFen(1.005)).toBe(101); // 1.005元 → 1005毫 → 101分
+    expect(yuanToFen(7411.97)).toBe(741197);
+  });
+
+  it('百分位升千分位后再相乘', () => {
+    expect(fenToMilli(12868)).toBe(128680n); // 128.68㎡
+    expect(fenToMilli(120)).toBe(1200n); // 1.20元
+    // 128680×1200×48 / 10000 = 741196.8 → 741197分
+    expect(propertyFeeFullMonthsFen(12868, 120, 48)).toBe(741197);
+    expect(lineFeeFen(3333, 180)).toBe(5999);
   });
 });

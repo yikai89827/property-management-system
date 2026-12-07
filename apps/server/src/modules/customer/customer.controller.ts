@@ -83,6 +83,9 @@ class UpdateCustomerDto {
   @IsOptional() feeStartDate?: string;
   @IsOptional() decorateDate?: string;
   @IsOptional() deliveryDate?: string;
+  @IsOptional()
+  @IsIn([HouseStatus.UNDELIVERED, HouseStatus.UNDECORATED, HouseStatus.DECORATED])
+  houseStatus?: HouseStatus;
   @IsOptional() depositBalanceYuan?: number;
   @IsOptional()
   @IsIn(Object.values(ResidentType))
@@ -297,14 +300,14 @@ export class CustomerController {
     return this.customerService.listDecorateFilings(this.companyId(), Number(id));
   }
 
-  @RequirePermissions(PermissionCodes.CUSTOMER_UPDATE)
+  @RequirePermissions(PermissionCodes.CUSTOMER_DECORATE)
   @Audit('DECORATE_FILING_CREATE')
   @Post('customers/:id/decorate-filings')
   createDecorateFiling(@Param('id') id: string, @Body() dto: DecorateFilingDto) {
     return this.customerService.createDecorateFiling(this.companyId(), this.userId(), Number(id), dto);
   }
 
-  @RequirePermissions(PermissionCodes.CUSTOMER_UPDATE)
+  @RequirePermissions(PermissionCodes.CUSTOMER_DECORATE)
   @Audit('DECORATE_FILING_CLOSE')
   @Post('customers/:id/decorate-filings/:filingId/close')
   closeDecorateFiling(@Param('id') id: string, @Param('filingId') filingId: string, @Body() dto: CloseDecorateDto) {

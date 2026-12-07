@@ -51,6 +51,22 @@ export class ReceiptOrderEntity {
   @Column({ name: 'status', default: ReceiptStatus.EFFECTIVE, type: 'text'})
   status!: ReceiptStatus;
 
+  /** 作废申请原因 */
+  @Column({ name: 'void_reason', type: 'text', nullable: true })
+  voidReason?: string;
+
+  @Column({ name: 'void_requested_by', type: 'integer', nullable: true })
+  voidRequestedBy?: number;
+
+  @Column({ name: 'void_requested_at', type: 'text', nullable: true })
+  voidRequestedAt?: string;
+
+  @Column({ name: 'void_approved_by', type: 'integer', nullable: true })
+  voidApprovedBy?: number;
+
+  @Column({ name: 'void_approved_at', type: 'text', nullable: true })
+  voidApprovedAt?: string;
+
   @Column({ name: 'fee_category_ref', nullable: true })
   feeCategoryRef?: number;
 

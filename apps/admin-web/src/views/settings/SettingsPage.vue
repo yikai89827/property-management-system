@@ -4,8 +4,8 @@
 
     <h4>物业费计费周期</h4>
     <p class="hint">
-      影响欠费统计与「计费截止月」：按年则算到当年 12 月（攸县等常见口径）；按月则算到当前自然月。历史已出单不受影响。
-      当前截止月：{{ billingAsOfMonth || '—' }}
+      影响欠费统计与「计费截止月」：按年＝从该户物业费起始月起每 12 个月为一年（如 2023-01 起算到 2026-12 为 4 年 48 个月；5 月起则一年到次年 4 月）；按月＝截止到当前自然月。历史已出单不受影响。
+      预览（无客户起始日时显示当前月）：{{ billingAsOfMonth || '—' }}
     </p>
     <el-radio-group v-model="billingMode" @change="saveBillingMode">
       <el-radio
@@ -121,7 +121,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { BillingPeriodMode, FEE_PARAMETER_LABELS, FeeParameterCode } from '@pms/shared';
+import { BillingPeriodMode, FEE_PARAMETER_LABELS, FeeParameterCode, yuanToFen } from '@pms/shared';
 import { http } from '@/api/request';
 import { formatDateTime } from '@/utils/format';
 
@@ -165,9 +165,11 @@ async function loadParams() {
 }
 
 async function updateParam(row: Record<string, any>) {
+  const scale = displayRules[row.code] ?? 1;
   await http.put('/fee-parameters', {
     itemCode: row.code,
-    value: Math.round(row.newValue * (displayRules[row.code] ?? 1)),
+    // 元类参数：先 ×1000 整数再落到分，避免 *100 浮点误差
+    value: scale === 100 ? yuanToFen(row.newValue) : Math.round(row.newValue * scale),
   });
   ElMessage.success('已生效新版本：仅对新生成缴费单生效，历史收款单保持原值');
   await loadParams();

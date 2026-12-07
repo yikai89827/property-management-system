@@ -8,9 +8,12 @@ import {
   HouseStatus,
   PropertyType,
   isCommercialProperty,
+  lineFeeFen,
   normalizePropertyType,
   parseBillingPeriodMode,
   PROPERTY_TYPE_LABELS,
+  propertyFeeFullMonthsFen,
+  propertyFeeSegmentsFen,
 } from '@pms/shared';
 import { FeeParameterService } from '../fee-parameter/fee-parameter.service';
 import { PropertyFeeLedgerEntity } from '../../database/entities/charging-entities';
@@ -40,8 +43,7 @@ export interface ParameterContext {
 
 /**
  * 费用计算引擎：纯函数计算器 + 参数快照。
- * 全程整数（分）运算，仅最终金额一步四舍五入；
- * 面积以 0.01㎡ 百分位整数参与运算。
+ * 精度口径：三位小数先 ×1000 升为整数 → 中间只做整数乘加 → 最终再四舍五入到分。
  *
  * 门面与住房口径不同：
  * - 住房物业费：面积 × 住房单价 × 月数
@@ -69,13 +71,22 @@ export class FeeCalculationService {
     return mode;
   }
 
-  /** 按公司计费周期解析「计费截止月」YYYY-MM（东八区日历） */
-  async resolveAsOfMonth(companyId: number, now: Date = new Date()): Promise<string> {
+  /**
+   * 按公司计费周期解析「计费截止月」YYYY-MM。
+   * 按年时必须传入该户 feeStartDate：自起始月起每 12 个月为一年，截止到该年最后一月（起始月的前一个月）。
+   * 例：2023-01 起 → …～2026-12（4 年 48 个月）；2023-05 起 → …～次年 4 月。
+   */
+  async resolveAsOfMonth(
+    companyId: number,
+    now: Date = new Date(),
+    feeStartDate?: string | null,
+  ): Promise<string> {
     const mode = await this.getBillingPeriodMode(companyId);
-    return FeeCalculationService.asOfMonthForMode(mode, now);
+    return FeeCalculationService.asOfMonthForMode(mode, now, feeStartDate);
   }
 
-  static asOfMonthForMode(mode: BillingPeriodMode, now: Date = new Date()): string {
+  /** 东八区当前年月 YYYY-MM */
+  static shanghaiYearMonth(now: Date = new Date()): string {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Shanghai',
       year: 'numeric',
@@ -83,8 +94,34 @@ export class FeeCalculationService {
     }).formatToParts(now);
     const y = parts.find((p) => p.type === 'year')?.value ?? '1970';
     const m = parts.find((p) => p.type === 'month')?.value ?? '01';
-    if (mode === BillingPeriodMode.BY_YEAR) return `${y}-12`;
     return `${y}-${m}`;
+  }
+
+  /**
+   * 计费截止月：
+   * - BY_MONTH：当前自然月
+   * - BY_YEAR：从物业费起始月起每 12 个月为一年；截止 = 起始月 + N×12 − 1
+   *   例：起始 2023-05、一年 → 2024-04；起始 2023-01、四年 → 2026-12（48 个月）
+   * 无起始日时（仅设置页预览）退回当前自然月。
+   */
+  static asOfMonthForMode(
+    mode: BillingPeriodMode,
+    now: Date = new Date(),
+    feeStartDate?: string | null,
+  ): string {
+    const nowYm = FeeCalculationService.shanghaiYearMonth(now);
+    if (mode === BillingPeriodMode.BY_MONTH) return nowYm;
+
+    const startRaw = feeStartDate?.trim();
+    if (!startRaw || startRaw.length < 7) return nowYm;
+
+    const startYm = FeeCalculationService.monthOf(startRaw);
+    if (FeeCalculationService.monthDiff(startYm, nowYm) < 0) return startYm;
+
+    const elapsedInclusive = FeeCalculationService.monthDiff(startYm, nowYm) + 1;
+    const years = Math.max(1, Math.ceil(elapsedInclusive / 12));
+    // 一年最后一月：5 月起 → 次年 4 月；1 月起 → 当年 12 月
+    return FeeCalculationService.addMonths(startYm, years * 12 - 1);
   }
 
   /** 解析当前生效参数；propertyType 决定住房/门面楼层单价与装修管理费 */
@@ -158,7 +195,7 @@ export class FeeCalculationService {
    * - 门面：面积 × 0.01 × 90 = 面积 × 0.9 元/㎡
    */
   calcDecorationMgmt(areaFen: number, ctx: ParameterContext): FeeCalcResult {
-    const amount = Math.round((areaFen * ctx.decorationMgmtRate) / 100);
+    const amount = lineFeeFen(areaFen, ctx.decorationMgmtRate);
     const area = (areaFen / 100).toFixed(2);
     const yuanPerSqm = (ctx.decorationMgmtRate / 100).toFixed(2);
     const formula = isCommercialProperty(ctx.propertyType)
@@ -174,7 +211,7 @@ export class FeeCalculationService {
 
   /** 垃圾清运费：面积 × 2.5 元（住房/门面相同） */
   calcGarbageTransport(areaFen: number, ctx: ParameterContext): FeeCalcResult {
-    const amount = Math.round((areaFen * ctx.garbageTransportRate) / 100);
+    const amount = lineFeeFen(areaFen, ctx.garbageTransportRate);
     return {
       feeItemCode: FeeItemCode.GARBAGE_TRANSPORT,
       amount,
@@ -183,9 +220,9 @@ export class FeeCalculationService {
     };
   }
 
-  /** 物业费：面积 × 单价 × 月数（住房 / 门面一楼×2 / 门面二楼×0.7）；整月口径 */
+  /** 物业费：面积 × 单价 × 月数；千分位整数运算，最终再落到分 */
   calcPropertyFee(areaFen: number, months: number, ctx: ParameterContext): FeeCalcResult {
-    const amount = Math.round((areaFen * ctx.unitPrice) / 100) * months;
+    const amount = propertyFeeFullMonthsFen(areaFen, ctx.unitPrice, months);
     const typeLabel = PROPERTY_TYPE_LABELS[ctx.propertyType] ?? '住房';
     const rateHint =
       ctx.propertyType === PropertyType.COMMERCIAL_L1
@@ -206,9 +243,9 @@ export class FeeCalculationService {
     return new Date(year, month1to12, 0).getDate();
   }
 
-  /** 月租金（分）= round(面积百分位 × 单价分 / 100) */
+  /** 单月物业费（分）；与多月同一口径（×1000 整数运算后最终落分） */
   monthlyPropertyAmount(areaFen: number, ctx: ParameterContext): number {
-    return Math.round((areaFen * ctx.unitPrice) / 100);
+    return propertyFeeFullMonthsFen(areaFen, ctx.unitPrice, 1);
   }
 
   /**
@@ -226,8 +263,7 @@ export class FeeCalculationService {
     if (!start || !end || end < start) {
       return this.calcPropertyFee(areaFen, 0, ctx);
     }
-    const monthly = this.monthlyPropertyAmount(areaFen, ctx);
-    let amount = 0;
+    const segments: { days: number; dim: number }[] = [];
     const parts: string[] = [];
     let cursorY = start.y;
     let cursorM = start.m;
@@ -240,17 +276,10 @@ export class FeeCalculationService {
       if (isFirst) fromDay = start.d;
       if (isLast) toDay = end.d;
       const days = Math.max(0, toDay - fromDay + 1);
-      if (days <= 0) {
-        // skip
-      } else if (days === dim) {
-        amount += monthly;
-        parts.push(`${cursorY}-${String(cursorM).padStart(2, '0')}整月`);
-      } else {
-        const part = Math.round((monthly * days) / dim);
-        amount += part;
-        parts.push(
-          `${cursorY}-${String(cursorM).padStart(2, '0')} ${fromDay}~${toDay}日(${days}/${dim})=${(part / 100).toFixed(2)}元`,
-        );
+      if (days > 0) {
+        segments.push({ days, dim });
+        const label = `${cursorY}-${String(cursorM).padStart(2, '0')}`;
+        parts.push(days === dim ? `${label}整月` : `${label} ${fromDay}~${toDay}日(${days}/${dim})`);
       }
       cursorM += 1;
       if (cursorM > 12) {
@@ -258,6 +287,7 @@ export class FeeCalculationService {
         cursorY += 1;
       }
     }
+    const amount = propertyFeeSegmentsFen(areaFen, ctx.unitPrice, segments);
     const typeLabel = PROPERTY_TYPE_LABELS[ctx.propertyType] ?? '住房';
     const monthHint = parts.length <= 4 ? parts.join('；') : `${parts[0]} … 共${parts.length}段`;
     return {

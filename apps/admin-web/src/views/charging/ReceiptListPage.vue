@@ -27,6 +27,11 @@
       <el-table-column prop="chargeType" label="类型" width="100" sortable>
         <template #default="{ row }">{{ typeLabels[row.chargeType] ?? row.chargeType }}</template>
       </el-table-column>
+      <el-table-column prop="status" label="状态" width="110" sortable>
+        <template #default="{ row }">
+          <el-tag :type="statusTagType(row.status)" size="small">{{ statusLabels[row.status] ?? row.status }}</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column prop="receivableAmount" label="应交（元）" width="110" align="right" sortable>
         <template #default="{ row }">{{ (row.receivableAmount / 100).toFixed(2) }}</template>
       </el-table-column>
@@ -40,9 +45,21 @@
       <el-table-column prop="paidAt" label="收款日期" width="170" sortable>
         <template #default="{ row }">{{ formatDateTime(row.paidAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="80">
+      <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="showDetail(row.orderNo)">详情</el-button>
+          <el-button
+            v-if="row.status === 'effective' && canVoidApply && (row.chargeType === 'DELIVERY' || row.chargeType === 'PROPERTY' || row.chargeType === 'OTHER')"
+            link
+            type="warning"
+            @click="openVoidApply(row)"
+          >
+            申请作废
+          </el-button>
+          <template v-if="row.status === 'void_pending' && canVoidConfirm">
+            <el-button link type="danger" @click="confirmVoid(row.orderNo, true)">确认作废</el-button>
+            <el-button link @click="confirmVoid(row.orderNo, false)">驳回</el-button>
+          </template>
         </template>
       </el-table-column>
     </el-table>
@@ -69,23 +86,59 @@
         <el-button text @click="drawerVisible = false">关闭</el-button>
       </div>
       <template v-if="detail">
-        <ReceiptPrint :order="detail" :payer="detailPayer" @close="drawerVisible = false" />
+        <el-alert
+          v-if="detail.status === 'void_pending'"
+          type="warning"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          :title="`作废待确认：${detail.voidReason || '—'}`"
+        />
+        <el-alert
+          v-else-if="detail.status === 'void'"
+          type="info"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          title="本单已作废"
+        />
+        <ReceiptPrint
+          :order="detail"
+          :payer="detailPayer"
+          :billing-info="detail.billingInfo"
+          @close="drawerVisible = false"
+        />
       </template>
     </el-drawer>
+
+    <el-dialog v-model="voidDialogVisible" title="申请作废收款单" width="480">
+      <p style="margin: 0 0 12px; color: #606266">单据 {{ voidTarget?.orderNo }}，作废后需财务确认才会生效。</p>
+      <el-input v-model="voidReason" type="textarea" :rows="3" placeholder="请填写作废原因（必填）" maxlength="200" show-word-limit />
+      <template #footer>
+        <el-button @click="voidDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="voidSubmitting" @click="submitVoidApply">提交申请</el-button>
+      </template>
+    </el-dialog>
   </el-card>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { HOUSE_STATUS_LABELS, normalizeHouseStatus } from '@pms/shared';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { HOUSE_STATUS_LABELS, normalizeHouseStatus, PermissionCodes, RECEIPT_STATUS_LABELS } from '@pms/shared';
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 import { http } from '@/api/request';
+import { useAuthStore } from '@/stores/auth';
 import { formatDateTime } from '@/utils/format';
 import ReceiptPreview from './ReceiptPreview.vue';
 
 const ReceiptPrint = ReceiptPreview;
+const auth = useAuthStore();
+const canVoidApply = computed(() => auth.hasPermission(PermissionCodes.CHARGE_RECEIPT_VOID_APPLY));
+const canVoidConfirm = computed(() => auth.hasPermission(PermissionCodes.CHARGE_RECEIPT_VOID_CONFIRM));
 
 const typeLabels: Record<string, string> = { DELIVERY: '交房缴费', PROPERTY: '物业费续费', OTHER: '其他缴费' };
+const statusLabels = RECEIPT_STATUS_LABELS as Record<string, string>;
 const list = ref<Record<string, any>[]>([]);
 const total = ref(0);
 const page = ref(1);
@@ -96,6 +149,17 @@ const chargeType = ref('');
 const roomNo = ref('');
 const drawerVisible = ref(false);
 const detail = ref<Record<string, any> | null>(null);
+const voidDialogVisible = ref(false);
+const voidTarget = ref<Record<string, any> | null>(null);
+const voidReason = ref('');
+const voidSubmitting = ref(false);
+
+function statusTagType(status: string) {
+  if (status === 'effective') return 'success';
+  if (status === 'void_pending') return 'warning';
+  if (status === 'void') return 'info';
+  return '';
+}
 
 const detailPayer = computed(() => {
   const d = detail.value;
@@ -143,6 +207,40 @@ function onPageSizeChange() {
 async function showDetail(orderNo: string) {
   detail.value = await http.get<never, Record<string, any>>(`/charges/${orderNo}`);
   drawerVisible.value = true;
+}
+
+function openVoidApply(row: Record<string, any>) {
+  voidTarget.value = row;
+  voidReason.value = '';
+  voidDialogVisible.value = true;
+}
+
+async function submitVoidApply() {
+  if (!voidTarget.value?.orderNo) return;
+  if (voidReason.value.trim().length < 2) {
+    ElMessage.warning('请填写作废原因');
+    return;
+  }
+  voidSubmitting.value = true;
+  try {
+    await http.post(`/charges/${voidTarget.value.orderNo}/void-apply`, { reason: voidReason.value.trim() });
+    ElMessage.success('已提交作废申请，请等待财务确认');
+    voidDialogVisible.value = false;
+    await load();
+  } finally {
+    voidSubmitting.value = false;
+  }
+}
+
+async function confirmVoid(orderNo: string, approve: boolean) {
+  await ElMessageBox.confirm(
+    approve ? '确认作废后将释放计费月段并回滚押金，是否继续？' : '驳回该作废申请，单据恢复为已生效？',
+    approve ? '确认作废' : '驳回申请',
+    { type: approve ? 'warning' : 'info' },
+  );
+  await http.post(`/charges/${orderNo}/void-confirm`, { approve });
+  ElMessage.success(approve ? '已作废' : '已驳回作废申请');
+  await load();
 }
 
 onMounted(load);

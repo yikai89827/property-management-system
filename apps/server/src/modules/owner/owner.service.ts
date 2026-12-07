@@ -290,7 +290,11 @@ export class OwnerService {
       customer.projectId,
       customer.propertyType,
     );
-    const feeEndMonth = await this.feeCalculationService.resolveAsOfMonth(companyId);
+    const feeEndMonth = await this.feeCalculationService.resolveAsOfMonth(
+      companyId,
+      new Date(),
+      customer.feeStartDate,
+    );
     const feeStartMonth = FeeCalculationService.monthOf(customer.feeStartDate);
     const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(customer.feeStartDate, feeEndMonth);
     const paidMonths = this.feeCalculationService.paidMonthsUpTo(ledgers, feeEndMonth);
@@ -331,7 +335,9 @@ export class OwnerService {
       unitPrice: ctx.unitPrice,
       pendingMonths,
       hasPendingCharge: pendingMonths > 0,
-      paidLedgers: ledgers.map((l) => ({ startMonth: l.startMonth, endMonth: l.endMonth, months: l.months, status: l.status })),
+      paidLedgers: ledgers
+        .filter((l) => l.status === LedgerStatus.EFFECTIVE || l.status === LedgerStatus.PENDING)
+        .map((l) => ({ startMonth: l.startMonth, endMonth: l.endMonth, months: l.months, status: l.status })),
     };
   }
 
@@ -358,7 +364,11 @@ export class OwnerService {
         customer.propertyType,
       );
 
-      const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(companyId);
+      const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(
+        companyId,
+        new Date(),
+        customer.feeStartDate,
+      );
       // 起缴月以服务端最早未缴月为准，避免前端误传「物业费起始月」导致重叠拦截
       const startMonth = this.feeCalculationService.earliestUnpaidMonth(
         customer.feeStartDate,

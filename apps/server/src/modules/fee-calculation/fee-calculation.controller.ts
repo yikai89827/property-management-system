@@ -4,9 +4,12 @@ import { IsIn, IsNumber, IsOptional, IsString } from 'class-validator';
 import {
   ErrorCodes,
   HOUSE_STATUS_LABELS,
-  isVacantDiscountEligible,
+  LedgerStatus,
+  parseVacantDiscountPolicy,
+  vacantDiscountPeriodHint,
   PermissionCodes,
 } from '@pms/shared';
+import { ConfigService } from '@nestjs/config';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
 import { TenantContext } from '../../common/tenant/tenant-context';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -32,6 +35,11 @@ class PreviewDto {
   @IsOptional()
   @IsString()
   startMonth?: string;
+
+  /** 交房缴费：物业费截止月 YYYY-MM（默认公司计费截止月，可改为次年某月） */
+  @IsOptional()
+  @IsString()
+  feeEndMonth?: string;
 }
 
 @ApiTags('fees')
@@ -42,6 +50,7 @@ export class FeeCalculationController {
   constructor(
     private readonly feeCalculationService: FeeCalculationService,
     private readonly customerService: CustomerService,
+    private readonly configService: ConfigService,
     @InjectRepository(PropertyFeeLedgerEntity) private readonly ledgerRepo: Repository<PropertyFeeLedgerEntity>,
   ) {}
 
@@ -61,29 +70,48 @@ export class FeeCalculationController {
       projectId,
       customer.propertyType,
     );
-    const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(this.companyId());
-    const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers, asOfMonth);
+    const defaultEndMonth = await this.feeCalculationService.resolveAsOfMonth(
+      this.companyId(),
+      new Date(),
+      customer.feeStartDate,
+    );
+    const feeEndMonth =
+      dto.feeEndMonth && /^\d{4}-\d{2}$/.test(dto.feeEndMonth) ? dto.feeEndMonth : defaultEndMonth;
+    const feeStartMonth = FeeCalculationService.monthOf(customer.feeStartDate);
+    if (FeeCalculationService.monthDiff(feeStartMonth, feeEndMonth) < 0) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '物业费截止月不能早于起始月');
+    }
+    const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers, feeEndMonth);
     const feeItems = this.feeCalculationService.calcDeliveryFees(
       customer.houseArea,
       arrearsMonths,
       ctx,
       customer.feeStartDate,
     );
-    const vacantEligible = isVacantDiscountEligible(customer.houseStatus);
+    const vacantPolicy = parseVacantDiscountPolicy(this.configService.get<string>('vacantDiscountPolicy'));
+    const vacantHint = vacantDiscountPeriodHint({
+      policy: vacantPolicy,
+      houseStatus: customer.houseStatus,
+      decorateDate: customer.decorateDate,
+      startMonth: feeStartMonth,
+      months: Math.max(1, arrearsMonths || 1),
+    });
     const depositDeductAllowed = await this.customerService.hasActiveDecorateFiling(this.companyId(), customer.id);
-    const feeStartMonth = FeeCalculationService.monthOf(customer.feeStartDate);
     return {
       customer: {
         ...this.customerService.toSummary(customer),
         houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS],
         feeStartDate: customer.feeStartDate,
         decorateDate: customer.decorateDate ?? null,
-        vacantEligible,
+        vacantEligible: vacantHint.allowed,
+        vacantEligibleLabel: vacantHint.eligibleLabel,
+        vacantPeriodLabel: vacantHint.periodLabel,
         depositDeductAllowed,
       },
       arrearsMonths,
       feeStartMonth,
-      feeEndMonth: asOfMonth,
+      feeEndMonth,
+      defaultFeeEndMonth: defaultEndMonth,
       feeItems,
       totalReceivable: feeItems.reduce((sum, f) => sum + f.amount, 0),
     };
@@ -102,17 +130,21 @@ export class FeeCalculationController {
       customer.propertyType,
     );
 
-    const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(this.companyId());
+    const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(
+      this.companyId(),
+      new Date(),
+      customer.feeStartDate,
+    );
     const billingMode = await this.feeCalculationService.getBillingPeriodMode(this.companyId());
     const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(customer.feeStartDate, asOfMonth);
     const paidMonths = this.feeCalculationService.paidMonths(ledgers);
     const remainingMonths = Math.max(0, totalBillableMonths - paidMonths);
-    // 允许预缴：已缴清到截止月时仍可续缴未来月；默认月数取欠费月或 12
+    // 允许预缴：已缴清到截止月时仍可续缴未来月；默认月数取 min(欠费,12) 或预缴 12
     const feeStartMonth =
       dto.startMonth && /^\d{4}-\d{2}$/.test(dto.startMonth)
         ? dto.startMonth
         : this.feeCalculationService.earliestUnpaidMonth(customer.feeStartDate, ledgers, asOfMonth);
-    const months = dto.months ?? (remainingMonths > 0 ? remainingMonths : 12);
+    const months = dto.months ?? (remainingMonths > 0 ? Math.min(remainingMonths, 12) : 12);
     const feeEndMonth = FeeCalculationService.addMonths(feeStartMonth, months - 1);
     const unitPrice = ctx.unitPrice;
     const propertyItem = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
@@ -122,17 +154,25 @@ export class FeeCalculationController {
       customer.feeStartDate,
       ctx,
     );
+    const unpaidStart = this.feeCalculationService.earliestUnpaidMonth(customer.feeStartDate, ledgers, asOfMonth);
     const arrearsAmount =
       remainingMonths > 0
         ? this.feeCalculationService.calcPropertyFeeMonthsWithProration(
             customer.houseArea,
-            feeStartMonth,
+            unpaidStart,
             remainingMonths,
             customer.feeStartDate,
             ctx,
           ).amount
         : 0;
-    const vacantEligible = isVacantDiscountEligible(customer.houseStatus);
+    const vacantPolicy = parseVacantDiscountPolicy(this.configService.get<string>('vacantDiscountPolicy'));
+    const vacantHint = vacantDiscountPeriodHint({
+      policy: vacantPolicy,
+      houseStatus: customer.houseStatus,
+      decorateDate: customer.decorateDate,
+      startMonth: feeStartMonth,
+      months,
+    });
     const depositDeductAllowed = await this.customerService.hasActiveDecorateFiling(this.companyId(), customer.id);
 
     return {
@@ -143,13 +183,18 @@ export class FeeCalculationController {
         decorateDate: customer.decorateDate ?? null,
         deliveryDate: customer.deliveryDate ?? null,
         depositBalanceFen: customer.depositBalanceFen ?? 0,
-        vacantEligible,
+        vacantEligible: vacantHint.allowed,
+        vacantEligibleLabel: vacantHint.eligibleLabel,
+        vacantPeriodLabel: vacantHint.periodLabel,
+        vacantPolicy,
         depositDeductAllowed,
         canPrepaid: remainingMonths === 0,
       },
       billingInfo: {
         feeStartMonth,
         feeEndMonth,
+        suggestedStartMonth: unpaidStart,
+        suggestedMonths: remainingMonths > 0 ? Math.min(remainingMonths, 12) : 12,
         billableFromMonth: FeeCalculationService.monthOf(customer.feeStartDate),
         billableToMonth: asOfMonth,
         billingPeriodMode: billingMode,
@@ -178,7 +223,11 @@ export class FeeCalculationController {
     const asOfMonth =
       asOf && /^\d{4}-\d{2}$/.test(asOf)
         ? asOf
-        : await this.feeCalculationService.resolveAsOfMonth(this.companyId());
+        : await this.feeCalculationService.resolveAsOfMonth(
+            this.companyId(),
+            new Date(),
+            customer.feeStartDate,
+          );
     const feeStartMonth = FeeCalculationService.monthOf(customer.feeStartDate);
     const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(customer.feeStartDate, asOfMonth);
     const paidMonths = this.feeCalculationService.paidMonthsUpTo(ledgers, asOfMonth);
@@ -211,7 +260,9 @@ export class FeeCalculationController {
       arrearsAmount,
       unitPrice: ctx.unitPrice,
       propertyType: customer.propertyType ?? 'RESIDENTIAL',
-      paidLedgers: ledgers.map((l) => ({ startMonth: l.startMonth, endMonth: l.endMonth, months: l.months, status: l.status })),
+      paidLedgers: ledgers
+        .filter((l) => l.status === LedgerStatus.EFFECTIVE || l.status === LedgerStatus.PENDING)
+        .map((l) => ({ startMonth: l.startMonth, endMonth: l.endMonth, months: l.months, status: l.status })),
     };
   }
 }

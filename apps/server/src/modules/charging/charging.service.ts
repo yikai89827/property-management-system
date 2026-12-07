@@ -120,6 +120,7 @@ export class ChargingService {
     discountAmount?: number;
     depositDeduct?: number;
     paymentMethodCode: string;
+    feeEndMonth?: string;
   }): Promise<ChargeResult> {
     const companyId = this.tenantService.requireCompanyId();
     const userId = this.tenantService.requireUserId();
@@ -134,25 +135,46 @@ export class ChargingService {
       if (!customer || customer.deletedAt) throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
       const project = await manager.findOne(ProjectEntity, { where: { id: input.projectId, companyId } });
       if (!project) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目不存在');
-      this.assertVacantDiscountAllowed(customer, input.discountType);
 
-      // ①a 复查押金/装修管理费/垃圾清运费未缴（重复拦截）
+      // ①a 仅以「是否已有生效/作废待确认的交房收款单」判断，不以房屋状态拦截。
+      // 存量导入常带交房时间并把状态写成「未装修」，但系统里尚未做过交房缴费。
       const existingDelivery = await manager.findOne(ReceiptOrderEntity, {
-        where: { companyId, customerId: customer.id, chargeType: ChargeType.DELIVERY, status: ReceiptStatus.EFFECTIVE },
+        where: [
+          { companyId, customerId: customer.id, chargeType: ChargeType.DELIVERY, status: ReceiptStatus.EFFECTIVE },
+          { companyId, customerId: customer.id, chargeType: ChargeType.DELIVERY, status: ReceiptStatus.VOID_PENDING },
+        ],
       });
-      if (existingDelivery || normalizeHouseStatus(customer.houseStatus) !== HouseStatus.UNDELIVERED) {
-        throw new BusinessException(ErrorCodes.FEE_ALREADY_PAID, '该费用已缴纳');
+      if (existingDelivery) {
+        const tip =
+          existingDelivery.status === ReceiptStatus.VOID_PENDING
+            ? `该房交房缴费单 ${existingDelivery.orderNo} 作废待确认，确认前不可重复交房缴费`
+            : `该房已交房缴费（单据 ${existingDelivery.orderNo}），请勿重复提交`;
+        throw new BusinessException(ErrorCodes.FEE_ALREADY_PAID, tip);
       }
 
-      // ② 计算四项费用（物业费按起始日精确到天）
+      // ② 计算四项费用（物业费按起始日精确到天；截止月可覆盖默认年底）
       const ledgers = await manager.find(PropertyFeeLedgerEntity, { where: { companyId, customerId: customer.id } });
       const ctx = await this.feeCalculationService.resolveParameters(
         companyId,
         input.projectId,
         customer.propertyType,
       );
-      const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(companyId);
-      const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers, asOfMonth);
+      const defaultEndMonth = await this.feeCalculationService.resolveAsOfMonth(
+        companyId,
+        new Date(),
+        customer.feeStartDate,
+      );
+      const feeEndMonth =
+        input.feeEndMonth && /^\d{4}-\d{2}$/.test(input.feeEndMonth) ? input.feeEndMonth : defaultEndMonth;
+      const feeStartMonth = FeeCalculationService.monthOf(customer.feeStartDate);
+      if (FeeCalculationService.monthDiff(feeStartMonth, feeEndMonth) < 0) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '物业费截止月不能早于起始月');
+      }
+      const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers, feeEndMonth);
+      this.assertVacantDiscountAllowed(customer, input.discountType, {
+        startMonth: feeStartMonth,
+        months: Math.max(1, arrearsMonths || 1),
+      });
       const items = this.feeCalculationService.calcDeliveryFees(
         customer.houseArea,
         arrearsMonths,
@@ -181,6 +203,12 @@ export class ChargingService {
       // ③ 发号 + ④ 收款单（effective）+ 明细行（四项逐条 + 快照）
       const orderNo = await this.sequenceService.nextOrderNo(manager, companyId, prefix, seqDate);
       const now = new Date().toISOString();
+      // 实缴区间以欠费月数为准，不等于预览「计费截止月」
+      const startMonth = FeeCalculationService.monthOf(customer.feeStartDate);
+      const paidEndMonth =
+        arrearsMonths > 0
+          ? FeeCalculationService.addMonths(startMonth, arrearsMonths - 1)
+          : startMonth;
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
           companyId,
@@ -208,6 +236,13 @@ export class ChargingService {
             houseStatus: customer.houseStatus,
             houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS] ?? '',
             items,
+            feeStartMonth: startMonth,
+            feeEndMonth: paidEndMonth,
+            asOfFeeEndMonth: feeEndMonth,
+            months: arrearsMonths,
+            houseAreaFen: customer.houseArea,
+            unitPriceFen: ctx.unitPrice,
+            paymentMethodCode: input.paymentMethodCode,
           }),
           status: ReceiptStatus.EFFECTIVE,
           payeeName: (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员',
@@ -229,7 +264,6 @@ export class ChargingService {
       );
 
       // ⑤ 物业费月段台账（effective：起始月起 arrearsMonths 个月）
-      const startMonth = FeeCalculationService.monthOf(customer.feeStartDate);
       if (arrearsMonths > 0) {
         await manager.save(
           manager.create(PropertyFeeLedgerEntity, {
@@ -237,7 +271,7 @@ export class ChargingService {
             customerId: customer.id,
             receiptOrderId: (receipt as ReceiptOrderEntity).id,
             startMonth,
-            endMonth: FeeCalculationService.addMonths(startMonth, arrearsMonths - 1),
+            endMonth: paidEndMonth,
             months: arrearsMonths,
             unitPriceSnapshot: ctx.unitPrice,
             areaSnapshot: customer.houseArea,
@@ -324,7 +358,11 @@ export class ChargingService {
         input.projectId,
         customer.propertyType,
       );
-      const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(companyId);
+      const asOfMonth = await this.feeCalculationService.resolveAsOfMonth(
+        companyId,
+        new Date(),
+        customer.feeStartDate,
+      );
       const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(
         customer.feeStartDate,
         asOfMonth,
@@ -681,6 +719,37 @@ export class ChargingService {
       (houseStatus
         ? HOUSE_STATUS_LABELS[houseStatus as keyof typeof HOUSE_STATUS_LABELS] ?? ''
         : '');
+
+    const ledger = await this.ledgerRepo.findOne({
+      where: { companyId, receiptOrderId: receipt.id },
+      order: { id: 'DESC' },
+    });
+    // 优先台账实缴起止月（历史交房单快照可能误存「计费截止月」）
+    const feeStartMonth =
+      ledger?.startMonth || (payerSnapshot.feeStartMonth as string | undefined) || undefined;
+    const feeEndMonth =
+      ledger?.endMonth || (payerSnapshot.feeEndMonth as string | undefined) || undefined;
+    const months =
+      ledger?.months ||
+      Number(payerSnapshot.months) ||
+      (feeStartMonth && feeEndMonth
+        ? FeeCalculationService.monthDiff(feeStartMonth, feeEndMonth) + 1
+        : undefined);
+    const unitPriceSnapshot =
+      Number(payerSnapshot.unitPriceFen) || ledger?.unitPriceSnapshot || undefined;
+    const houseAreaSnapshot =
+      Number(payerSnapshot.houseAreaFen) || ledger?.areaSnapshot || customer?.houseArea || undefined;
+    const billingInfo =
+      feeStartMonth && feeEndMonth
+        ? {
+            feeStartMonth,
+            feeEndMonth,
+            months,
+            houseAreaSnapshot,
+            unitPriceSnapshot,
+          }
+        : null;
+
     return {
       id: receipt.id,
       orderNo: receipt.orderNo,
@@ -694,6 +763,9 @@ export class ChargingService {
       depositDeduct: receipt.depositDeduct,
       receivedAmount: receipt.receivedAmount,
       status: receipt.status,
+      voidReason: receipt.voidReason ?? null,
+      voidRequestedAt: receipt.voidRequestedAt ?? null,
+      voidApprovedAt: receipt.voidApprovedAt ?? null,
       payeeName: receipt.payeeName,
       paidAt: receipt.paidAt,
       items: items.map((i) => ({
@@ -703,11 +775,95 @@ export class ChargingService {
         parameterSnapshot: i.parameterSnapshot ? JSON.parse(i.parameterSnapshot) : {},
       })),
       remark: receipt.remark,
+      billingInfo,
       payerSnapshot: {
         ...payerSnapshot,
         houseStatus,
         houseStatusLabel,
       },
     };
+  }
+
+  /** 收费员申请作废（交房/续费/其他），待财务确认 */
+  async applyVoid(companyId: number, userId: number, orderNo: string, reason: string) {
+    const receipt = await this.receiptRepo.findOne({ where: { companyId, orderNo } });
+    if (!receipt) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不存在');
+    if (receipt.status !== ReceiptStatus.EFFECTIVE) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '仅已生效单据可申请作废');
+    }
+    const why = String(reason ?? '').trim();
+    if (why.length < 2) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请填写作废原因');
+    }
+    receipt.status = ReceiptStatus.VOID_PENDING;
+    receipt.voidReason = why;
+    receipt.voidRequestedBy = userId;
+    receipt.voidRequestedAt = new Date().toISOString();
+    await this.receiptRepo.save(receipt);
+    return { orderNo: receipt.orderNo, status: receipt.status };
+  }
+
+  /** 财务确认作废：释放月段台账、回滚押金与交房状态 */
+  async confirmVoid(companyId: number, userId: number, orderNo: string, approve: boolean) {
+    return this.dataSource.transaction(async (manager) => {
+      const receipt = await manager.findOne(ReceiptOrderEntity, { where: { companyId, orderNo } });
+      if (!receipt) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不存在');
+      if (receipt.status !== ReceiptStatus.VOID_PENDING) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '单据不在「作废待确认」状态');
+      }
+      if (!approve) {
+        receipt.status = ReceiptStatus.EFFECTIVE;
+        receipt.voidReason = undefined;
+        receipt.voidRequestedBy = undefined;
+        receipt.voidRequestedAt = undefined;
+        await manager.save(receipt);
+        return { orderNo: receipt.orderNo, status: receipt.status, approved: false };
+      }
+
+      const customer = await manager.findOne(CustomerEntity, {
+        where: { id: receipt.customerId, companyId },
+      });
+      if (!customer) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '客户不存在');
+
+      const ledgers = await manager.find(PropertyFeeLedgerEntity, {
+        where: { companyId, receiptOrderId: receipt.id },
+      });
+      for (const l of ledgers) {
+        l.status = LedgerStatus.VOID;
+        await manager.save(l);
+      }
+
+      const items = await manager.find(ReceiptOrderItemEntity, { where: { orderId: receipt.id } });
+      const depositCollected =
+        items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION)?.amount ?? 0;
+      if (depositCollected > 0) {
+        customer.depositBalanceFen = Math.max(0, (customer.depositBalanceFen ?? 0) - depositCollected);
+      }
+      if (receipt.depositDeduct > 0) {
+        customer.depositBalanceFen = (customer.depositBalanceFen ?? 0) + receipt.depositDeduct;
+      }
+
+      if (receipt.chargeType === ChargeType.DELIVERY) {
+        const normalized = normalizeHouseStatus(customer.houseStatus);
+        if (normalized === HouseStatus.UNDECORATED) {
+          customer.houseStatus = HouseStatus.UNDELIVERED;
+        }
+      }
+      await manager.save(customer);
+
+      const payments = await manager.find(PaymentRecordEntity, {
+        where: { companyId, receiptOrderId: receipt.id },
+      });
+      for (const p of payments) {
+        p.status = PaymentStatus.FAILED;
+        await manager.save(p);
+      }
+
+      receipt.status = ReceiptStatus.VOID;
+      receipt.voidApprovedBy = userId;
+      receipt.voidApprovedAt = new Date().toISOString();
+      await manager.save(receipt);
+      return { orderNo: receipt.orderNo, status: receipt.status, approved: true };
+    });
   }
 }

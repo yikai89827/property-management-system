@@ -41,6 +41,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, toRefs } from 'vue';
 import { ElMessage } from 'element-plus';
+import { yuanToFen } from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
 import ReceiptPreview from './ReceiptPreview.vue';
@@ -75,8 +76,8 @@ async function submit() {
       projectId: String(pid),
       roomNo: roomNo.value,
       feeCategoryCode: feeCategoryCode.value,
-      amount: Math.round(amountYuan.value * 100),
-      discountAmount: discountYuan.value > 0 ? Math.round(discountYuan.value * 100) : undefined,
+      amount: yuanToFen(amountYuan.value),
+      discountAmount: discountYuan.value > 0 ? yuanToFen(discountYuan.value) : undefined,
       paymentMethodCode: paymentMethodCode.value,
     });
     const snap = (data as Record<string, any>).payerSnapshot ?? {};

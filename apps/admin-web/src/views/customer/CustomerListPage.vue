@@ -418,7 +418,7 @@ function downloadTemplate() {
     ['4. 物业费起始日期：建议 YYYY-MM-DD（按日历日，不会因时区偏到前一天）；也可填 YYYY-MM'],
     ['5. 已缴月数：期初已缴清的月份数（从起始月起连续已缴），用于系统启用前的历史缴费'],
     ['6. 交房时间：期初已交房客户请填写；填写后房屋状态不会再显示为「未交房」'],
-    ['7. 装修押金余额：单位元，填写尚未抵扣的剩余装修押金；与交房收取的押金统一在「押金统计」查询'],
+    ['7. 装修押金余额：单位元，填写尚未抵扣的剩余装修押金，允许填 0（存量已清零）；与交房收取的押金统一在「押金统计」查询'],
     ['8. 房屋状态：未交房 / 未装修 / 已装修；有装修日期或完成装修报备后系统记为已装修'],
     ['9. 住户类型：业主 / 租户'],
     ['10. 请删除示例行后再导入正式数据；单次建议不超过 2000 行'],
@@ -442,13 +442,58 @@ function clearImportFile() {
   importFileName.value = '';
 }
 
-/** Excel Date → 本地日历日字符串，避免 JSON 序列化成 UTC ISO 后偏一天 */
-function excelDateToYmd(v: unknown): unknown {
+/** 是否像日期列名（排除「装修押金余额」等金额列，避免把 0/2096 误当成 Excel 日期序列） */
+function looksLikeDateHeader(key: string): boolean {
+  if (/押金|余额|金额|费用|月数|面积|单价|元/i.test(key)) return false;
+  return /日期|时间|交房时间|交房日期|装修日期|装修时间|合同日期|起始日期|feeStart|decorateDate|deliveryDate|contractDate/i.test(
+    key,
+  );
+}
+
+/**
+ * Excel 单元格 → YYYY-MM-DD（本地日历日）。
+ * 兼容：Date、Excel 序列号、ISO 串（含 T16:00Z）、2023/1/1。
+ * 数字仅在「典型 Excel 序列日」范围内才转日期，避免押金余额 0 被转成 1899-12-30。
+ */
+function excelCellToYmd(v: unknown, header = ''): unknown {
+  if (v === undefined || v === null || v === '') return v;
   if (v instanceof Date && !Number.isNaN(v.getTime())) {
     const y = v.getFullYear();
     const m = String(v.getMonth() + 1).padStart(2, '0');
     const d = String(v.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
+  }
+  // 仅序列号转日期；小整数（0、已缴月数、押金元）一律原样保留
+  if (typeof v === 'number' && Number.isFinite(v) && v > 20000 && v < 80000 && looksLikeDateHeader(header)) {
+    const epoch = Date.UTC(1899, 11, 30);
+    const dt = new Date(epoch + Math.round(v) * 86400000);
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  if (typeof v === 'string') {
+    const s = v.trim();
+    // 中文日期：2023年1月1日（不限列名，避免起始日列漏判）
+    const cn = s.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/);
+    if (cn) {
+      return `${cn[1]}-${cn[2].padStart(2, '0')}-${cn[3].padStart(2, '0')}`;
+    }
+    if (looksLikeDateHeader(header)) {
+      const plain = s.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+      if (plain) {
+        return `${plain[1]}-${plain[2].padStart(2, '0')}-${plain[3].padStart(2, '0')}`;
+      }
+      if (/^\d{4}-\d{2}-\d{2}T/.test(s) || /^\d{4}-\d{2}-\d{2} /.test(s)) {
+        const dt = new Date(s);
+        if (!Number.isNaN(dt.getTime())) {
+          const y = dt.getFullYear();
+          const m = String(dt.getMonth() + 1).padStart(2, '0');
+          const d = String(dt.getDate()).padStart(2, '0');
+          return `${y}-${m}-${d}`;
+        }
+      }
+    }
   }
   return v;
 }
@@ -456,7 +501,7 @@ function excelDateToYmd(v: unknown): unknown {
 function normalizeImportRow(row: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(row)) {
-    out[k] = excelDateToYmd(v);
+    out[k] = excelCellToYmd(v, k);
   }
   return out;
 }
@@ -469,9 +514,10 @@ function onUploadChange(uploadFile: UploadFile) {
   reader.onload = () => {
     try {
       const data = new Uint8Array(reader.result as ArrayBuffer);
-      const wb = XLSX.read(data, { type: 'array', cellDates: true });
+      // cellDates:true 便于识别；提交前一律规范成 YYYY-MM-DD 字符串，避免 JSON 偏一天
+      const wb = XLSX.read(data, { type: 'array', cellDates: true, cellNF: false, cellText: false });
       const sheet = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: true });
       importRows.value = rows
         .filter((r) => Object.values(r).some((v) => String(v ?? '').trim() !== ''))
         .map(normalizeImportRow);

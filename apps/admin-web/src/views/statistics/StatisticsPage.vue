@@ -6,8 +6,20 @@
         <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
       </el-form-item>
       <el-form-item label="统计类型">
-        <el-select v-model="kind" style="width: 140px" @change="load">
+        <el-select v-model="kind" style="width: 140px" @change="onKindChange">
           <el-option v-for="o in kindOptions" :key="o.value" :label="o.label" :value="o.value" />
+        </el-select>
+      </el-form-item>
+      <el-form-item v-if="kind === 'category'" label="费用子项">
+        <el-select
+          v-model="feeItemFilter"
+          clearable
+          filterable
+          placeholder="全部收费项目"
+          style="width: 180px"
+          @change="applyFeeItemFilter"
+        >
+          <el-option v-for="o in feeItemOptions" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
       </el-form-item>
       <el-form-item label="年度" v-if="kind === 'yearly'">
@@ -16,16 +28,52 @@
       <el-form-item label="统计截止月" v-if="kind === 'arrears'">
         <el-date-picker v-model="asOfMonth" type="month" value-format="YYYY-MM" :clearable="false" />
       </el-form-item>
+      <el-form-item v-if="kind === 'arrears'" label="楼栋">
+        <el-select
+          v-model="arrearsBuilding"
+          clearable
+          filterable
+          allow-create
+          default-first-option
+          placeholder="全部楼栋"
+          style="width: 120px"
+          @change="applyArrearsFilter"
+        >
+          <el-option v-for="b in arrearsBuildingOptions" :key="b" :label="b" :value="b" />
+        </el-select>
+      </el-form-item>
+      <el-form-item v-if="kind === 'arrears'" label="房号">
+        <el-input
+          v-model="arrearsRoomNo"
+          clearable
+          placeholder="如 1-101"
+          style="width: 120px"
+          @clear="applyArrearsFilter"
+          @keyup.enter="applyArrearsFilter"
+        />
+      </el-form-item>
       <el-form-item label="时间范围" v-if="kind !== 'yearly' && kind !== 'arrears'">
         <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始" end-placeholder="结束" />
       </el-form-item>
       <el-form-item>
         <el-button type="primary" native-type="submit">查询</el-button>
+        <el-button
+          v-if="kind === 'arrears'"
+          native-type="button"
+          @click="applyArrearsFilter"
+        >
+          筛选
+        </el-button>
         <el-button native-type="button" :disabled="!exportRows.length" @click="exportXlsx">导出 Excel</el-button>
       </el-form-item>
     </el-form>
 
-    <el-table v-if="exportRows.length" :data="exportRows" border>
+    <el-table
+      v-if="exportRows.length"
+      :data="exportRows"
+      border
+      :row-class-name="tableRowClassName"
+    >
       <el-table-column
         v-for="col in currentColumns"
         :key="col.key"
@@ -80,7 +128,17 @@ const year = ref(String(new Date().getFullYear()));
 const asOfMonth = ref(new Date().toISOString().slice(0, 7));
 const range = ref<[string, string] | null>(null);
 const exportRows = ref<Record<string, string | number>[]>([]);
+const allCategoryRows = ref<Record<string, string | number>[]>([]);
+const allArrearsRows = ref<Record<string, string | number>[]>([]);
+const feeItemFilter = ref('');
+const feeItemOptions = ref<{ value: string; label: string }[]>([]);
+const arrearsBuilding = ref('');
+const arrearsRoomNo = ref('');
+const arrearsBuildingOptions = ref<string[]>([]);
 const loaded = ref(false);
+
+/** 系统内置收费项 + 其他收费类目，供分类统计筛选 */
+const builtinFeeOptions = Object.entries(FEE_ITEM_LABELS).map(([value, label]) => ({ value: label, label }));
 
 const kindLabel = computed(() => kindOptions.find((o) => o.value === kind.value)?.label ?? kind.value);
 
@@ -106,6 +164,7 @@ const columnMap: Record<StatKind, ColumnDef[]> = {
   ],
   arrears: [
     { key: '项目', label: '项目', minWidth: 140 },
+    { key: '楼栋', label: '楼栋', minWidth: 80 },
     { key: '房号', label: '房号', minWidth: 100 },
     { key: '业主', label: '业主', minWidth: 100 },
     { key: '物业费起始', label: '物业费起始', minWidth: 120 },
@@ -144,6 +203,33 @@ const currentColumns = computed(() => columnMap[kind.value]);
 
 function yuan(cents: number | undefined | null) {
   return Number(((Number(cents) || 0) / 100).toFixed(2));
+}
+
+/** 从房号解析楼栋：优先取「-」前缀，其次「N栋」 */
+function extractBuilding(roomNo: string | undefined | null): string {
+  const s = String(roomNo ?? '').trim();
+  if (!s) return '';
+  const dash = s.indexOf('-');
+  if (dash > 0) return s.slice(0, dash).trim();
+  const m = s.match(/^([0-9A-Za-z\u4e00-\u9fa5]+?)\s*栋/);
+  return m?.[1] ?? '';
+}
+
+function isSummaryRow(row: Record<string, string | number>) {
+  const markers = [row['费用子项'], row['单据编号'], row['房号'], row['项目'], row['楼栋']];
+  return markers.some((v) => String(v ?? '').includes('【汇总】') || String(v ?? '').includes('【小计】'));
+}
+
+function tableRowClassName({ row }: { row: Record<string, string | number> }) {
+  return isSummaryRow(row) ? 'stat-summary-row' : '';
+}
+
+function sumNumberField(rows: Record<string, string | number>[], key: string) {
+  return Number(
+    rows
+      .reduce((s, r) => s + (Number(r[key]) || 0), 0)
+      .toFixed(2),
+  );
 }
 
 function categoryLabel(code: string) {
@@ -239,39 +325,68 @@ function normalizeRows(res: Record<string, any> | Record<string, any>[]): Record
     return rows;
   }
   if (kind.value === 'arrears') {
-    return list.map((r) => ({
-      项目: r.projectName ?? '',
-      房号: r.roomNo ?? '',
-      业主: r.customerName ?? '',
-      物业费起始: r.feeStartDate ?? '',
-      统计截止月: r.feeEndMonth ?? r.asOfMonth ?? asOfMonth.value,
-      应计月数: r.totalBillableMonths ?? 0,
-      已缴月数: r.paidMonths ?? 0,
-      欠费月数: r.arrearsMonths ?? 0,
-      '欠费金额（元）': yuan(r.arrearsAmount),
-    }));
+    return list.map((r) => {
+      const roomNo = String(r.roomNo ?? '');
+      return {
+        项目: r.projectName ?? '',
+        楼栋: extractBuilding(roomNo),
+        房号: roomNo,
+        业主: r.customerName ?? '',
+        物业费起始: r.feeStartDate ?? '',
+        统计截止月: r.feeEndMonth ?? r.asOfMonth ?? asOfMonth.value,
+        应计月数: r.totalBillableMonths ?? 0,
+        已缴月数: r.paidMonths ?? 0,
+        欠费月数: r.arrearsMonths ?? 0,
+        '欠费金额（元）': yuan(r.arrearsAmount),
+      };
+    });
   }
   if (kind.value === 'receivable') {
-    return list.map((r) => ({
+    const rows = list.map((r) => ({
       单据编号: r.orderNo ?? '',
       '应收（元）': yuan(r.receivableAmount),
       '优惠（元）': yuan(r.discountAmount),
       '实收（元）': yuan(r.receivedAmount),
     }));
+    if (rows.length) {
+      rows.push({
+        单据编号: '【汇总】',
+        '应收（元）': sumNumberField(rows, '应收（元）'),
+        '优惠（元）': sumNumberField(rows, '优惠（元）'),
+        '实收（元）': sumNumberField(rows, '实收（元）'),
+      });
+    }
+    return rows;
   }
   if (kind.value === 'received') {
-    return list.map((r) => ({
+    const rows = list.map((r) => ({
       单据编号: r.orderNo ?? '',
       '实收（元）': yuan(r.receivedAmount),
       收款日期: formatTime(r.paidAt),
     }));
+    if (rows.length) {
+      rows.push({
+        单据编号: `【汇总】共 ${rows.length} 笔`,
+        '实收（元）': sumNumberField(rows, '实收（元）'),
+        收款日期: '—',
+      });
+    }
+    return rows;
   }
   if (kind.value === 'discount') {
-    return list.map((r) => ({
+    const rows = list.map((r) => ({
       单据编号: r.orderNo ?? '',
       优惠类型: discountLabel(r.discountType),
       '优惠（元）': yuan(r.discountAmount),
     }));
+    if (rows.length) {
+      rows.push({
+        单据编号: `【汇总】共 ${rows.length} 笔`,
+        优惠类型: '—',
+        '优惠（元）': sumNumberField(rows, '优惠（元）'),
+      });
+    }
+    return rows;
   }
   // 押金：优先展示客户押金余额明细（含期初未抵扣），末行汇总
   if (!Array.isArray(res) && res && typeof res === 'object') {
@@ -304,6 +419,83 @@ function normalizeRows(res: Record<string, any> | Record<string, any>[]): Record
   }));
 }
 
+function rebuildFeeItemOptions(rows: Record<string, string | number>[]) {
+  const fromData = new Map<string, string>();
+  for (const r of rows) {
+    const label = String(r['费用子项'] ?? '');
+    if (!label || label.startsWith('【')) continue;
+    fromData.set(label, label);
+  }
+  const merged = new Map<string, string>();
+  for (const o of builtinFeeOptions) merged.set(o.label, o.label);
+  for (const o of feeItemOptions.value) {
+    if (!builtinFeeOptions.some((b) => b.label === o.label)) merged.set(o.label, o.label);
+  }
+  for (const [k, v] of fromData) merged.set(k, v);
+  feeItemOptions.value = [...merged.entries()]
+    .map(([value, label]) => ({ value, label }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'));
+}
+
+function applyFeeItemFilter() {
+  if (kind.value !== 'category') return;
+  const filter = feeItemFilter.value;
+  if (!filter) {
+    exportRows.value = allCategoryRows.value;
+    return;
+  }
+  exportRows.value = allCategoryRows.value.filter((r) => {
+    const sub = String(r['费用子项'] ?? '');
+    if (sub.startsWith('【')) return false;
+    return sub === filter || sub.includes(filter);
+  });
+}
+
+function rebuildArrearsBuildingOptions(rows: Record<string, string | number>[]) {
+  const set = new Set<string>();
+  for (const r of rows) {
+    const b = String(r['楼栋'] ?? '').trim();
+    if (b) set.add(b);
+  }
+  arrearsBuildingOptions.value = [...set].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }));
+}
+
+function buildArrearsSummary(rows: Record<string, string | number>[]) {
+  return {
+    项目: '【汇总】',
+    楼栋: '—',
+    房号: `共 ${rows.length} 户`,
+    业主: '—',
+    物业费起始: '—',
+    统计截止月: asOfMonth.value || '—',
+    应计月数: sumNumberField(rows, '应计月数'),
+    已缴月数: sumNumberField(rows, '已缴月数'),
+    欠费月数: sumNumberField(rows, '欠费月数'),
+    '欠费金额（元）': sumNumberField(rows, '欠费金额（元）'),
+  };
+}
+
+function applyArrearsFilter() {
+  if (kind.value !== 'arrears') return;
+  const building = arrearsBuilding.value.trim();
+  const room = arrearsRoomNo.value.trim().toLowerCase();
+  let rows = allArrearsRows.value;
+  if (building) {
+    rows = rows.filter((r) => String(r['楼栋'] ?? '') === building);
+  }
+  if (room) {
+    rows = rows.filter((r) => String(r['房号'] ?? '').toLowerCase().includes(room));
+  }
+  exportRows.value = rows.length ? [...rows, buildArrearsSummary(rows)] : [];
+}
+
+function onKindChange() {
+  feeItemFilter.value = '';
+  arrearsBuilding.value = '';
+  arrearsRoomNo.value = '';
+  void load();
+}
+
 async function load() {
   const params: Record<string, any> = {};
   if (currentProjectId.value) params.projectIds = String(currentProjectId.value);
@@ -315,7 +507,22 @@ async function load() {
   }
   const res = await http.get<never, Record<string, any>>(`/statistics/${kind.value}`, { params });
   loaded.value = true;
-  exportRows.value = normalizeRows(res);
+  const rows = normalizeRows(res);
+  if (kind.value === 'category') {
+    allCategoryRows.value = rows;
+    allArrearsRows.value = [];
+    rebuildFeeItemOptions(rows);
+    applyFeeItemFilter();
+  } else if (kind.value === 'arrears') {
+    allCategoryRows.value = [];
+    allArrearsRows.value = rows;
+    rebuildArrearsBuildingOptions(rows);
+    applyArrearsFilter();
+  } else {
+    allCategoryRows.value = [];
+    allArrearsRows.value = [];
+    exportRows.value = rows;
+  }
 }
 
 function exportXlsx() {
@@ -343,6 +550,24 @@ function exportXlsx() {
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.loadOptions();
+  try {
+    const cats = await http.get<never, { code: string; name: string; enabled?: boolean }[]>('/fee-categories');
+    feeItemOptions.value = [
+      ...builtinFeeOptions,
+      ...cats
+        .filter((c) => c.enabled !== false)
+        .map((c) => ({ value: c.name, label: c.name })),
+    ];
+  } catch {
+    feeItemOptions.value = [...builtinFeeOptions];
+  }
   await load();
 });
 </script>
+
+<style scoped>
+:deep(.stat-summary-row) {
+  font-weight: 600;
+  background: var(--el-fill-color-light);
+}
+</style>

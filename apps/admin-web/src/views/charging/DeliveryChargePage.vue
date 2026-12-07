@@ -25,7 +25,7 @@
         <el-descriptions-item label="欠费月数">{{ previewData.arrearsMonths }}</el-descriptions-item>
         <el-descriptions-item label="空置优惠资格">
           <el-tag :type="previewData.customer.vacantEligible ? 'success' : 'warning'">
-            {{ previewData.customer.vacantEligible ? '未装修，可选空置优惠' : '已装修，不可选空置优惠' }}
+            {{ previewData.customer.vacantEligibleLabel || (previewData.customer.vacantEligible ? '未装修，可选空置优惠' : '已装修，不可选空置优惠') }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="押金抵扣">
@@ -46,6 +46,16 @@
       <div class="total">合计应交：<span>{{ (previewData.totalReceivable / 100).toFixed(2) }}</span> 元</div>
 
       <el-form inline style="margin-top: 16px">
+        <el-form-item label="物业费截止月" required>
+          <el-date-picker
+            v-model="feeEndMonth"
+            type="month"
+            value-format="YYYY-MM"
+            :clearable="false"
+            @change="onFeeEndMonthChange"
+          />
+          <span class="hint">默认年底，少数业主可改为次年某月（如买房后缴一年至次年同月前）</span>
+        </el-form-item>
         <el-form-item label="优惠类型">
           <el-select v-model="form.discountType" clearable style="width: 140px">
             <el-option v-for="(l, v) in discountLabels" :key="v" :label="l" :value="v" />
@@ -77,7 +87,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { DISCOUNT_TYPE_LABELS, FEE_ITEM_LABELS } from '@pms/shared';
+import { DISCOUNT_TYPE_LABELS, FEE_ITEM_LABELS, yuanToFen } from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
 import ReceiptPreview from './ReceiptPreview.vue';
@@ -91,6 +101,7 @@ const { projectName, requireProjectId } = useCurrentProject({
 });
 const methods = ref<{ code: string; name: string }[]>([]);
 const roomNo = ref('');
+const feeEndMonth = ref('');
 const loading = ref(false);
 const charging = ref(false);
 const previewData = ref<Record<string, any> | null>(null);
@@ -99,20 +110,42 @@ const receipt = ref<Record<string, any> | null>(null);
 const receiptPayer = ref<Record<string, any>>({});
 const form = reactive({ discountType: '', discountYuan: 0, deductYuan: 0, paymentMethodCode: 'CASH' });
 
-async function preview() {
+async function fetchPreview(endMonth?: string) {
   const pid = requireProjectId();
   if (!pid || !roomNo.value) {
     if (pid && !roomNo.value) ElMessage.warning('请输入房号');
-    return;
+    return null;
   }
+  return http.post<never, Record<string, any>>('/fees/preview/delivery', {
+    projectId: String(pid),
+    roomNo: roomNo.value,
+    feeEndMonth: endMonth || undefined,
+  });
+}
+
+async function preview() {
   loading.value = true;
   try {
-    previewData.value = await http.post<never, Record<string, any>>('/fees/preview/delivery', {
-      projectId: String(pid),
-      roomNo: roomNo.value,
-    });
+    const data = await fetchPreview();
+    if (!data) return;
+    previewData.value = data;
+    feeEndMonth.value = data.feeEndMonth || data.defaultFeeEndMonth || '';
   } catch {
     previewData.value = null;
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function onFeeEndMonthChange() {
+  if (!feeEndMonth.value || !roomNo.value) return;
+  loading.value = true;
+  try {
+    const data = await fetchPreview(feeEndMonth.value);
+    if (!data) return;
+    previewData.value = data;
+  } catch {
+    // 拦截器已提示
   } finally {
     loading.value = false;
   }
@@ -130,9 +163,10 @@ async function submit() {
     const data = await http.post<never, Record<string, any>>('/charges/delivery', {
       projectId: String(pid),
       roomNo: roomNo.value,
+      feeEndMonth: feeEndMonth.value || undefined,
       discountType: form.discountType || undefined,
-      discountAmount: form.discountYuan > 0 ? Math.round(form.discountYuan * 100) : undefined,
-      depositDeduct: form.deductYuan > 0 ? Math.round(form.deductYuan * 100) : undefined,
+      discountAmount: form.discountYuan > 0 ? yuanToFen(form.discountYuan) : undefined,
+      depositDeduct: form.deductYuan > 0 ? yuanToFen(form.deductYuan) : undefined,
       paymentMethodCode: form.paymentMethodCode,
     });
     const snap = (data as Record<string, any>).payerSnapshot ?? {};
@@ -157,6 +191,7 @@ async function submit() {
     ElMessage.success(`缴费成功，单据编号 ${data.orderNo}`);
     previewData.value = null;
     roomNo.value = '';
+    feeEndMonth.value = '';
   } catch {
     // PMS-4001/4002/4003/4004 由拦截器回显
   } finally {
@@ -174,4 +209,5 @@ onMounted(async () => {
 <style scoped>
 .total { text-align: right; font-size: 16px; margin-top: 8px; }
 .total span { color: #f56c6c; font-weight: bold; }
+.hint { margin-left: 8px; color: #909399; font-size: 12px; }
 </style>

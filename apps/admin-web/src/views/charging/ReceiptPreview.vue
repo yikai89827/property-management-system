@@ -27,7 +27,7 @@
             </tr>
             <tr v-if="billingInfo">
               <td class="fee-name">计费区间</td>
-              <td class="basis">{{ billingInfo.feeStartMonth }} 至 {{ billingInfo.feeEndMonth }}（{{ months }}个月，单价 {{ (billingInfo.unitPriceSnapshot / 100).toFixed(2) }}元/㎡/月）</td>
+              <td class="basis">{{ billingIntervalText }}</td>
               <td class="num">—</td>
             </tr>
           </tbody>
@@ -91,6 +91,20 @@ const printAreaRef = ref<HTMLElement | null>(null);
 const feeItemLabels = FEE_ITEM_LABELS;
 const discountLabels = DISCOUNT_TYPE_LABELS;
 const months = computed(() => props.billingInfo?.months ?? '');
+const billingIntervalText = computed(() => {
+  const info = props.billingInfo;
+  if (!info?.feeStartMonth || !info?.feeEndMonth) return '';
+  const mo = info.months != null && info.months !== '' ? `${info.months}个月` : '';
+  const priceFen = Number(info.unitPriceSnapshot);
+  const price =
+    Number.isFinite(priceFen) && priceFen > 0
+      ? `单价 ${(priceFen / 100).toFixed(2)}元/㎡/月`
+      : '';
+  const extras = [mo, price].filter(Boolean).join('，');
+  return extras
+    ? `${info.feeStartMonth} 至 ${info.feeEndMonth}（${extras}）`
+    : `${info.feeStartMonth} 至 ${info.feeEndMonth}`;
+});
 const copies = [
   { key: 'customer', label: '客户联（正联）' },
   { key: 'finance', label: '财务联（副联）' },

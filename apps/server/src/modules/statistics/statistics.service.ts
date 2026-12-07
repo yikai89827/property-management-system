@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { ChargeType, CHARGE_TYPE_LABELS, ErrorCodes, FEE_ITEM_LABELS, FeeItemCode, ReceiptStatus } from '@pms/shared';
+import { ChargeType, CHARGE_TYPE_LABELS, ErrorCodes, FEE_ITEM_LABELS, FeeItemCode, PropertyType, ReceiptStatus } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { TenantService } from '../../common/tenant/tenant.service';
 import { PropertyFeeLedgerEntity, ReceiptOrderEntity, ReceiptOrderItemEntity } from '../../database/entities/charging-entities';
 import { CustomerEntity, ProjectEntity } from '../../database/entities/org-entities';
+import { FeeCalculationService } from '../fee-calculation/fee-calculation.service';
 
 /**
  * 统计口径：以收款单为准，仅 effective 状态计入，pending/void 不计入实收。
@@ -20,6 +21,7 @@ export class StatisticsService {
     @InjectRepository(CustomerEntity) private readonly customerRepo: Repository<CustomerEntity>,
     @InjectRepository(ProjectEntity) private readonly projectRepo: Repository<ProjectEntity>,
     private readonly tenantService: TenantService,
+    private readonly feeCalculationService: FeeCalculationService,
   ) {}
 
   private scopedProjectIds(companyId: number, projectIds?: number[]): number[] {
@@ -45,7 +47,10 @@ export class StatisticsService {
     const qb = this.receiptRepo
       .createQueryBuilder('r')
       .where('r.companyId = :companyId', { companyId })
-      .andWhere('r.status = :status', { status: ReceiptStatus.EFFECTIVE });
+      // 作废待确认仍计入实收，财务确认作废后才剔除
+      .andWhere('r.status IN (:...statuses)', {
+        statuses: [ReceiptStatus.EFFECTIVE, ReceiptStatus.VOID_PENDING],
+      });
     if (startTime) qb.andWhere('r.createdAt >= :startTime', { startTime });
     const end = this.normalizeEndTime(endTime);
     if (end) qb.andWhere('r.createdAt <= :endTime', { endTime: end });
@@ -403,7 +408,8 @@ export class StatisticsService {
     const ledgers = await this.ledgerRepo.find({ where: { companyId } });
     const projects = await this.projectRepo.find({ where: { companyId } });
     const projectMap = new Map(projects.map((p) => [p.id, p.name]));
-    const asOfMonth = asOf && /^\d{4}-\d{2}$/.test(asOf) ? asOf : new Date().toISOString().slice(0, 7);
+    const mode = await this.feeCalculationService.getBillingPeriodMode(companyId);
+    const overrideAsOf = asOf && /^\d{4}-\d{2}$/.test(asOf) ? asOf : null;
 
     const rows: {
       projectId: number;
@@ -421,6 +427,10 @@ export class StatisticsService {
     for (const c of inScope) {
       if (c.deletedAt) continue;
       const customerLedgers = ledgers.filter((l) => l.customerId === c.id);
+      // 按年：每户按自己的起始月滚 12 个月；手工选了截止月则统一用覆盖值
+      const asOfMonth =
+        overrideAsOf ??
+        FeeCalculationService.asOfMonthForMode(mode, new Date(), c.feeStartDate);
       const totalBillable = this.monthsFromStartTo(c.feeStartDate, asOfMonth);
       const paid = this.paidMonthsUpTo(customerLedgers, asOfMonth);
       const arrearsMonths = Math.max(0, totalBillable - paid);
@@ -616,7 +626,7 @@ export class StatisticsService {
     return ay * 12 + am - (by * 12 + bm);
   }
 
-  /** 欠费金额：首月非 1 号按天折算，其余整月全额 */
+  /** 欠费金额：与缴费引擎同一口径，整段合计后只四舍五入到分一次 */
   private calcArrearsAmount(
     areaFen: number,
     feeStartDate: string,
@@ -625,22 +635,24 @@ export class StatisticsService {
     unitPrice: number,
   ): number {
     if (arrearsMonths <= 0) return 0;
-    const monthly = Math.round((areaFen * unitPrice) / 100);
-    const feeStartMonth = feeStartDate.slice(0, 7);
-    const startDay = Number(feeStartDate.slice(8, 10)) || 1;
-    let total = 0;
-    for (let i = 0; i < arrearsMonths; i++) {
-      const month = this.addMonths(unpaidStartMonth, i);
-      if (month === feeStartMonth && startDay > 1) {
-        const [y, m] = month.split('-').map(Number);
-        const dim = new Date(y, m, 0).getDate();
-        const days = dim - startDay + 1;
-        total += Math.round((monthly * days) / dim);
-      } else {
-        total += monthly;
-      }
-    }
-    return total;
+    return this.feeCalculationService.calcPropertyFeeMonthsWithProration(
+      areaFen,
+      unpaidStartMonth,
+      arrearsMonths,
+      feeStartDate,
+      {
+        unitPrice,
+        propertyType: PropertyType.RESIDENTIAL,
+        depositAmount: 0,
+        decorationMgmtRate: 0,
+        decorationMgmtRateResidential: 0,
+        decorationMgmtRateCommercial: 0,
+        garbageTransportRate: 0,
+        unitPriceResidential: unitPrice,
+        unitPriceCommercialL1: unitPrice,
+        unitPriceCommercialL2: unitPrice,
+      },
+    ).amount;
   }
 }
 

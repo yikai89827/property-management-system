@@ -98,35 +98,17 @@
             <span v-if="composedPlate" class="plate-preview">预览 {{ composedPlate }}</span>
           </div>
 
-          <el-divider>房屋状态流转</el-divider>
-          <p v-if="detail.houseStatus === 'UNDELIVERED'" class="status-tip">
-            未交房仅能通过「交房缴费」变为已交房；转售不会改变交房状态。
-          </p>
-          <el-select
-            v-else
-            v-model="targetStatus"
-            placeholder="目标状态"
-            style="width: 140px; margin-right: 8px"
-          >
-            <el-option
-              v-for="s in allowedNextStatuses"
-              :key="s"
-              :label="statusLabels[s] ?? s"
-              :value="s"
-            />
-          </el-select>
-          <el-button
-            v-if="detail.houseStatus !== 'UNDELIVERED'"
-            type="primary"
-            size="small"
-            @click="transitionStatus"
-          >
-            变更状态
-          </el-button>
         </el-card>
 
         <el-card style="margin-top: 16px">
           <template #header>3. 装修报备</template>
+          <el-alert
+            v-if="!canDecorate"
+            type="info"
+            :closable="false"
+            title="当前账号无装修报备权限，仅可查看"
+            style="margin-bottom: 12px"
+          />
           <el-alert
             v-if="detail.vacantEligible"
             type="success"
@@ -147,7 +129,7 @@
             :title="detail.depositDeductAllowed ? '已有有效装修报备：允许押金抵扣' : '未装修报备：不可押金抵扣'"
             style="margin-bottom: 12px"
           />
-          <el-form inline>
+          <el-form v-if="canDecorate" inline>
             <el-form-item label="开始日期">
               <el-date-picker v-model="filingForm.startDate" type="date" value-format="YYYY-MM-DD" />
             </el-form-item>
@@ -170,7 +152,7 @@
             <el-table-column prop="remark" label="备注" />
             <el-table-column label="操作" width="100">
               <template #default="{ row }">
-                <el-button v-if="row.status === 'active'" link type="danger" @click="closeFiling(row.id)">关闭</el-button>
+                <el-button v-if="canDecorate && row.status === 'active'" link type="danger" @click="closeFiling(row.id)">关闭</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -202,10 +184,10 @@
             </el-descriptions-item>
           </el-descriptions>
           <el-divider>已缴月段（跟房源，转售后仍保留）</el-divider>
-          <el-tag v-for="(l, i) in feeStatus?.paidLedgers ?? []" :key="i" type="info" style="margin: 0 8px 8px 0">
+          <el-tag v-for="(l, i) in activePaidLedgers" :key="i" type="info" style="margin: 0 8px 8px 0">
             {{ l.startMonth }} ~ {{ l.endMonth }}（{{ l.months }}个月）
           </el-tag>
-          <el-empty v-if="!(feeStatus?.paidLedgers?.length)" description="暂无缴费台账" :image-size="48" />
+          <el-empty v-if="!activePaidLedgers.length" description="暂无缴费台账" :image-size="48" />
         </el-card>
 
         <el-card style="margin-top: 16px">
@@ -276,7 +258,20 @@
           <el-date-picker v-model="editForm.feeStartDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
         </el-form-item>
         <el-form-item label="交房时间">
-          <el-date-picker v-model="editForm.deliveryDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" clearable />
+          <el-date-picker
+            v-model="editForm.deliveryDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            style="width: 100%"
+            clearable
+            @change="onDeliveryDateChange"
+          />
+        </el-form-item>
+        <el-form-item label="房屋状态">
+          <el-select v-model="editForm.houseStatus" style="width: 100%" @change="onHouseStatusChange">
+            <el-option v-for="opt in houseStatusOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+          </el-select>
+          <div class="status-tip">填写交房时间后，未交房会自动改为未装修</div>
         </el-form-item>
         <el-form-item label="装修时间">
           <el-date-picker v-model="editForm.decorateDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" clearable />
@@ -333,8 +328,9 @@ import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
   HOUSE_STATUS_LABELS,
+  HOUSE_STATUS_OPTIONS,
   HouseStatus,
-  HouseStatusTransitionMatrix,
+  normalizeHouseStatus,
   PROPERTY_TYPE_LABELS,
   PropertyType,
   RESIDENT_TYPE_LABELS,
@@ -349,20 +345,17 @@ const route = useRoute();
 const auth = useAuthStore();
 const customerId = computed(() => Number(route.params.id));
 const canEditProfile = computed(() => auth.hasPermission(PermissionCodes.CUSTOMER_UPDATE));
+const canDecorate = computed(() => auth.hasPermission(PermissionCodes.CUSTOMER_DECORATE));
+const houseStatusOptions = HOUSE_STATUS_OPTIONS;
 const detail = ref<Record<string, any> | null>(null);
 const feeStatus = ref<Record<string, any> | null>(null);
+const activePaidLedgers = computed(() =>
+  (feeStatus.value?.paidLedgers ?? []).filter((l: { status?: string }) => l.status !== 'void'),
+);
 const changeLogs = ref<Record<string, any>[]>([]);
-const targetStatus = ref('');
 const statusLabels = HOUSE_STATUS_LABELS;
 const residentLabels = RESIDENT_TYPE_LABELS;
 const propertyLabels = PROPERTY_TYPE_LABELS;
-const allowedNextStatuses = computed(() => {
-  const cur = detail.value?.houseStatus as HouseStatus | undefined;
-  if (!cur) return [] as HouseStatus[];
-  return (HouseStatusTransitionMatrix[cur] ?? []).filter(
-    (s) => s !== HouseStatus.UNDELIVERED && s !== ('DELIVERED' as HouseStatus),
-  );
-});
 
 const plateProvinces = [
   '京', '津', '沪', '渝', '冀', '豫', '云', '辽', '黑', '湘', '皖', '鲁', '新', '苏', '浙', '赣',
@@ -407,6 +400,7 @@ const editForm = reactive({
   houseArea: 0,
   feeStartDate: '',
   deliveryDate: '' as string | undefined,
+  houseStatus: HouseStatus.UNDELIVERED as string,
   decorateDate: '' as string | undefined,
   contractDate: '' as string | undefined,
   depositBalanceYuan: 0,
@@ -441,6 +435,19 @@ async function confirmProfile() {
   }
 }
 
+function onDeliveryDateChange(value: string | null) {
+  if (value && normalizeHouseStatus(editForm.houseStatus) === HouseStatus.UNDELIVERED) {
+    editForm.houseStatus = HouseStatus.UNDECORATED;
+  }
+}
+
+function onHouseStatusChange(value: string) {
+  if (editForm.deliveryDate && normalizeHouseStatus(value) === HouseStatus.UNDELIVERED) {
+    editForm.houseStatus = HouseStatus.UNDECORATED;
+    ElMessage.info('已填写交房时间，房屋状态调整为未装修');
+  }
+}
+
 function openEdit() {
   if (!detail.value) return;
   editForm.name = detail.value.name ?? '';
@@ -451,6 +458,10 @@ function openEdit() {
   editForm.houseArea = Number(((detail.value.houseAreaFen ?? 0) / 100).toFixed(2));
   editForm.feeStartDate = detail.value.feeStartDate ?? '';
   editForm.deliveryDate = detail.value.deliveryDate || undefined;
+  editForm.houseStatus = normalizeHouseStatus(detail.value.houseStatus);
+  if (editForm.deliveryDate && editForm.houseStatus === HouseStatus.UNDELIVERED) {
+    editForm.houseStatus = HouseStatus.UNDECORATED;
+  }
   editForm.decorateDate = detail.value.decorateDate || undefined;
   editForm.contractDate = detail.value.contractDate || undefined;
   editForm.depositBalanceYuan = Number(((detail.value.depositBalanceFen ?? 0) / 100).toFixed(2));
@@ -477,6 +488,7 @@ async function submitEdit() {
       houseArea: editForm.houseArea,
       feeStartDate: editForm.feeStartDate,
       deliveryDate: editForm.deliveryDate || '',
+      houseStatus: editForm.houseStatus,
       decorateDate: editForm.decorateDate || '',
       contractDate: editForm.contractDate || '',
       depositBalanceYuan: editForm.depositBalanceYuan,
@@ -581,17 +593,6 @@ async function addPlate() {
     await http.post(`/customers/${customerId.value}/plates`, { plateNo });
     ElMessage.success(`车牌 ${plateNo} 登记成功`);
     plateForm.suffix = '';
-    await load();
-  } catch {
-    /* interceptor */
-  }
-}
-
-async function transitionStatus() {
-  if (!targetStatus.value) return;
-  try {
-    await http.post(`/customers/${customerId.value}/house-status`, { target: targetStatus.value });
-    ElMessage.success('房屋状态已变更');
     await load();
   } catch {
     /* interceptor */
