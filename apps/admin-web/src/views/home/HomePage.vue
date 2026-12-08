@@ -128,10 +128,19 @@ import { useThemeStore } from '@/stores/theme';
 import FinanceWorkbench from './FinanceWorkbench.vue';
 
 function feeCategoryLabel(code: string, fallback?: string) {
-  if (fallback) return fallback;
+  if (fallback) {
+    if (fallback === '其他-物业费' || fallback === '其他·物业费' || fallback === '其他物业费') return '服务费';
+    return fallback;
+  }
+  if (code?.startsWith('CAT:')) {
+    const raw = code.slice(4);
+    if (raw === 'SERVICE' || raw === 'PROPERTY_FEE') return '服务费';
+    return raw;
+  }
   if (code?.startsWith('OTHER:')) {
     const raw = code.slice(6);
-    return `其他·${FEE_ITEM_LABELS[raw as FeeItemCode] ?? raw}`;
+    if (raw === 'PROPERTY_FEE') return '服务费';
+    return FEE_ITEM_LABELS[raw as FeeItemCode] ?? raw;
   }
   return FEE_ITEM_LABELS[code as FeeItemCode] ?? code;
 }

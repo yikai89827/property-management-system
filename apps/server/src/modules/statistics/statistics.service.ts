@@ -4,7 +4,12 @@ import { Repository } from 'typeorm';
 import { ChargeType, CHARGE_TYPE_LABELS, ErrorCodes, FEE_ITEM_LABELS, FeeItemCode, PropertyType, ReceiptStatus } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { TenantService } from '../../common/tenant/tenant.service';
-import { PropertyFeeLedgerEntity, ReceiptOrderEntity, ReceiptOrderItemEntity } from '../../database/entities/charging-entities';
+import {
+  FeeCategoryEntity,
+  PropertyFeeLedgerEntity,
+  ReceiptOrderEntity,
+  ReceiptOrderItemEntity,
+} from '../../database/entities/charging-entities';
 import { CustomerEntity, ProjectEntity } from '../../database/entities/org-entities';
 import { FeeCalculationService } from '../fee-calculation/fee-calculation.service';
 
@@ -18,6 +23,7 @@ export class StatisticsService {
     @InjectRepository(ReceiptOrderEntity) private readonly receiptRepo: Repository<ReceiptOrderEntity>,
     @InjectRepository(ReceiptOrderItemEntity) private readonly itemRepo: Repository<ReceiptOrderItemEntity>,
     @InjectRepository(PropertyFeeLedgerEntity) private readonly ledgerRepo: Repository<PropertyFeeLedgerEntity>,
+    @InjectRepository(FeeCategoryEntity) private readonly categoryRepo: Repository<FeeCategoryEntity>,
     @InjectRepository(CustomerEntity) private readonly customerRepo: Repository<CustomerEntity>,
     @InjectRepository(ProjectEntity) private readonly projectRepo: Repository<ProjectEntity>,
     private readonly tenantService: TenantService,
@@ -63,10 +69,55 @@ export class StatisticsService {
     return qb;
   }
 
-  private categoryLabel(code: string): string {
+  private async feeCategoryMap(companyId: number): Promise<Map<number, { code: string; name: string }>> {
+    const cats = await this.categoryRepo.find({ where: { companyId } });
+    return new Map(cats.map((c) => [c.id, { code: c.code, name: c.name }]));
+  }
+
+  /**
+   * 费用子项归类：
+   * - 交房/续费内置项：物业费、押金等；
+   * - 其他缴费：按费用类别字典（服务费/打墙费…）；
+   * - 历史误标「OTHER:PROPERTY_FEE / 其他·物业费」统一归入「服务费」。
+   */
+  private resolveFeeSubItem(
+    item: ReceiptOrderItemEntity,
+    catMap: Map<number, { code: string; name: string }>,
+    chargeType?: string,
+  ): { category: string; categoryLabel: string } {
+    if (item.feeCategoryRef) {
+      const cat = catMap.get(item.feeCategoryRef);
+      if (cat) {
+        // 名称里带「物业费」的其他缴费历史项，按产品要求归服务费
+        if (cat.name.includes('物业费') && cat.code !== 'SERVICE') {
+          return { category: 'CAT:SERVICE', categoryLabel: '服务费' };
+        }
+        return { category: `CAT:${cat.code}`, categoryLabel: cat.name };
+      }
+      return { category: 'CAT:SERVICE', categoryLabel: '服务费' };
+    }
+    // 其他缴费但未挂类别、或旧数据用 PROPERTY_FEE 占位 → 服务费
+    if (chargeType === ChargeType.OTHER) {
+      return { category: 'CAT:SERVICE', categoryLabel: '服务费' };
+    }
+    const code = String(item.feeItemCode);
+    return {
+      category: code,
+      categoryLabel: FEE_ITEM_LABELS[code as FeeItemCode] ?? code,
+    };
+  }
+
+  private categoryLabel(code: string, catNameByCode?: Map<string, string>): string {
+    if (code.startsWith('CAT:')) {
+      const raw = code.slice(4);
+      if (raw === 'SERVICE' || raw === 'PROPERTY_FEE') return catNameByCode?.get('SERVICE') ?? '服务费';
+      return catNameByCode?.get(raw) ?? raw;
+    }
     if (code.startsWith('OTHER:')) {
       const raw = code.slice(6);
-      return `其他·${FEE_ITEM_LABELS[raw as FeeItemCode] ?? raw}`;
+      // 废弃展示「其他·物业费」→ 服务费
+      if (raw === FeeItemCode.PROPERTY_FEE || raw === 'PROPERTY_FEE') return '服务费';
+      return FEE_ITEM_LABELS[raw as FeeItemCode] ?? raw;
     }
     return FEE_ITEM_LABELS[code as FeeItemCode] ?? code;
   }
@@ -144,21 +195,31 @@ export class StatisticsService {
         .where('i.orderId IN (:...orderIds)', { orderIds: orders.map((o) => o.id) })
         .getMany();
       const orderMap = new Map(orders.map((o) => [o.id, o]));
-      const catMap = new Map<string, { receivable: number; received: number; discount: number; count: number }>();
+      const feeCats = await this.feeCategoryMap(companyId);
+      const catMap = new Map<
+        string,
+        { label: string; receivable: number; received: number; discount: number; count: number }
+      >();
       for (const item of items) {
         const order = orderMap.get(item.orderId);
         if (!order) continue;
-        const category = item.feeCategoryRef ? `OTHER:${item.feeItemCode}` : String(item.feeItemCode);
-        const entry = catMap.get(category) ?? { receivable: 0, received: 0, discount: 0, count: 0 };
+        const resolved = this.resolveFeeSubItem(item, feeCats, order.chargeType);
+        const entry = catMap.get(resolved.category) ?? {
+          label: resolved.categoryLabel,
+          receivable: 0,
+          received: 0,
+          discount: 0,
+          count: 0,
+        };
         entry.receivable += item.amount;
         entry.received += item.amount;
         entry.count += 1;
-        catMap.set(category, entry);
+        catMap.set(resolved.category, entry);
       }
       byCategory = [...catMap.entries()]
         .map(([category, v]) => ({
           category,
-          categoryLabel: this.categoryLabel(category),
+          categoryLabel: v.label,
           receivableAmount: v.receivable,
           receivedAmount: v.received,
           discountAmount: v.discount,
@@ -292,23 +353,30 @@ export class StatisticsService {
       .where('i.orderId IN (:...orderIds)', { orderIds: orders.map((o) => o.id) })
       .getMany();
     const orderMap = new Map(orders.map((o) => [o.id, o]));
+    const feeCats = await this.feeCategoryMap(companyId);
 
-    type Agg = { receivable: number; received: number; discount: number; count: number };
+    type Agg = { label: string; receivable: number; received: number; discount: number; count: number };
     const byParent = new Map<string, Map<string, Agg>>();
 
     for (const item of items) {
       const order = orderMap.get(item.orderId);
       if (!order) continue;
       const parent = String(order.chargeType || ChargeType.OTHER);
-      const category = item.feeCategoryRef ? `OTHER:${item.feeItemCode}` : String(item.feeItemCode);
+      const resolved = this.resolveFeeSubItem(item, feeCats, order.chargeType);
       if (!byParent.has(parent)) byParent.set(parent, new Map());
       const childMap = byParent.get(parent)!;
-      const entry = childMap.get(category) ?? { receivable: 0, received: 0, discount: 0, count: 0 };
+      const entry = childMap.get(resolved.category) ?? {
+        label: resolved.categoryLabel,
+        receivable: 0,
+        received: 0,
+        discount: 0,
+        count: 0,
+      };
       entry.receivable += item.amount;
       entry.received += item.amount;
       entry.discount += 0; // 优惠挂在单据级，汇总行单独统计
       entry.count += 1;
-      childMap.set(category, entry);
+      childMap.set(resolved.category, entry);
     }
 
     // 单据级优惠按收费类型归入大类汇总
@@ -338,7 +406,7 @@ export class StatisticsService {
         const children = [...childMap.entries()]
           .map(([category, v]) => ({
             category,
-            categoryLabel: this.categoryLabel(category),
+            categoryLabel: v.label,
             receivableAmount: v.receivable,
             receivedAmount: v.received,
             discountAmount: 0,
@@ -364,7 +432,7 @@ export class StatisticsService {
       if (parentOrder.includes(parent as ChargeType)) continue;
       const children = [...childMap.entries()].map(([category, v]) => ({
         category,
-        categoryLabel: this.categoryLabel(category),
+        categoryLabel: v.label,
         receivableAmount: v.receivable,
         receivedAmount: v.received,
         discountAmount: 0,

@@ -276,15 +276,19 @@ export class PaymentMethodEntity {
   createdAt!: string;
 }
 
-/** 单据编号日序列发号器 */
+/** 单据编号日序列发号器（按公司+项目+日期各自递增，项目之间不抢号） */
 @Entity('sequence_daily')
-@Index(['companyPrefix', 'seqDate'], { unique: true })
+@Index(['companyId', 'companyPrefix', 'projectId', 'seqDate'], { unique: true })
 export class SequenceDailyEntity {
   @PrimaryGeneratedColumn()
   id!: number;
 
   @Column({ name: 'company_id' })
   companyId!: number;
+
+  /** 项目维度发号；历史无项目行用 0 */
+  @Column({ name: 'project_id', default: 0 })
+  projectId!: number;
 
   @Column({ name: 'company_prefix' })
   companyPrefix!: string;

@@ -234,11 +234,26 @@ function sumNumberField(rows: Record<string, string | number>[], key: string) {
 
 function categoryLabel(code: string) {
   if (!code) return '—';
-  if (code?.startsWith('OTHER:')) {
+  if (code.startsWith('CAT:')) {
+    const raw = code.slice(4);
+    if (raw === 'SERVICE' || raw === 'PROPERTY_FEE') return '服务费';
+    return raw;
+  }
+  if (code.startsWith('OTHER:')) {
     const raw = code.slice(6);
-    return `其他·${FEE_ITEM_LABELS[raw as FeeItemCode] ?? raw}`;
+    // 历史「其他·物业费」归入服务费
+    if (raw === 'PROPERTY_FEE') return '服务费';
+    return FEE_ITEM_LABELS[raw as FeeItemCode] ?? raw;
   }
   return FEE_ITEM_LABELS[code as FeeItemCode] ?? code;
+}
+
+/** 展示/筛选项统一：去掉「其他-物业费」文案 */
+function normalizeFeeSubLabel(label: string) {
+  const s = String(label ?? '').trim();
+  if (!s) return s;
+  if (s === '其他-物业费' || s === '其他·物业费' || s === '其他物业费') return '服务费';
+  return s;
 }
 
 function discountLabel(code: string | undefined) {
@@ -286,7 +301,7 @@ function normalizeRows(res: Record<string, any> | Record<string, any>[]): Record
     if (Array.isArray(res)) {
       return list.map((r) => ({
         收费大类: '—',
-        费用子项: r.categoryLabel || categoryLabel(r.category),
+        费用子项: normalizeFeeSubLabel(r.categoryLabel || categoryLabel(r.category)),
         '应收（元）': yuan(r.receivableAmount),
         '实收（元）': yuan(r.receivedAmount),
         '优惠（元）': yuan(r.discountAmount),
@@ -295,14 +310,25 @@ function normalizeRows(res: Record<string, any> | Record<string, any>[]): Record
     }
     const rows: Record<string, string | number>[] = [];
     for (const g of data.groups ?? []) {
+      // 同一大类下，归一化后同名子项（如「其他-物业费」→「服务费」）合并金额
+      const childMerged = new Map<string, { receivable: number; received: number; discount: number; count: number }>();
       for (const c of g.children ?? []) {
+        const label = normalizeFeeSubLabel(c.categoryLabel || categoryLabel(c.category));
+        const prev = childMerged.get(label) ?? { receivable: 0, received: 0, discount: 0, count: 0 };
+        prev.receivable += Number(c.receivableAmount) || 0;
+        prev.received += Number(c.receivedAmount) || 0;
+        prev.discount += Number(c.discountAmount) || 0;
+        prev.count += Number(c.orderCount) || 0;
+        childMerged.set(label, prev);
+      }
+      for (const [label, v] of childMerged) {
         rows.push({
           收费大类: g.parentLabel,
-          费用子项: c.categoryLabel || categoryLabel(c.category),
-          '应收（元）': yuan(c.receivableAmount),
-          '实收（元）': yuan(c.receivedAmount),
-          '优惠（元）': yuan(c.discountAmount),
-          单据数: c.orderCount ?? 0,
+          费用子项: label,
+          '应收（元）': yuan(v.receivable),
+          '实收（元）': yuan(v.received),
+          '优惠（元）': yuan(v.discount),
+          单据数: v.count,
         });
       }
       rows.push({
@@ -422,16 +448,23 @@ function normalizeRows(res: Record<string, any> | Record<string, any>[]): Record
 function rebuildFeeItemOptions(rows: Record<string, string | number>[]) {
   const fromData = new Map<string, string>();
   for (const r of rows) {
-    const label = String(r['费用子项'] ?? '');
+    const label = normalizeFeeSubLabel(String(r['费用子项'] ?? ''));
     if (!label || label.startsWith('【')) continue;
     fromData.set(label, label);
   }
   const merged = new Map<string, string>();
   for (const o of builtinFeeOptions) merged.set(o.label, o.label);
   for (const o of feeItemOptions.value) {
-    if (!builtinFeeOptions.some((b) => b.label === o.label)) merged.set(o.label, o.label);
+    const label = normalizeFeeSubLabel(o.label);
+    if (label === '其他-物业费' || label === '其他·物业费') continue;
+    if (!builtinFeeOptions.some((b) => b.label === label)) merged.set(label, label);
   }
   for (const [k, v] of fromData) merged.set(k, v);
+  // 确保服务费在筛选项中，且不再出现「其他-物业费」
+  merged.delete('其他-物业费');
+  merged.delete('其他·物业费');
+  merged.delete('其他物业费');
+  if (![...merged.keys()].includes('服务费')) merged.set('服务费', '服务费');
   feeItemOptions.value = [...merged.entries()]
     .map(([value, label]) => ({ value, label }))
     .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'));

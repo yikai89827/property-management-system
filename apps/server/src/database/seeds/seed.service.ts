@@ -49,6 +49,23 @@ export class SeedService implements OnModuleInit {
   }
 
   async seed(): Promise<void> {
+    // 0. 单据发号表升级：补 project_id，去掉旧的「仅按日前缀」唯一约束，避免多项目同日冲突
+    try {
+      const cols: { name: string }[] = await this.dataSource.query(`PRAGMA table_info('sequence_daily')`);
+      if (cols.length && !cols.some((c) => c.name === 'project_id')) {
+        await this.dataSource.query(`ALTER TABLE sequence_daily ADD COLUMN project_id integer NOT NULL DEFAULT 0`);
+        this.logger.log('sequence_daily: added project_id');
+      }
+      // SQLite 无法直接 DROP CONSTRAINT；重建唯一索引到公司+项目+日期
+      await this.dataSource.query(`DROP INDEX IF EXISTS IDX_sequence_daily_company_prefix_seq_date`);
+      await this.dataSource.query(`DROP INDEX IF EXISTS "IDX_7c0c5e6c2f0e4c0f9e8d7c6b5a"`);
+      await this.dataSource.query(
+        `CREATE UNIQUE INDEX IF NOT EXISTS IDX_sequence_daily_company_project_date ON sequence_daily (company_id, company_prefix, project_id, seq_date)`,
+      );
+    } catch (e) {
+      this.logger.warn(`sequence_daily migrate skipped: ${String(e)}`);
+    }
+
     // 1. 默认物业公司（强制纠正「桌信」错字 →「卓信」；重复公司不阻塞启动）
     const companyName = (process.env.DEFAULT_COMPANY_NAME ?? '株洲卓信物业管理有限责任公司').replace(
       /桌信/g,

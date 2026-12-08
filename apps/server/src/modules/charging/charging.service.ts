@@ -204,7 +204,13 @@ export class ChargingService {
       }
 
       // ③ 发号 + ④ 收款单（effective）+ 明细行（四项逐条 + 快照）
-      const orderNo = await this.sequenceService.nextOrderNo(manager, companyId, prefix, seqDate);
+      const orderNo = await this.sequenceService.nextOrderNo(
+        manager,
+        companyId,
+        prefix,
+        seqDate,
+        input.projectId,
+      );
       const now = new Date().toISOString();
       // 实缴区间以欠费月数为准，不等于预览「计费截止月」
       const startMonth = FeeCalculationService.monthOf(customer.feeStartDate);
@@ -402,7 +408,13 @@ export class ChargingService {
         throw new BusinessException(ErrorCodes.RECEIVED_NEGATIVE);
       }
 
-      const orderNo = await this.sequenceService.nextOrderNo(manager, companyId, prefix, seqDate);
+      const orderNo = await this.sequenceService.nextOrderNo(
+        manager,
+        companyId,
+        prefix,
+        seqDate,
+        input.projectId,
+      );
       const now = new Date().toISOString();
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
@@ -570,7 +582,13 @@ export class ChargingService {
         throw new BusinessException(ErrorCodes.RECEIVED_NEGATIVE);
       }
 
-      const orderNo = await this.sequenceService.nextOrderNo(manager, companyId, prefix, seqDate);
+      const orderNo = await this.sequenceService.nextOrderNo(
+        manager,
+        companyId,
+        prefix,
+        seqDate,
+        input.projectId,
+      );
       const now = new Date().toISOString();
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {

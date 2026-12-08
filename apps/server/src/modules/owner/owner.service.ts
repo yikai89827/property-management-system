@@ -406,7 +406,13 @@ export class OwnerService {
         ctx,
       ).amount;
       const project = await manager.findOne(ProjectEntity, { where: { id: customer.projectId } });
-      const orderNo = await this.sequenceService.nextOrderNo(manager, companyId, prefix, seqDate);
+      const orderNo = await this.sequenceService.nextOrderNo(
+        manager,
+        companyId,
+        prefix,
+        seqDate,
+        customer.projectId,
+      );
       const now = new Date().toISOString();
 
       const receipt = await manager.save(
