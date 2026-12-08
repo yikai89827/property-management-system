@@ -55,7 +55,7 @@
     <el-divider>字典管理</el-divider>
     <el-row :gutter="24">
       <el-col :span="12">
-        <h4>费用类别（其他缴费筛选项）</h4>
+        <h4>费用类别（其他缴费侧栏子项）</h4>
         <el-table :data="categories" border size="small">
           <el-table-column prop="code" label="编码" width="150" sortable />
           <el-table-column prop="name" label="名称" sortable />
@@ -186,7 +186,7 @@ async function addCategory() {
     return;
   }
   await http.post('/fee-categories', newCategory);
-  ElMessage.success('新增成功，其他缴费页立即可选（零代码变更）');
+  ElMessage.success('新增成功；侧栏默认七类以外的类别可在此维护，历史单据仍可查询');
   newCategory.code = '';
   newCategory.name = '';
   await loadDicts();

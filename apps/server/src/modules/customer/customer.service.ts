@@ -6,12 +6,15 @@ import {
   FeeParameterCode,
   HouseStatus,
   HouseStatusTransitionMatrix,
+  isRoomNoMatch,
   isVacantDiscountEligible,
   LedgerStatus,
   normalizeHouseStatus,
+  normalizeRoomNo,
   PropertyType,
   normalizePropertyType,
   ResidentType,
+  roomNoLookupCandidates,
   yuanToFen,
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
@@ -189,11 +192,19 @@ export class CustomerService {
       throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID, '房屋面积必须大于 0');
     }
 
+    const roomNo = this.sanitizeRoomNo(input.roomNo);
     const exists = await this.customerRepo.findOne({
-      where: { companyId, projectId: input.projectId, roomNo: input.roomNo },
+      where: { companyId, projectId: input.projectId, roomNo },
     });
     if (exists && !exists.deletedAt) {
       throw new BusinessException(ErrorCodes.ROOM_NO_DUP);
+    }
+    const sameProject = await this.customerRepo.find({ where: { companyId, projectId: input.projectId } });
+    const dupNorm = sameProject.find(
+      (c) => !c.deletedAt && c.roomNo !== roomNo && normalizeRoomNo(c.roomNo) === normalizeRoomNo(roomNo),
+    );
+    if (dupNorm) {
+      throw new BusinessException(ErrorCodes.ROOM_NO_DUP, `房号与已有档案「${dupNorm.roomNo}」重复`);
     }
 
     const person = await this.ensurePerson(companyId, {
@@ -219,7 +230,7 @@ export class CustomerService {
         name: person.name,
         phoneEncrypted: person.phoneEncrypted,
         phoneBlindIndex: person.phoneBlindIndex,
-        roomNo: input.roomNo,
+        roomNo,
         idCardEncrypted: person.idCardEncrypted,
         idCardBlindIndex: person.idCardBlindIndex,
         houseArea: houseAreaFen,
@@ -373,7 +384,7 @@ export class CustomerService {
 
     const projectIdRaw = get('项目编号', '项目ID', 'projectId');
     const projectName = String(get('项目名称', 'projectName') ?? '').trim();
-    const roomNo = String(get('房号', 'roomNo') ?? '').trim();
+    const roomNo = this.sanitizeRoomNo(String(get('房号', 'roomNo') ?? ''));
     const name = String(get('姓名', 'name') ?? '').trim();
     const phone = String(get('手机号', '电话', 'phone') ?? '').trim();
     const idCardRaw = String(get('身份证号', '身份证', 'idCard') ?? '')
@@ -586,8 +597,19 @@ export class CustomerService {
       .skip((page - 1) * pageSize)
       .take(pageSize);
     if (query.projectId) qb.andWhere('c.projectId = :projectId', { projectId: query.projectId });
-    if (query.roomNo) qb.andWhere('c.roomNo = :roomNo', { roomNo: query.roomNo });
-    if (query.name) qb.andWhere('c.name = :name', { name: query.name });
+    if (query.roomNo) {
+      const keyword = String(query.roomNo).trim();
+      const candidates = roomNoLookupCandidates(keyword);
+      // 模糊：房号含关键字，或等于常见写法变体（门面连号/栋号）
+      qb.andWhere(
+        '(c.roomNo LIKE :roomLike OR c.roomNo IN (:...roomCandidates))',
+        {
+          roomLike: `%${keyword}%`,
+          roomCandidates: candidates.length ? candidates : [keyword],
+        },
+      );
+    }
+    if (query.name) qb.andWhere('c.name LIKE :name', { name: `%${query.name}%` });
     if (query.phone) qb.andWhere('c.phoneBlindIndex = :phoneIdx', { phoneIdx: this.crypto.blindIndex(query.phone) });
     if (query.idCard) {
       qb.andWhere('c.idCardBlindIndex = :idCardIdx', {
@@ -1133,12 +1155,47 @@ export class CustomerService {
     return customer;
   }
 
+  /**
+   * 按房号查找客户：先精确/候选写法，再同项目模糊匹配（门面「15栋203204205」等）。
+   */
   async getByRoomNo(companyId: number, projectId: number, roomNo: string): Promise<CustomerEntity> {
-    const customer = await this.customerRepo.findOne({ where: { companyId, projectId, roomNo } });
-    if (!customer || customer.deletedAt) {
+    const input = String(roomNo ?? '').trim();
+    if (!input) {
       throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
     }
-    return customer;
+
+    const candidates = roomNoLookupCandidates(input);
+    for (const candidate of candidates) {
+      const hit = await this.customerRepo.findOne({ where: { companyId, projectId, roomNo: candidate } });
+      if (hit && !hit.deletedAt) return hit;
+    }
+
+    const inProject = await this.customerRepo.find({
+      where: { companyId, projectId },
+      order: { id: 'ASC' },
+    });
+    const matches = inProject.filter((c) => !c.deletedAt && isRoomNoMatch(c.roomNo, input));
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      const rooms = matches.map((m) => m.roomNo).join('、');
+      throw new BusinessException(
+        ErrorCodes.VALIDATION_FAILED,
+        `房号「${input}」匹配到多套档案（${rooms}），请输入完整房号`,
+      );
+    }
+    throw new BusinessException(
+      ErrorCodes.ROOM_NO_NOT_FOUND,
+      `该房号不存在客户档案（已尝试：${candidates.slice(0, 4).join(' / ')}${candidates.length > 4 ? '…' : ''}）`,
+    );
+  }
+
+  /** 导入/新建时清洗房号：去空白，保留用户栋号写法 */
+  sanitizeRoomNo(raw: string): string {
+    const trimmed = String(raw ?? '')
+      .trim()
+      .replace(/[\u3000\s]+/g, '')
+      .replace(/[－—–]/g, '-');
+    return trimmed || String(raw ?? '').trim();
   }
 
   async registerExtKey(

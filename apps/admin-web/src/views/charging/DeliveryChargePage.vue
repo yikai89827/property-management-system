@@ -6,7 +6,7 @@
         <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
       </el-form-item>
       <el-form-item label="房号">
-        <el-input v-model="roomNo" placeholder="如 1-101" style="width: 140px" />
+        <el-input v-model="roomNo" placeholder="如 1-101 / 15栋203204205" style="width: 200px" clearable />
       </el-form-item>
       <el-form-item>
         <el-button type="primary" native-type="submit" :loading="loading">查询应缴费信息</el-button>

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { ChargeType, DiscountType, PermissionCodes } from '@pms/shared';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
 import { TenantContext } from '../../common/tenant/tenant-context';
@@ -81,6 +81,18 @@ class OtherChargeDto {
   paymentMethodCode!: string;
 }
 
+class OtherChargeImportDto {
+  @IsNumber()
+  projectId!: number;
+
+  @IsString()
+  @MinLength(1)
+  feeCategoryCode!: string;
+
+  @IsArray()
+  rows!: Record<string, unknown>[];
+}
+
 @ApiTags('charges')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -136,7 +148,43 @@ export class ChargingController {
     });
   }
 
-  /** 收款单分页查询（时间/缴费类型/费用类别/房号条件） */
+  /** 其他缴费 Excel 批量导入 */
+  @RequirePermissions(PermissionCodes.CHARGE_OTHER_EXECUTE)
+  @Audit('CHARGE_OTHER_IMPORT')
+  @Post('charges/other/import')
+  importOther(@Body() dto: OtherChargeImportDto) {
+    return this.chargingService.importOtherCharges({
+      projectId: Number(dto.projectId),
+      feeCategoryCode: dto.feeCategoryCode,
+      rows: dto.rows ?? [],
+    });
+  }
+
+  /** 其他缴费分类查询（当前类别单据） */
+  @RequirePermissions(PermissionCodes.CHARGE_OTHER_EXECUTE)
+  @Get('charges/other/records')
+  listOtherRecords(
+    @Query('feeCategoryCode') feeCategoryCode: string,
+    @Query('projectId') projectId?: string,
+    @Query('roomNo') roomNo?: string,
+    @Query('startTime') startTime?: string,
+    @Query('endTime') endTime?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.chargingService.listReceipts(TenantContext.getCompanyId()!, {
+      chargeType: ChargeType.OTHER,
+      feeCategoryCode,
+      projectId: projectId ? Number(projectId) : undefined,
+      roomNo,
+      startTime,
+      endTime,
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+    });
+  }
+
+  /** 收款单分页查询（时间/缴费类型/费用类别/房号/项目条件） */
   @RequirePermissions(PermissionCodes.CHARGE_RECEIPT_VIEW)
   @Get('charges')
   list(
@@ -145,6 +193,7 @@ export class ChargingController {
     @Query('chargeType') chargeType?: ChargeType,
     @Query('feeCategoryCode') feeCategoryCode?: string,
     @Query('roomNo') roomNo?: string,
+    @Query('projectId') projectId?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
@@ -154,6 +203,7 @@ export class ChargingController {
       chargeType,
       feeCategoryCode,
       roomNo,
+      projectId: projectId ? Number(projectId) : undefined,
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
     });

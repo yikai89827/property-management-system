@@ -1,6 +1,6 @@
 import { createRouter, createWebHashHistory, RouteRecordRaw } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
-import { PermissionCodes } from '@pms/shared';
+import { OTHER_FEE_MENU_ITEMS, PermissionCodes } from '@pms/shared';
 
 /** 静态路由（无需权限） */
 const staticRoutes: RouteRecordRaw[] = [
@@ -40,14 +40,23 @@ const permissionRoutes: {
   permission: string;
   title: string;
   icon?: MenuIconName;
+  /** 不出现在侧栏叶子中（由父级子菜单承载） */
+  hideInMenu?: boolean;
 }[] = [
   { path: '/home', component: () => import('@/views/home/HomePage.vue'), permission: '', title: '首页', icon: 'HomeFilled' },
   { path: '/projects', component: () => import('@/views/project/ProjectListPage.vue'), permission: PermissionCodes.PROJECT_VIEW, title: '项目管理', icon: 'OfficeBuilding' },
   { path: '/customers', component: () => import('@/views/customer/CustomerListPage.vue'), permission: PermissionCodes.CUSTOMER_VIEW, title: '客户档案', icon: 'User' },
-  { path: '/customers/:id', component: () => import('@/views/customer/CustomerDetailPage.vue'), permission: PermissionCodes.CUSTOMER_VIEW, title: '客户详情', icon: 'User' },
+  { path: '/customers/:id', component: () => import('@/views/customer/CustomerDetailPage.vue'), permission: PermissionCodes.CUSTOMER_VIEW, title: '客户详情', icon: 'User', hideInMenu: true },
   { path: '/charging/delivery', component: () => import('@/views/charging/DeliveryChargePage.vue'), permission: PermissionCodes.CHARGE_DELIVERY_EXECUTE, title: '交房缴费', icon: 'Key' },
   { path: '/charging/property', component: () => import('@/views/charging/PropertyChargePage.vue'), permission: PermissionCodes.CHARGE_PROPERTY_EXECUTE, title: '物业费续费', icon: 'Wallet' },
-  { path: '/charging/other', component: () => import('@/views/charging/OtherChargePage.vue'), permission: PermissionCodes.CHARGE_OTHER_EXECUTE, title: '其他缴费', icon: 'Coin' },
+  {
+    path: '/charging/other/:categoryCode',
+    component: () => import('@/views/charging/OtherChargePage.vue'),
+    permission: PermissionCodes.CHARGE_OTHER_EXECUTE,
+    title: '其他缴费',
+    icon: 'Coin',
+    hideInMenu: true,
+  },
   { path: '/charging/receipts', component: () => import('@/views/charging/ReceiptListPage.vue'), permission: PermissionCodes.CHARGE_RECEIPT_VIEW, title: '收款单查询', icon: 'Tickets' },
   { path: '/payment-confirm', component: () => import('@/views/payment/PaymentConfirmPage.vue'), permission: PermissionCodes.PAYMENT_RECORD_CONFIRM, title: '收款确认', icon: 'CircleCheck' },
   { path: '/statistics', component: () => import('@/views/statistics/StatisticsPage.vue'), permission: PermissionCodes.STATISTIC_MONTHLY_VIEW, title: '统计报表', icon: 'DataAnalysis' },
@@ -58,7 +67,7 @@ const permissionRoutes: {
   { path: '/settings', component: () => import('@/views/settings/SettingsPage.vue'), permission: PermissionCodes.FEE_PARAMETER_MANAGE, title: '系统配置', icon: 'Setting' },
 ];
 
-/** 侧栏分组定义（二级菜单） */
+/** 侧栏分组定义（二级菜单）；其他缴费以三级子项挂入 */
 const menuGroupDefs: {
   key: string;
   title: string;
@@ -102,6 +111,8 @@ export type MenuLeaf = {
   path: string;
   title: string;
   icon: MenuIconName;
+  /** 三级子菜单（如其他缴费 → 服务费/打墙费…） */
+  children?: MenuLeaf[];
 };
 
 export type MenuGroup = {
@@ -135,7 +146,6 @@ export function buildMenus(permissions: string[]): MenuNode[] {
 
   const nodes: MenuNode[] = [];
 
-  // 首页置顶
   const home = routeByPath.get('/home');
   if (home && can(home.permission)) {
     nodes.push({
@@ -149,8 +159,22 @@ export function buildMenus(permissions: string[]): MenuNode[] {
   for (const g of menuGroupDefs) {
     const children: MenuLeaf[] = [];
     for (const path of g.paths) {
+      if (path === '/charging/other') {
+        if (!can(PermissionCodes.CHARGE_OTHER_EXECUTE)) continue;
+        children.push({
+          path: '/charging/other',
+          title: '其他缴费',
+          icon: 'Coin',
+          children: OTHER_FEE_MENU_ITEMS.map((item) => ({
+            path: item.path,
+            title: item.name,
+            icon: 'Coin' as MenuIconName,
+          })),
+        });
+        continue;
+      }
       const r = routeByPath.get(path);
-      if (!r || r.path.includes(':')) continue;
+      if (!r || r.path.includes(':') || r.hideInMenu) continue;
       if (!can(r.permission)) continue;
       children.push({
         path: r.path,
@@ -179,11 +203,21 @@ export function buildMenus(permissions: string[]): MenuNode[] {
   return nodes;
 }
 
-/** 根据当前路径找出应展开的一级分组 key */
+/** 根据当前路径找出应展开的一级/二级分组 key */
 export function findOpenMenuKeys(path: string, menus: MenuNode[]): string[] {
   for (const m of menus) {
-    if (m.type === 'group' && m.children.some((c) => path === c.path || path.startsWith(`${c.path}/`))) {
-      return [m.key];
+    if (m.type !== 'group') continue;
+    for (const c of m.children) {
+      if (c.children?.length) {
+        if (c.children.some((gc) => path === gc.path || path.startsWith(`${gc.path}/`))) {
+          return [m.key, c.path];
+        }
+        if (path === c.path || path.startsWith(`${c.path}/`)) {
+          return [m.key, c.path];
+        }
+      } else if (path === c.path || path.startsWith(`${c.path}/`)) {
+        return [m.key];
+      }
     }
   }
   return [];
@@ -197,11 +231,17 @@ const router = createRouter({
       path: '/',
       component: () => import('@/views/layout/MainLayout.vue'),
       redirect: '/home',
-      children: permissionRoutes.map((r) => ({
-        path: r.path.slice(1),
-        component: r.component as never,
-        meta: { title: r.title, permission: r.permission },
-      })),
+      children: [
+        {
+          path: 'charging/other',
+          redirect: OTHER_FEE_MENU_ITEMS[0]?.path?.replace(/^\//, '') ?? 'charging/other/SERVICE',
+        },
+        ...permissionRoutes.map((r) => ({
+          path: r.path.slice(1),
+          component: r.component as never,
+          meta: { title: r.title, permission: r.permission },
+        })),
+      ],
     },
   ],
 });
@@ -222,6 +262,14 @@ router.beforeEach(async (to) => {
   const permission = (to.meta?.permission as string) ?? '';
   if (permission && !auth.hasPermission(permission)) {
     return '/home';
+  }
+  // 其他缴费：非法类别码回首页类目
+  if (to.path.startsWith('/charging/other/')) {
+    const code = String(to.params.categoryCode ?? '').toUpperCase();
+    const ok = OTHER_FEE_MENU_ITEMS.some((i) => i.code === code);
+    if (!ok) {
+      return OTHER_FEE_MENU_ITEMS[0]?.path ?? '/home';
+    }
   }
   return true;
 });

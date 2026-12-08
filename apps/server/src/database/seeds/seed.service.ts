@@ -289,12 +289,26 @@ export class SeedService implements OnModuleInit {
       }
     }
 
-    // 5. 六类费用类别
+    // 5. 其他缴费费用类别（服务费/打墙费/水费/电费/车库管理费/租赁费/其他）
     for (const cat of FEE_CATEGORY_SEEDS) {
       const exists = await this.feeCategoryRepo.findOne({ where: { companyId: company.id, code: cat.code } });
       if (!exists) {
-        await this.feeCategoryRepo.save(this.feeCategoryRepo.create({ companyId: company.id, ...cat }));
+        await this.feeCategoryRepo.save(
+          this.feeCategoryRepo.create({ companyId: company.id, code: cat.code, name: cat.name, enabled: true }),
+        );
+      } else if (exists.name !== cat.name || exists.enabled === false) {
+        exists.name = cat.name;
+        exists.enabled = true;
+        await this.feeCategoryRepo.save(exists);
       }
+    }
+    // 停用已下线的「广告费」类别（历史单据仍可查）
+    const advertising = await this.feeCategoryRepo.findOne({
+      where: { companyId: company.id, code: 'ADVERTISING' },
+    });
+    if (advertising && advertising.enabled !== false) {
+      advertising.enabled = false;
+      await this.feeCategoryRepo.save(advertising);
     }
 
     // 6. 五类收款方式

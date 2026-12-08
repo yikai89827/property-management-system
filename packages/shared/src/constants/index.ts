@@ -184,15 +184,29 @@ export const BuiltInRoles = {
 
 export type BuiltInRole = (typeof BuiltInRoles)[keyof typeof BuiltInRoles];
 
-/** 费用类别字典种子编码（spec 5.5 其他缴费筛选项） */
+/**
+ * 其他缴费费用类别（侧栏子项顺序）。
+ * 历史 ADVERTISING（广告费）不再作为默认菜单，seed 会停用。
+ */
 export const FEE_CATEGORY_SEEDS = [
-  { code: 'WALL_DEMOLITION', name: '打墙费' },
-  { code: 'GARAGE_MGMT', name: '车库管理费' },
-  { code: 'ELECTRICITY', name: '电费' },
-  { code: 'WATER', name: '水费' },
-  { code: 'ADVERTISING', name: '广告费' },
   { code: 'SERVICE', name: '服务费' },
-];
+  { code: 'WALL_DEMOLITION', name: '打墙费' },
+  { code: 'WATER', name: '水费' },
+  { code: 'ELECTRICITY', name: '电费' },
+  { code: 'GARAGE_MGMT', name: '车库管理费' },
+  { code: 'LEASE', name: '租赁费' },
+  { code: 'OTHER', name: '其他' },
+] as const;
+
+export type OtherFeeCategoryCode = (typeof FEE_CATEGORY_SEEDS)[number]['code'];
+
+/** 侧栏「其他缴费」子菜单 */
+export const OTHER_FEE_MENU_ITEMS: { code: OtherFeeCategoryCode; name: string; path: string }[] =
+  FEE_CATEGORY_SEEDS.map((c) => ({
+    code: c.code,
+    name: c.name,
+    path: `/charging/other/${c.code}`,
+  }));
 
 /** 收款方式字典种子 */
 export const PAYMENT_METHOD_SEEDS = [

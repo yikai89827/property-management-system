@@ -21,7 +21,7 @@
         <el-input v-model="query.idCard" placeholder="可选" style="width: 160px" maxlength="18" />
       </el-form-item>
       <el-form-item label="房号">
-        <el-input v-model="query.roomNo" placeholder="如 1-101" style="width: 120px" />
+        <el-input v-model="query.roomNo" placeholder="支持模糊，如 15栋203" style="width: 160px" clearable />
       </el-form-item>
       <el-form-item label="姓名">
         <el-input v-model="query.name" style="width: 100px" />

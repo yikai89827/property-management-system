@@ -248,7 +248,7 @@ const opsQuick = computed(() =>
     { path: '/customers', title: '客户档案', permission: PermissionCodes.CUSTOMER_VIEW },
     { path: '/charging/delivery', title: '交房缴费', permission: PermissionCodes.CHARGE_DELIVERY_EXECUTE },
     { path: '/charging/property', title: '物业费续费', permission: PermissionCodes.CHARGE_PROPERTY_EXECUTE },
-    { path: '/charging/other', title: '其他缴费', permission: PermissionCodes.CHARGE_OTHER_EXECUTE },
+    { path: '/charging/other/SERVICE', title: '其他缴费', permission: PermissionCodes.CHARGE_OTHER_EXECUTE },
     { path: '/charging/receipts', title: '收款单', permission: PermissionCodes.CHARGE_RECEIPT_VIEW },
     { path: '/payment-confirm', title: '收款确认', permission: PermissionCodes.PAYMENT_RECORD_CONFIRM },
   ].filter((q) => auth.hasPermission(q.permission)),

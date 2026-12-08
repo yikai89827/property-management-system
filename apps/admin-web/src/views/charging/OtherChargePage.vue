@@ -1,73 +1,236 @@
 <template>
-  <el-card>
-    <template #header>其他费用缴费工作台</template>
-    <el-form label-width="120px" style="max-width: 600px">
-      <el-form-item label="当前项目">
-        <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
-      </el-form-item>
-      <el-form-item label="房号" required>
-        <el-input v-model="roomNo" style="width: 200px" />
-      </el-form-item>
-      <el-form-item label="费用类别" required>
-        <el-select v-model="feeCategoryCode" filterable placeholder="打墙费/车库管理费/电费/水费/广告费/服务费">
-          <el-option v-for="c in categories" :key="c.code" :label="c.name" :value="c.code" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="费用金额（元）" required>
-        <el-input-number v-model="amountYuan" :min="0.01" :precision="2" />
-      </el-form-item>
-      <el-form-item label="优惠金额（元）">
-        <el-input-number v-model="discountYuan" :min="0" :precision="2" />
-      </el-form-item>
-      <el-form-item label="收款方式" required>
-        <el-select v-model="paymentMethodCode" style="width: 200px">
-          <el-option v-for="m in methods" :key="m.code" :label="m.name" :value="m.code" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="实收金额（元）">
-        <span class="amount">{{ actual.toFixed(2) }}</span>
-      </el-form-item>
-      <el-form-item>
-        <el-button type="primary" size="large" :loading="charging" @click="submit">提交缴费</el-button>
-      </el-form-item>
-    </el-form>
+  <div class="other-charge">
+    <el-card>
+      <template #header>
+        <div class="card-hd">
+          <span>{{ categoryName }}缴费工作台</span>
+          <div class="hd-actions">
+            <el-button @click="downloadTemplate">下载导入模板</el-button>
+            <el-button type="primary" plain @click="openImport">Excel 导入</el-button>
+          </div>
+        </div>
+      </template>
 
-    <el-dialog v-model="receiptVisible" title="缴费成功 - 收款单打印预览" width="780">
+      <el-form label-width="120px" style="max-width: 640px" @submit.prevent="submit">
+        <el-form-item label="当前项目">
+          <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
+        </el-form-item>
+        <el-form-item label="费用类别">
+          <el-tag effect="plain">{{ categoryName }}</el-tag>
+        </el-form-item>
+        <el-form-item label="房号" required>
+          <el-input v-model="roomNo" style="width: 220px" placeholder="如 1-101 / 15栋203204205" clearable />
+        </el-form-item>
+        <el-form-item label="费用金额（元）" required>
+          <el-input-number v-model="amountYuan" :min="0.01" :precision="2" />
+        </el-form-item>
+        <el-form-item label="优惠金额（元）">
+          <el-input-number v-model="discountYuan" :min="0" :precision="2" />
+        </el-form-item>
+        <el-form-item label="收款方式" required>
+          <el-select v-model="paymentMethodCode" style="width: 200px">
+            <el-option v-for="m in methods" :key="m.code" :label="m.name" :value="m.code" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="实收金额（元）">
+          <span class="amount">{{ actual.toFixed(2) }}</span>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" size="large" :loading="charging" native-type="submit">提交缴费</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card style="margin-top: 16px">
+      <template #header>{{ categoryName }}缴费查询</template>
+      <el-form inline @submit.prevent="loadList">
+        <el-form-item label="时间范围">
+          <el-date-picker
+            v-model="range"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            start-placeholder="开始"
+            end-placeholder="结束"
+            clearable
+          />
+        </el-form-item>
+        <el-form-item label="房号">
+          <el-input v-model="queryRoomNo" clearable style="width: 120px" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" native-type="submit">查询</el-button>
+          <el-button @click="resetQuery">重置</el-button>
+        </el-form-item>
+      </el-form>
+
+      <el-table :data="list" v-loading="listLoading" border>
+        <el-table-column prop="orderNo" label="单据编号" min-width="160" sortable />
+        <el-table-column prop="projectName" label="项目" min-width="120" sortable />
+        <el-table-column prop="customerName" label="姓名" width="100" sortable />
+        <el-table-column prop="roomNo" label="房号" width="100" sortable />
+        <el-table-column prop="receivableAmount" label="应交（元）" width="110" align="right" sortable>
+          <template #default="{ row }">{{ (row.receivableAmount / 100).toFixed(2) }}</template>
+        </el-table-column>
+        <el-table-column prop="discountAmount" label="优惠（元）" width="100" align="right" sortable>
+          <template #default="{ row }">{{ (row.discountAmount / 100).toFixed(2) }}</template>
+        </el-table-column>
+        <el-table-column prop="receivedAmount" label="实收（元）" width="110" align="right" sortable>
+          <template #default="{ row }">{{ (row.receivedAmount / 100).toFixed(2) }}</template>
+        </el-table-column>
+        <el-table-column prop="status" label="状态" width="110" sortable>
+          <template #default="{ row }">
+            <el-tag :type="statusTagType(row.status)" size="small">{{ statusLabels[row.status] ?? row.status }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="payeeName" label="收款人" width="100" sortable />
+        <el-table-column prop="paidAt" label="收款时间" width="170" sortable>
+          <template #default="{ row }">{{ formatDateTime(row.paidAt) }}</template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :page-sizes="[...PAGE_SIZE_OPTIONS]"
+        :total="total"
+        :layout="PAGINATION_LAYOUT"
+        background
+        style="margin-top: 12px"
+        @current-change="loadList"
+        @size-change="onPageSizeChange"
+      />
+    </el-card>
+
+    <el-dialog v-model="receiptVisible" :title="`${categoryName}缴费成功 - 收款单打印预览`" width="780">
       <ReceiptPreview v-if="receipt" :order="receipt" :payer="receiptPayer" @close="receiptVisible = false" />
     </el-dialog>
-  </el-card>
+
+    <el-dialog v-model="importVisible" :title="`Excel 导入${categoryName}`" width="640" destroy-on-close>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+        :title="`按模板填写房号、费用金额、优惠金额、收款方式；导入后将按「${categoryName}」逐笔生成收款单。`"
+      />
+      <el-upload
+        drag
+        :auto-upload="false"
+        :show-file-list="false"
+        accept=".xlsx,.xls"
+        :disabled="importing"
+        @change="onImportFile"
+      >
+        <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
+        <div class="el-upload__text">将 Excel 拖到此处，或<em>点击选择</em></div>
+      </el-upload>
+      <div v-if="importFileName" style="margin-top: 8px">
+        {{ importFileName }}（{{ importRows.length }} 行）
+      </div>
+      <div v-if="importResult" style="margin-top: 12px">
+        合计 {{ importResult.total }}，成功 {{ importResult.successCount }}，失败 {{ importResult.failedCount }}
+        <el-table
+          v-if="importResult.failed?.length"
+          :data="importResult.failed"
+          size="small"
+          border
+          style="margin-top: 8px"
+          max-height="220"
+        >
+          <el-table-column prop="row" label="行" width="70" />
+          <el-table-column prop="roomNo" label="房号" width="100" />
+          <el-table-column prop="reason" label="原因" />
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="downloadTemplate">下载模板</el-button>
+        <el-button @click="importVisible = false">关闭</el-button>
+        <el-button type="primary" :loading="importing" :disabled="!importRows.length" @click="submitImport">
+          开始导入{{ importRows.length ? `（${importRows.length} 行）` : '' }}
+        </el-button>
+      </template>
+    </el-dialog>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, toRefs } from 'vue';
-import { ElMessage } from 'element-plus';
-import { yuanToFen } from '@pms/shared';
+import { computed, onMounted, reactive, ref, toRefs, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { ElMessage, type UploadFile } from 'element-plus';
+import { UploadFilled } from '@element-plus/icons-vue';
+import * as XLSX from 'xlsx';
+import {
+  FEE_CATEGORY_SEEDS,
+  OTHER_FEE_MENU_ITEMS,
+  RECEIPT_STATUS_LABELS,
+  yuanToFen,
+} from '@pms/shared';
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
+import { formatDateTime } from '@/utils/format';
 import ReceiptPreview from './ReceiptPreview.vue';
 
-const { projectName, requireProjectId } = useCurrentProject();
-const categories = ref<{ code: string; name: string }[]>([]);
+const route = useRoute();
+const { projectName, requireProjectId } = useCurrentProject({
+  onChange: () => {
+    void loadList();
+  },
+});
+
+const categoryCode = computed(() => String(route.params.categoryCode ?? '').toUpperCase());
+const categoryName = computed(
+  () =>
+    OTHER_FEE_MENU_ITEMS.find((i) => i.code === categoryCode.value)?.name ??
+    FEE_CATEGORY_SEEDS.find((i) => i.code === categoryCode.value)?.name ??
+    '其他费用',
+);
+
 const methods = ref<{ code: string; name: string }[]>([]);
 const form = reactive({
   roomNo: '',
-  feeCategoryCode: '',
   amountYuan: 100,
   discountYuan: 0,
   paymentMethodCode: 'CASH',
 });
-const { roomNo, feeCategoryCode, amountYuan, discountYuan, paymentMethodCode } = toRefs(form);
+const { roomNo, amountYuan, discountYuan, paymentMethodCode } = toRefs(form);
 const charging = ref(false);
 const receiptVisible = ref(false);
 const receipt = ref<Record<string, any> | null>(null);
 const receiptPayer = ref<Record<string, any>>({});
 const actual = computed(() => Math.max(0, amountYuan.value - discountYuan.value));
 
+const range = ref<[string, string] | null>(null);
+const queryRoomNo = ref('');
+const list = ref<Record<string, any>[]>([]);
+const listLoading = ref(false);
+const page = ref(1);
+const pageSize = ref(DEFAULT_PAGE_SIZE);
+const total = ref(0);
+const statusLabels = RECEIPT_STATUS_LABELS;
+
+const importVisible = ref(false);
+const importing = ref(false);
+const importFileName = ref('');
+const importRows = ref<Record<string, unknown>[]>([]);
+const importResult = ref<{
+  total: number;
+  successCount: number;
+  failedCount: number;
+  failed: { row: number; roomNo?: string; reason: string }[];
+} | null>(null);
+
+function statusTagType(status: string) {
+  if (status === 'effective') return 'success';
+  if (status === 'void_pending') return 'warning';
+  if (status === 'void') return 'info';
+  return '';
+}
+
 async function submit() {
   const pid = requireProjectId();
   if (!pid) return;
-  if (!roomNo.value || !feeCategoryCode.value || amountYuan.value <= 0) {
-    ElMessage.warning('请选择费用类别并填写房号与费用金额');
+  if (!roomNo.value || amountYuan.value <= 0) {
+    ElMessage.warning('请填写房号与费用金额');
     return;
   }
   charging.value = true;
@@ -75,7 +238,7 @@ async function submit() {
     const data = await http.post<never, Record<string, any>>('/charges/other', {
       projectId: String(pid),
       roomNo: roomNo.value,
-      feeCategoryCode: feeCategoryCode.value,
+      feeCategoryCode: categoryCode.value,
       amount: yuanToFen(amountYuan.value),
       discountAmount: discountYuan.value > 0 ? yuanToFen(discountYuan.value) : undefined,
       paymentMethodCode: paymentMethodCode.value,
@@ -97,29 +260,156 @@ async function submit() {
       paidAt: snap.paidAt ?? data.paidAt,
       paymentMethodName:
         methods.value.find((m) => m.code === paymentMethodCode.value)?.name ?? snap.paymentMethodName,
+      feeCategoryName: categoryName.value,
     };
     receiptVisible.value = true;
     ElMessage.success(`缴费成功，单据编号 ${data.orderNo}`);
     roomNo.value = '';
     amountYuan.value = 100;
     discountYuan.value = 0;
+    await loadList();
   } catch {
-    // 拦截器提示
+    /* interceptor */
   } finally {
     charging.value = false;
   }
 }
 
+async function loadList() {
+  const pid = requireProjectId();
+  if (!pid) return;
+  listLoading.value = true;
+  try {
+    const data = await http.get<never, { list: Record<string, any>[]; total: number }>('/charges/other/records', {
+      params: {
+        feeCategoryCode: categoryCode.value,
+        roomNo: queryRoomNo.value || undefined,
+        startTime: range.value?.[0],
+        endTime: range.value?.[1],
+        projectId: pid,
+        page: page.value,
+        pageSize: pageSize.value,
+      },
+    });
+    list.value = data.list ?? [];
+    total.value = data.total ?? 0;
+  } catch {
+    list.value = [];
+    total.value = 0;
+  } finally {
+    listLoading.value = false;
+  }
+}
+
+function resetQuery() {
+  range.value = null;
+  queryRoomNo.value = '';
+  page.value = 1;
+  void loadList();
+}
+
+function onPageSizeChange() {
+  page.value = 1;
+  void loadList();
+}
+
+function downloadTemplate() {
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['房号', '费用金额', '优惠金额', '收款方式'],
+    ['1-101', 100, 0, '现金'],
+  ]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, sheet, categoryName.value);
+  XLSX.writeFile(wb, `${categoryName.value}导入模板.xlsx`);
+}
+
+function openImport() {
+  importVisible.value = true;
+  importFileName.value = '';
+  importRows.value = [];
+  importResult.value = null;
+}
+
+function onImportFile(uploadFile: UploadFile) {
+  const raw = uploadFile.raw;
+  if (!raw) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const wb = XLSX.read(reader.result, { type: 'array' });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+      importRows.value = rows;
+      importFileName.value = raw.name;
+      importResult.value = null;
+      ElMessage.success(`已读取 ${rows.length} 行`);
+    } catch {
+      ElMessage.error('Excel 解析失败');
+    }
+  };
+  reader.readAsArrayBuffer(raw);
+}
+
+async function submitImport() {
+  const pid = requireProjectId();
+  if (!pid || !importRows.value.length) return;
+  importing.value = true;
+  try {
+    importResult.value = await http.post<never, typeof importResult.value>('/charges/other/import', {
+      projectId: Number(pid),
+      feeCategoryCode: categoryCode.value,
+      rows: importRows.value,
+    });
+    ElMessage.success(
+      `导入完成：成功 ${importResult.value?.successCount ?? 0}，失败 ${importResult.value?.failedCount ?? 0}`,
+    );
+    await loadList();
+  } catch {
+    /* interceptor */
+  } finally {
+    importing.value = false;
+  }
+}
+
+watch(
+  () => categoryCode.value,
+  () => {
+    page.value = 1;
+    void loadList();
+  },
+);
+
+watch(
+  categoryName,
+  (name) => {
+    route.meta.title = name;
+  },
+  { immediate: true },
+);
+
 onMounted(async () => {
-  categories.value = (await http.get<never, { code: string; name: string; enabled?: boolean }[]>('/fee-categories')).filter(
-    (c) => c.enabled !== false,
-  );
-  methods.value = (await http.get<never, { code: string; name: string; enabled?: boolean }[]>('/payment-methods')).filter(
-    (m) => m.enabled !== false,
-  );
+  methods.value = (
+    await http.get<never, { code: string; name: string; enabled?: boolean }[]>('/payment-methods')
+  ).filter((m) => m.enabled !== false);
+  await loadList();
 });
 </script>
 
 <style scoped>
-.amount { color: #f56c6c; font-weight: bold; font-size: 16px; }
+.card-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.hd-actions {
+  display: flex;
+  gap: 8px;
+}
+.amount {
+  color: #f56c6c;
+  font-weight: bold;
+  font-size: 16px;
+}
 </style>

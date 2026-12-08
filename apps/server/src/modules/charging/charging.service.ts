@@ -18,6 +18,7 @@ import {
   RECEIPT_DELIVERY_PROPERTY_REMARK,
   RECEIPT_FIXED_REMARK,
   VacantDiscountPolicy,
+  yuanToFen,
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { TenantService } from '../../common/tenant/tenant.service';
@@ -127,10 +128,12 @@ export class ChargingService {
     const prefix = process.env.RECEIPT_NO_PREFIX ?? 'PM';
     const seqDate = new Date().toISOString().slice(0, 10);
 
+    const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
+
     return this.dataSource.transaction(async (manager) => {
-      // ① 客户与项目（事务内复查）
+      // ① 客户与项目（事务内按已解析档案复查，房号支持栋号/连号宽松匹配）
       const customer = await manager.findOne(CustomerEntity, {
-        where: { companyId, projectId: input.projectId, roomNo: input.roomNo },
+        where: { id: resolved.id, companyId },
       });
       if (!customer || customer.deletedAt) throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
       const project = await manager.findOne(ProjectEntity, { where: { id: input.projectId, companyId } });
@@ -337,10 +340,11 @@ export class ChargingService {
     const userId = this.tenantService.requireUserId();
     const prefix = process.env.RECEIPT_NO_PREFIX ?? 'PM';
     const seqDate = new Date().toISOString().slice(0, 10);
+    const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
 
     return this.dataSource.transaction(async (manager) => {
       const customer = await manager.findOne(CustomerEntity, {
-        where: { companyId, projectId: input.projectId, roomNo: input.roomNo },
+        where: { id: resolved.id, companyId },
       });
       if (!customer || customer.deletedAt) throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
       const project = await manager.findOne(ProjectEntity, { where: { id: input.projectId, companyId } });
@@ -533,10 +537,11 @@ export class ChargingService {
     const userId = this.tenantService.requireUserId();
     const prefix = process.env.RECEIPT_NO_PREFIX ?? 'PM';
     const seqDate = new Date().toISOString().slice(0, 10);
+    const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
 
     return this.dataSource.transaction(async (manager) => {
       const customer = await manager.findOne(CustomerEntity, {
-        where: { companyId, projectId: input.projectId, roomNo: input.roomNo },
+        where: { id: resolved.id, companyId },
       });
       if (!customer || customer.deletedAt) throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
       const project = await manager.findOne(ProjectEntity, { where: { id: input.projectId, companyId } });
@@ -654,7 +659,19 @@ export class ChargingService {
   }
 
   /* ============ 6.5 收款单查询 ============ */
-  async listReceipts(companyId: number, query: { startTime?: string; endTime?: string; chargeType?: ChargeType; feeCategoryCode?: string; roomNo?: string; page?: number; pageSize?: number }) {
+  async listReceipts(
+    companyId: number,
+    query: {
+      startTime?: string;
+      endTime?: string;
+      chargeType?: ChargeType;
+      feeCategoryCode?: string;
+      roomNo?: string;
+      projectId?: number;
+      page?: number;
+      pageSize?: number;
+    },
+  ) {
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 20;
     const qb = this.receiptRepo
@@ -664,21 +681,27 @@ export class ChargingService {
       .skip((page - 1) * pageSize)
       .take(pageSize);
     if (query.startTime) qb.andWhere('r.createdAt >= :startTime', { startTime: query.startTime });
-    if (query.endTime) qb.andWhere('r.createdAt <= :endTime', { endTime: query.endTime });
+    if (query.endTime) {
+      const end = query.endTime.length <= 10 ? `${query.endTime}T23:59:59.999Z` : query.endTime;
+      qb.andWhere('r.createdAt <= :endTime', { endTime: end });
+    }
     if (query.chargeType) qb.andWhere('r.chargeType = :chargeType', { chargeType: query.chargeType });
+    if (query.projectId) qb.andWhere('r.projectId = :projectId', { projectId: query.projectId });
     if (query.roomNo) qb.andWhere("JSON_EXTRACT(r.snapshotJson, '$.roomNo') = :roomNo", { roomNo: query.roomNo });
-    const [list, total] = await qb.getManyAndCount();
-    let filtered = list;
     if (query.feeCategoryCode) {
       const category = await this.categoryRepo.findOne({ where: { companyId, code: query.feeCategoryCode } });
-      filtered = category ? list.filter((r) => r.feeCategoryRef === category.id || r.chargeType !== ChargeType.OTHER) : [];
+      if (!category) {
+        return { list: [], total: 0, page, pageSize };
+      }
+      qb.andWhere('r.feeCategoryRef = :feeCategoryRef', { feeCategoryRef: category.id });
     }
+    const [list, total] = await qb.getManyAndCount();
     const customers = await this.customerRepo.find({ where: { companyId } });
     const customerMap = new Map(customers.map((c) => [c.id, c]));
     const projects = await this.projectRepo.find({ where: { companyId } });
     const projectMap = new Map(projects.map((p) => [p.id, p]));
     return {
-      list: filtered.map((r) => {
+      list: list.map((r) => {
         const snapshot = JSON.parse(r.snapshotJson || '{}');
         return {
           id: r.id,
@@ -688,6 +711,8 @@ export class ChargingService {
           roomNo: snapshot.roomNo ?? customerMap.get(r.customerId)?.roomNo ?? '',
           houseStatus: snapshot.houseStatus ?? customerMap.get(r.customerId)?.houseStatus,
           chargeType: r.chargeType,
+          feeCategoryCode: snapshot.feeCategoryCode,
+          feeCategoryName: snapshot.feeCategoryName,
           receivableAmount: r.receivableAmount,
           discountAmount: r.discountAmount,
           depositDeduct: r.depositDeduct,
@@ -700,6 +725,89 @@ export class ChargingService {
       total,
       page,
       pageSize,
+    };
+  }
+
+  /** 其他缴费 Excel 批量导入（按当前费用类别逐笔落单） */
+  async importOtherCharges(input: {
+    projectId: number;
+    feeCategoryCode: string;
+    rows: Record<string, unknown>[];
+  }) {
+    const companyId = this.tenantService.requireCompanyId();
+    const methods = await this.methodRepo.find({ where: { companyId, enabled: true } });
+    const methodByCode = new Map(methods.map((m) => [m.code.toUpperCase(), m.code]));
+    const methodByName = new Map(methods.map((m) => [m.name, m.code]));
+
+    const failed: { row: number; roomNo?: string; reason: string }[] = [];
+    let successCount = 0;
+    const rows = input.rows ?? [];
+
+    const get = (row: Record<string, unknown>, ...keys: string[]) => {
+      for (const k of keys) {
+        if (row[k] != null && String(row[k]).trim() !== '') return row[k];
+      }
+      const lower = Object.fromEntries(Object.entries(row).map(([k, v]) => [k.trim().toLowerCase(), v]));
+      for (const k of keys) {
+        const hit = lower[k.toLowerCase()];
+        if (hit != null && String(hit).trim() !== '') return hit;
+      }
+      return undefined;
+    };
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] ?? {};
+      const roomNo = String(get(row, '房号', 'roomNo', 'room') ?? '').trim();
+      const amountRaw = get(row, '费用金额', '金额', 'amount', 'amountYuan');
+      const discountRaw = get(row, '优惠金额', '优惠', 'discount', 'discountYuan');
+      const methodRaw = String(get(row, '收款方式', 'paymentMethod', 'paymentMethodCode') ?? '现金').trim();
+      try {
+        if (!roomNo) throw new Error('房号必填');
+        const amountYuan = Number(amountRaw);
+        if (!Number.isFinite(amountYuan) || amountYuan <= 0) throw new Error('费用金额须大于 0');
+        const discountYuan =
+          discountRaw == null || String(discountRaw).trim() === '' ? 0 : Number(discountRaw);
+        if (!Number.isFinite(discountYuan) || discountYuan < 0) throw new Error('优惠金额须为 ≥0 的数字');
+        if (discountYuan > amountYuan) throw new Error('优惠金额不能超过费用金额');
+        const paymentMethodCode =
+          methodByCode.get(methodRaw.toUpperCase()) ??
+          methodByName.get(methodRaw) ??
+          methodByCode.get('CASH');
+        if (!paymentMethodCode) throw new Error(`收款方式无法识别：${methodRaw}`);
+
+        await this.chargeOther({
+          projectId: input.projectId,
+          roomNo,
+          feeCategoryCode: input.feeCategoryCode,
+          amount: yuanToFen(amountYuan),
+          discountAmount: discountYuan > 0 ? yuanToFen(discountYuan) : undefined,
+          paymentMethodCode,
+        });
+        successCount += 1;
+      } catch (e: unknown) {
+        let reason = '导入失败';
+        if (e instanceof BusinessException) {
+          const body = e.getResponse();
+          reason =
+            typeof body === 'object' && body && 'message' in body
+              ? String((body as { message: string }).message)
+              : e.message;
+        } else if (e instanceof Error) {
+          reason = e.message;
+        }
+        failed.push({
+          row: i + 2,
+          roomNo: roomNo || undefined,
+          reason,
+        });
+      }
+    }
+
+    return {
+      total: rows.length,
+      successCount,
+      failedCount: failed.length,
+      failed,
     };
   }
 

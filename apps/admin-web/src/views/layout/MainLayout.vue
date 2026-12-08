@@ -28,10 +28,22 @@
               <el-icon><component :is="iconMap[m.icon]" /></el-icon>
               <span>{{ m.title }}</span>
             </template>
-            <el-menu-item v-for="c in m.children" :key="c.path" :index="c.path">
-              <el-icon><component :is="iconMap[c.icon]" /></el-icon>
-              <template #title>{{ c.title }}</template>
-            </el-menu-item>
+            <template v-for="c in m.children" :key="c.path">
+              <el-sub-menu v-if="c.children?.length" :index="c.path">
+                <template #title>
+                  <el-icon><component :is="iconMap[c.icon]" /></el-icon>
+                  <span>{{ c.title }}</span>
+                </template>
+                <el-menu-item v-for="gc in c.children" :key="gc.path" :index="gc.path">
+                  <el-icon><component :is="iconMap[gc.icon]" /></el-icon>
+                  <template #title>{{ gc.title }}</template>
+                </el-menu-item>
+              </el-sub-menu>
+              <el-menu-item v-else :index="c.path">
+                <el-icon><component :is="iconMap[c.icon]" /></el-icon>
+                <template #title>{{ c.title }}</template>
+              </el-menu-item>
+            </template>
           </el-sub-menu>
 
           <el-sub-menu v-else class="phase2-group" :index="m.key">
