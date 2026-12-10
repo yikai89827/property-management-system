@@ -87,11 +87,15 @@ export function useAdminInbox() {
       const data = await http.get<
         never,
         { unreadCount: number; items: InboxItem[] }
-      >('/admin-inbox/poll', { params: { after: lastSeenAt.value } });
+      >('/admin-inbox/poll', {
+        params: { after: lastSeenAt.value },
+        headers: { 'X-Session-Touch': '0' },
+      });
       unreadCount.value = data.unreadCount ?? 0;
       // 下拉预览：拉最近未读列表（不带 after）
       const preview = await http.get<never, { list: InboxItem[] }>('/admin-inbox/messages', {
         params: { unreadOnly: '1', page: 1, pageSize: 8 },
+        headers: { 'X-Session-Touch': '0' },
       });
       latest.value = preview.list ?? [];
 

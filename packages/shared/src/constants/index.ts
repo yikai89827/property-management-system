@@ -216,3 +216,19 @@ export const PAYMENT_METHOD_SEEDS = [
   { code: 'POS', name: 'POS' },
   { code: 'CHEQUE', name: '支票' },
 ];
+
+/**
+ * 员工登录空闲超时（分钟）：连续无业务请求超过该时长则登录失效。
+ * 可在系统配置中按公司调整。
+ */
+export const SESSION_IDLE_MINUTES = {
+  DEFAULT: 120,
+  MIN: 3,
+  MAX: 24 * 60,
+} as const;
+
+export function clampSessionIdleMinutes(value: unknown): number {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return SESSION_IDLE_MINUTES.DEFAULT;
+  return Math.min(SESSION_IDLE_MINUTES.MAX, Math.max(SESSION_IDLE_MINUTES.MIN, n));
+}

@@ -2,9 +2,10 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { ErrorCodes } from '@pms/shared';
+import { clampSessionIdleMinutes, ErrorCodes, SESSION_IDLE_MINUTES } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { LoginLogEntity, UserEntity } from '../../database/entities/auth-entities';
+import { CompanyEntity } from '../../database/entities/org-entities';
 
 export interface LoginClaims {
   sub: number;
@@ -24,10 +25,14 @@ export function verifyPassword(password: string, stored: string): boolean {
 
 @Injectable()
 export class AuthService {
+  /** 公司空闲超时分钟数内存缓存，配置变更时清除 */
+  private readonly sessionIdleCache = new Map<number, number>();
+
   constructor(
     private readonly jwtService: JwtService,
     @InjectRepository(UserEntity) private readonly userRepo: Repository<UserEntity>,
     @InjectRepository(LoginLogEntity) private readonly loginLogRepo: Repository<LoginLogEntity>,
+    @InjectRepository(CompanyEntity) private readonly companyRepo: Repository<CompanyEntity>,
   ) {}
 
   /** 登录：签发 Access/Refresh 双令牌，并写入登录记录 */
@@ -142,7 +147,8 @@ export class AuthService {
     if (!user || user.status !== 'active') {
       throw new BusinessException(ErrorCodes.ACCOUNT_DISABLED, undefined, 401);
     }
-    return { accessToken: this.jwtService.sign(this.staffClaims(user), { expiresIn: '12h' }) };
+    const ttl = await this.accessTokenExpiresIn(user.companyId);
+    return { accessToken: this.jwtService.sign(this.staffClaims(user), { expiresIn: ttl }) };
   }
 
   /** 登出（无状态令牌：前端删除即可，预留黑名单扩展点） */
@@ -150,10 +156,11 @@ export class AuthService {
     return;
   }
 
-  issueStaffTokens(user: UserEntity) {
+  async issueStaffTokens(user: UserEntity) {
     const claims = this.staffClaims(user);
+    const ttl = await this.accessTokenExpiresIn(user.companyId);
     return {
-      accessToken: this.jwtService.sign(claims, { expiresIn: '12h' }),
+      accessToken: this.jwtService.sign(claims, { expiresIn: ttl }),
       refreshToken: this.jwtService.sign({ ...claims, typ: 'refresh' }, { expiresIn: '7d' }),
     };
   }
@@ -183,5 +190,41 @@ export class AuthService {
       throw new BusinessException(ErrorCodes.ACCOUNT_DISABLED, undefined, 401);
     }
     return user;
+  }
+
+  /** 读取公司配置的登录空闲超时（分钟） */
+  async getSessionIdleMinutes(companyId: number): Promise<number> {
+    const cached = this.sessionIdleCache.get(companyId);
+    if (cached != null) return cached;
+    const company = await this.companyRepo.findOne({ where: { id: companyId } });
+    const minutes = clampSessionIdleMinutes(company?.sessionIdleMinutes ?? SESSION_IDLE_MINUTES.DEFAULT);
+    this.sessionIdleCache.set(companyId, minutes);
+    return minutes;
+  }
+
+  /** 更新公司登录空闲超时（分钟），立即影响后续签发/续期 */
+  async setSessionIdleMinutes(companyId: number, minutes: number): Promise<number> {
+    const value = clampSessionIdleMinutes(minutes);
+    const company = await this.companyRepo.findOne({ where: { id: companyId } });
+    if (!company) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '公司不存在');
+    company.sessionIdleMinutes = value;
+    await this.companyRepo.save(company);
+    this.sessionIdleCache.set(companyId, value);
+    return value;
+  }
+
+  /** JWT expiresIn 字符串，如 `120m` */
+  async accessTokenExpiresIn(companyId: number): Promise<string> {
+    const minutes = await this.getSessionIdleMinutes(companyId);
+    return `${minutes}m`;
+  }
+
+  /** 业务请求滑动续期：按公司配置重新签发 access token */
+  async renewStaffAccessToken(claims: LoginClaims): Promise<string> {
+    const rest = { ...(claims as LoginClaims & { exp?: number; iat?: number }) };
+    delete rest.exp;
+    delete rest.iat;
+    const ttl = await this.accessTokenExpiresIn(claims.companyId);
+    return this.jwtService.sign(rest, { expiresIn: ttl });
   }
 }

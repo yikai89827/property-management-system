@@ -19,7 +19,7 @@ async function bootstrap() {
   );
   app.useGlobalInterceptors(new ResponseInterceptor());
   app.useGlobalFilters(new HttpExceptionFilter());
-  app.enableCors();
+  app.enableCors({ exposedHeaders: ['X-Access-Token'] });
 
   const config = new DocumentBuilder()
     .setTitle('物业管理系统 API')

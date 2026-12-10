@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsString, MinLength } from 'class-validator';
+import { IsInt, IsString, Max, Min, MinLength } from 'class-validator';
 import { Request } from 'express';
-import { PermissionCodes } from '@pms/shared';
+import { PermissionCodes, SESSION_IDLE_MINUTES } from '@pms/shared';
 import { AuthService } from './auth.service';
 import { PermissionService } from '../permission/permission.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -14,6 +14,7 @@ import { Repository } from 'typeorm';
 import { UserEntity } from '../../database/entities/auth-entities';
 import { CompanyEntity } from '../../database/entities/org-entities';
 import { getClientIp, getUserAgent } from '../../common/utils/client-meta';
+import { Audit } from '../../common/interceptors/audit.decorator';
 
 export class LoginDto {
   @IsString()
@@ -27,6 +28,13 @@ export class LoginDto {
 export class RefreshDto {
   @IsString()
   refreshToken!: string;
+}
+
+export class UpdateSessionIdleDto {
+  @IsInt()
+  @Min(SESSION_IDLE_MINUTES.MIN)
+  @Max(SESSION_IDLE_MINUTES.MAX)
+  minutes!: number;
 }
 
 @ApiTags('auth')
@@ -79,6 +87,36 @@ export class AuthController {
   @Post('logout')
   logout() {
     return this.authService.logout();
+  }
+
+  /** 系统配置：员工登录空闲超时（分钟） */
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @RequirePermissions(PermissionCodes.FEE_PARAMETER_MANAGE)
+  @Get('session-idle-minutes')
+  async getSessionIdleMinutes() {
+    const minutes = await this.authService.getSessionIdleMinutes(TenantContext.getCompanyId()!);
+    return {
+      minutes,
+      defaultMinutes: SESSION_IDLE_MINUTES.DEFAULT,
+      minMinutes: SESSION_IDLE_MINUTES.MIN,
+      maxMinutes: SESSION_IDLE_MINUTES.MAX,
+    };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @RequirePermissions(PermissionCodes.FEE_PARAMETER_MANAGE)
+  @Audit('SESSION_IDLE_MINUTES_UPDATE')
+  @Put('session-idle-minutes')
+  async setSessionIdleMinutes(@Body() dto: UpdateSessionIdleDto) {
+    const minutes = await this.authService.setSessionIdleMinutes(TenantContext.getCompanyId()!, dto.minutes);
+    return {
+      minutes,
+      defaultMinutes: SESSION_IDLE_MINUTES.DEFAULT,
+      minMinutes: SESSION_IDLE_MINUTES.MIN,
+      maxMinutes: SESSION_IDLE_MINUTES.MAX,
+    };
   }
 
   /** 当前登录用户信息与权限清单（登录后拉取，前端动态路由依据） */

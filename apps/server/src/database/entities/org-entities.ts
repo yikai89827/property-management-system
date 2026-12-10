@@ -16,6 +16,10 @@ export class CompanyEntity {
   @Column({ name: 'billing_period_mode', default: 'BY_YEAR' })
   billingPeriodMode!: string;
 
+  /** 员工登录空闲超时（分钟）：连续无业务请求超过该时长则登录失效，默认 120 */
+  @Column({ name: 'session_idle_minutes', type: 'integer', default: 120 })
+  sessionIdleMinutes!: number;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: string;
 

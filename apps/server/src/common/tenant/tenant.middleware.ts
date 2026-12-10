@@ -4,8 +4,7 @@ import { NextFunction, Request, Response } from 'express';
 import { ErrorCodes } from '@pms/shared';
 import { BusinessException } from '../exceptions/business.exception';
 import { TenantContext, TenantPayload } from './tenant-context';
-import { LoginClaims } from '../../modules/auth/auth.service';
-import { AuthService } from '../../modules/auth/auth.service';
+import { AuthService, LoginClaims } from '../../modules/auth/auth.service';
 
 /**
  * 租户上下文中间件：请求入口验签 JWT、实时校验账号状态，
@@ -48,7 +47,7 @@ export class TenantMiddleware implements NestMiddleware {
     try {
       claims = this.jwtService.verify(token);
     } catch {
-      throw new BusinessException(ErrorCodes.UNAUTHORIZED, undefined, 401);
+      throw new BusinessException(ErrorCodes.UNAUTHORIZED, '登录已失效，请重新登录', 401);
     }
 
     let payload: TenantPayload;
@@ -77,6 +76,22 @@ export class TenantMiddleware implements NestMiddleware {
     }
 
     (req as unknown as { claims?: LoginClaims }).claims = claims;
+
+    // 员工令牌滑动续期：按公司「登录空闲超时」配置续期。
+    // 连续空闲超过配置分钟数则 JWT 过期，下次任意接口返回登录已失效。
+    // 站内信轮询不算使用，避免页面挂着就永远在线。
+    if (claims.aud !== 'owner' && !this.isIdleHeartbeat(pathOnly, req)) {
+      const renewed = await this.authService.renewStaffAccessToken(claims);
+      res.setHeader('X-Access-Token', renewed);
+    }
+
     TenantContext.run(payload, () => next());
+  }
+
+  /** 后台心跳不续期 */
+  private isIdleHeartbeat(pathOnly: string, req: Request): boolean {
+    if (pathOnly === '/api/v1/admin-inbox/poll' || pathOnly.endsWith('/admin-inbox/poll')) return true;
+    const touch = req.headers['x-session-touch'];
+    return touch === '0' || touch === 'skip';
   }
 }

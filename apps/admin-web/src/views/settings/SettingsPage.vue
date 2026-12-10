@@ -2,6 +2,29 @@
   <el-card>
     <template #header>系统配置（费用参数 / 字典）</template>
 
+    <h4>登录空闲超时</h4>
+    <p class="hint">
+      连续多少分钟没有任何业务操作，再次操作时登录失效并退回登录页。
+      期间有正常使用则会自动续期。默认 {{ sessionIdle.defaultMinutes }} 分钟（{{ Math.round(sessionIdle.defaultMinutes / 60 * 10) / 10 }} 小时）。
+      允许范围 {{ sessionIdle.minMinutes }}～{{ sessionIdle.maxMinutes }} 分钟。
+    </p>
+    <el-form inline>
+      <el-form-item label="空闲超时（分钟）">
+        <el-input-number
+          v-model="sessionIdle.minutes"
+          :min="sessionIdle.minMinutes"
+          :max="sessionIdle.maxMinutes"
+          :step="1"
+          controls-position="right"
+        />
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" @click="saveSessionIdle">保存</el-button>
+      </el-form-item>
+    </el-form>
+
+    <el-divider />
+
     <h4>物业费计费周期</h4>
     <p class="hint">
       影响欠费统计与「计费截止月」：按年＝从该户物业费起始月起每 12 个月为一年（如 2023-01 起算到 2026-12 为 4 年 48 个月；5 月起则一年到次年 4 月）；按月＝截止到当前自然月。历史已出单不受影响。
@@ -121,11 +144,23 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { BillingPeriodMode, FEE_PARAMETER_LABELS, FeeParameterCode, yuanToFen } from '@pms/shared';
+import {
+  BillingPeriodMode,
+  FEE_PARAMETER_LABELS,
+  FeeParameterCode,
+  SESSION_IDLE_MINUTES,
+  yuanToFen,
+} from '@pms/shared';
 import { http } from '@/api/request';
 import { formatDateTime } from '@/utils/format';
 
 const paramLabels = FEE_PARAMETER_LABELS;
+const sessionIdle = reactive({
+  minutes: SESSION_IDLE_MINUTES.DEFAULT,
+  defaultMinutes: SESSION_IDLE_MINUTES.DEFAULT,
+  minMinutes: SESSION_IDLE_MINUTES.MIN,
+  maxMinutes: SESSION_IDLE_MINUTES.MAX,
+});
 const billingMode = ref<string>(BillingPeriodMode.BY_YEAR);
 const billingAsOfMonth = ref('');
 const billingOptions = ref<{ value: string; label: string }[]>([]);
@@ -216,6 +251,27 @@ async function toggleMethod(row: Record<string, any>) {
   await loadDicts();
 }
 
+async function loadSessionIdle() {
+  const data = await http.get<
+    never,
+    { minutes: number; defaultMinutes: number; minMinutes: number; maxMinutes: number }
+  >('/auth/session-idle-minutes');
+  sessionIdle.minutes = data.minutes;
+  sessionIdle.defaultMinutes = data.defaultMinutes;
+  sessionIdle.minMinutes = data.minMinutes;
+  sessionIdle.maxMinutes = data.maxMinutes;
+}
+
+async function saveSessionIdle() {
+  const data = await http.put<
+    never,
+    { minutes: number; defaultMinutes: number; minMinutes: number; maxMinutes: number }
+  >('/auth/session-idle-minutes', { minutes: sessionIdle.minutes });
+  sessionIdle.minutes = data.minutes;
+  const hours = Math.round((data.minutes / 60) * 10) / 10;
+  ElMessage.success(`已保存：连续 ${data.minutes} 分钟（约 ${hours} 小时）无操作将登录失效`);
+}
+
 async function loadBillingMode() {
   const data = await http.get<
     never,
@@ -237,6 +293,7 @@ async function saveBillingMode(mode: string | number | boolean | undefined) {
 }
 
 onMounted(async () => {
+  await loadSessionIdle();
   await loadBillingMode();
   await loadParams();
   await loadDicts();

@@ -15,7 +15,7 @@ import { PermissionGuard } from '../../common/guards/permission.guard';
     JwtModule.register({
       global: true,
       secret: process.env.JWT_ACCESS_SECRET ?? 'dev-access-secret',
-      signOptions: { expiresIn: '12h' },
+      signOptions: { expiresIn: '2h' },
     }),
     TypeOrmModule.forFeature([UserEntity, RoleEntity, UserRoleEntity, CompanyEntity, LoginLogEntity]),
   ],

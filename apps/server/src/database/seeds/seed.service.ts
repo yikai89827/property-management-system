@@ -66,6 +66,19 @@ export class SeedService implements OnModuleInit {
       this.logger.warn(`sequence_daily migrate skipped: ${String(e)}`);
     }
 
+    // 0.1 公司表升级：登录空闲超时（分钟）
+    try {
+      const companyCols: { name: string }[] = await this.dataSource.query(`PRAGMA table_info('company')`);
+      if (companyCols.length && !companyCols.some((c) => c.name === 'session_idle_minutes')) {
+        await this.dataSource.query(
+          `ALTER TABLE company ADD COLUMN session_idle_minutes integer NOT NULL DEFAULT 120`,
+        );
+        this.logger.log('company: added session_idle_minutes');
+      }
+    } catch (e) {
+      this.logger.warn(`company.session_idle_minutes migrate skipped: ${String(e)}`);
+    }
+
     // 1. 默认物业公司（强制纠正「桌信」错字 →「卓信」；重复公司不阻塞启动）
     const companyName = (process.env.DEFAULT_COMPANY_NAME ?? '株洲卓信物业管理有限责任公司').replace(
       /桌信/g,

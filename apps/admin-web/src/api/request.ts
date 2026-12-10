@@ -10,8 +10,18 @@ http.interceptors.request.use((config) => {
   return config;
 });
 
+function keepSlidingToken(headers: unknown) {
+  if (!headers || typeof headers !== 'object') return;
+  const bag = headers as { get?: (name: string) => unknown } & Record<string, unknown>;
+  const renewed = bag['x-access-token'] ?? bag.get?.('x-access-token');
+  if (typeof renewed === 'string' && renewed) {
+    localStorage.setItem('pms_access_token', renewed);
+  }
+}
+
 http.interceptors.response.use(
   (response) => {
+    keepSlidingToken(response.headers);
     const body = response.data;
     if (body && typeof body === 'object' && 'code' in body) {
       if (body.code === 0) return body.data;
