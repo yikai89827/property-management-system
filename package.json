@@ -14,6 +14,8 @@
     "seed": "pnpm --filter @pms/server exec ts-node -T src/database/seeds/run-seed.ts",
     "clear:business": "node ./apps/server/scripts/clear-business-data.cjs ./apps/server/data/pms.db --yes",
     "clear:prod-business": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/clear-prod-business-data.ps1",
+    "backup": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/backup-pms.ps1",
+    "restore": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/restore-pms.ps1",
     "publish:prod": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/publish.ps1"
   },
   "engines": {

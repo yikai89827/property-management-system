@@ -21,3 +21,5 @@ data/
 *.tgz
 *.tar.gz
 apps/server/data/
+backup/
+pre-restore-*/

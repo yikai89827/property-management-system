@@ -62,15 +62,34 @@ cd apps/admin-web && npx vue-tsc --noEmit
 cd apps/owner-h5 && npx vue-tsc --noEmit
 ```
 
-## 数据库备份
+## 数据库备份 / 还原
 
-SQLite 单文件 + WAL，使用 `VACUUM INTO` 做文件级在线备份：
+备份内容：业务库 `apps/server/data/pms.db`（`VACUUM INTO` 一致性快照）+ `.env`（加密密钥，还原后才能解密敏感字段）。
 
-```bash
-sqlite3 apps/server/data/pms.db "VACUUM INTO 'backup/pms-$(date +%Y%m%d).db';"
+**本机（Windows）：**
+
+```powershell
+# 备份 → backup/pms-yyyyMMdd-HHmmss/ 与同名 .zip（默认保留最近 14 份）
+pnpm backup
+# 或
+powershell -ExecutionPolicy Bypass -File .\scripts\backup-pms.ps1 -OutDir D:\pms-backups -Keep 30
+
+# 还原（先停后端；会再暂存当前库到 backup/pre-restore-*）
+powershell -ExecutionPolicy Bypass -File .\scripts\restore-pms.ps1 -BackupPath .\backup\pms-20261210-103000.zip
 ```
 
-建议每日定时备份；恢复时替换 `DATABASE_PATH` 指向的文件即可（迁移幂等，重启自动校验表结构）。
+**生产机（Linux，默认根目录 `/opt/pms`）：**
+
+```bash
+bash deploy/backup-pms.sh
+# bash deploy/backup-pms.sh /opt/pms /var/backups/pms 14
+
+# 还原（会 pm2 stop/start pms-server；需输入 YES）
+bash deploy/restore-pms.sh /opt/pms/backup/pms-20261210-103000.tar.gz
+# YES=1 SKIP_ENV=1 bash deploy/restore-pms.sh /path/to/pms.db
+```
+
+建议每日定时跑备份脚本；还原后重启服务即可（表结构由启动/seed 幂等校验）。
 
 ## 生产部署注意
 
