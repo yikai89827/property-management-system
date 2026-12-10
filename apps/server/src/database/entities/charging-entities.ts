@@ -67,6 +67,10 @@ export class ReceiptOrderEntity {
   @Column({ name: 'void_approved_at', type: 'text', nullable: true })
   voidApprovedAt?: string;
 
+  /** 作废申请被驳回时的理由 */
+  @Column({ name: 'void_reject_reason', type: 'text', nullable: true })
+  voidRejectReason?: string;
+
   @Column({ name: 'fee_category_ref', nullable: true })
   feeCategoryRef?: number;
 
@@ -189,6 +193,10 @@ export class PaymentRecordEntity {
 
   @Column({ name: 'operator_id', nullable: true })
   operatorId?: number;
+
+  /** 缴费登记被驳回时的理由 */
+  @Column({ name: 'reject_reason', type: 'text', nullable: true })
+  rejectReason?: string;
 
   @Column({ name: 'paid_at' })
   paidAt!: string;

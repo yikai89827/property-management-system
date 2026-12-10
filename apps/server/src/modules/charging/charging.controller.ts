@@ -17,6 +17,12 @@ class VoidApplyDto {
 class VoidConfirmDto {
   @IsBoolean()
   approve!: boolean;
+
+  /** 驳回时必填 */
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  reason?: string;
 }
 
 class DeliveryChargeDto {
@@ -239,6 +245,7 @@ export class ChargingController {
       TenantContext.getUserId()!,
       orderNo,
       dto.approve,
+      dto.reason,
     );
   }
 }

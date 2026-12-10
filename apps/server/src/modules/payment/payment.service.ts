@@ -91,18 +91,26 @@ export class PaymentService {
   ) {
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 20;
+    const orderNo = query.orderNo?.trim() ?? '';
+    // 有单号时不按项目收窄，避免通知跳转因顶部项目不一致而查空
+    const narrowByProject = !!query.projectId && !orderNo;
     const qb = this.paymentRepo
       .createQueryBuilder('p')
-      .leftJoin(ReceiptOrderEntity, 'r', 'r.id = p.receiptOrderId')
+      .innerJoin(ReceiptOrderEntity, 'r', 'r.id = p.receiptOrderId')
       .where('p.companyId = :companyId', { companyId })
       .orderBy('p.paidAt', 'DESC')
       .addOrderBy('p.id', 'DESC')
       .skip((page - 1) * pageSize)
       .take(pageSize);
     if (query.status) qb.andWhere('p.status = :status', { status: query.status });
-    if (query.projectId) qb.andWhere('r.projectId = :projectId', { projectId: query.projectId });
-    if (query.orderNo?.trim()) {
-      qb.andWhere('r.orderNo LIKE :orderNo', { orderNo: `%${query.orderNo.trim()}%` });
+    if (narrowByProject) qb.andWhere('r.projectId = :projectId', { projectId: query.projectId });
+    if (orderNo) {
+      // 完整单号走等值；短关键词仍模糊
+      if (/^PM\S+$/i.test(orderNo) && orderNo.length >= 12) {
+        qb.andWhere('r.orderNo = :orderNoExact', { orderNoExact: orderNo });
+      } else {
+        qb.andWhere('r.orderNo LIKE :orderNo', { orderNo: `%${orderNo}%` });
+      }
     }
     if (query.methodCode) qb.andWhere('p.methodCode = :methodCode', { methodCode: query.methodCode });
     if (query.startTime) qb.andWhere('p.paidAt >= :startTime', { startTime: query.startTime });
@@ -112,13 +120,13 @@ export class PaymentService {
     }
     if (query.roomNo?.trim()) {
       qb.andWhere(
-        `(JSON_EXTRACT(r.snapshotJson, '$.roomNo') LIKE :roomNo OR JSON_EXTRACT(r.payerSnapshot, '$.roomNo') LIKE :roomNo)`,
+        `(json_extract(r.snapshot_json, '$.roomNo') LIKE :roomNo OR json_extract(r.payer_snapshot, '$.roomNo') LIKE :roomNo)`,
         { roomNo: `%${query.roomNo.trim()}%` },
       );
     }
     if (query.customerName?.trim()) {
       qb.andWhere(
-        `(JSON_EXTRACT(r.snapshotJson, '$.customerName') LIKE :customerName OR JSON_EXTRACT(r.payerSnapshot, '$.customerName') LIKE :customerName)`,
+        `(json_extract(r.snapshot_json, '$.customerName') LIKE :customerName OR json_extract(r.payer_snapshot, '$.customerName') LIKE :customerName)`,
         { customerName: `%${query.customerName.trim()}%` },
       );
     }
@@ -144,6 +152,7 @@ export class PaymentService {
           channelType: p.channelType,
           channelTradeNo: p.channelTradeNo,
           status: p.status,
+          rejectReason: p.rejectReason ?? null,
           paidAt: p.paidAt ?? order?.paidAt,
           payeeName: order?.payeeName ?? payer.payee ?? '',
           receiptStatus: order?.status,
@@ -208,6 +217,10 @@ export class PaymentService {
 
   /** 驳回（单事务）：单据转 void 冲销、月段释放、通知业主 */
   async reject(recordId: number, reason: string): Promise<void> {
+    const why = String(reason ?? '').trim();
+    if (why.length < 2) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请填写驳回理由');
+    }
     const companyId = this.tenantService.requireCompanyId();
     const userId = this.tenantService.requireUserId();
     await this.dataSource.transaction(async (manager) => {
@@ -221,6 +234,7 @@ export class PaymentService {
 
       record.status = PaymentStatus.FAILED;
       record.operatorId = userId;
+      record.rejectReason = why;
       await manager.save(record);
 
       order.status = ReceiptStatus.VOID;
@@ -240,7 +254,7 @@ export class PaymentService {
         order.customerId,
         NotificationType.PAYMENT_RESULT,
         '缴费登记被驳回',
-        `您的缴费登记 ${order.orderNo} 未通过确认${reason ? `：${reason}` : ''}，月段已释放，可重新发起缴费。`,
+        `您的缴费登记 ${order.orderNo} 未通过确认：${why}，月段已释放，可重新发起缴费。`,
         order.orderNo,
       );
     });

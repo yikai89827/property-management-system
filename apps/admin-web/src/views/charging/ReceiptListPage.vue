@@ -58,7 +58,7 @@
           </el-button>
           <template v-if="row.status === 'void_pending' && canVoidConfirm">
             <el-button link type="danger" @click="confirmVoid(row.orderNo, true)">确认作废</el-button>
-            <el-button link @click="confirmVoid(row.orderNo, false)">驳回</el-button>
+            <el-button link @click="openVoidReject(row)">驳回</el-button>
           </template>
         </template>
       </el-table-column>
@@ -100,7 +100,15 @@
           :closable="false"
           show-icon
           style="margin-bottom: 12px"
-          title="本单已作废"
+          :title="detail.voidReason ? `本单已作废：${detail.voidReason}` : '本单已作废'"
+        />
+        <el-alert
+          v-else-if="detail.voidRejectReason"
+          type="info"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          :title="`最近一次作废申请已驳回：${detail.voidRejectReason}`"
         />
         <ReceiptPrint
           :order="detail"
@@ -117,6 +125,22 @@
       <template #footer>
         <el-button @click="voidDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="voidSubmitting" @click="submitVoidApply">提交申请</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="voidRejectDialogVisible" title="驳回作废申请" width="480">
+      <p style="margin: 0 0 12px; color: #606266">单据 {{ voidRejectTarget?.orderNo }} 将恢复为已生效，请填写驳回理由。</p>
+      <el-input
+        v-model="voidRejectReason"
+        type="textarea"
+        :rows="3"
+        placeholder="请填写驳回理由（必填）"
+        maxlength="200"
+        show-word-limit
+      />
+      <template #footer>
+        <el-button @click="voidRejectDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="voidRejectSubmitting" @click="submitVoidReject">确认驳回</el-button>
       </template>
     </el-dialog>
   </el-card>
@@ -156,6 +180,10 @@ const voidDialogVisible = ref(false);
 const voidTarget = ref<Record<string, any> | null>(null);
 const voidReason = ref('');
 const voidSubmitting = ref(false);
+const voidRejectDialogVisible = ref(false);
+const voidRejectTarget = ref<Record<string, any> | null>(null);
+const voidRejectReason = ref('');
+const voidRejectSubmitting = ref(false);
 
 function statusTagType(status: string) {
   if (status === 'effective') return 'success';
@@ -235,14 +263,42 @@ async function submitVoidApply() {
   }
 }
 
+function openVoidReject(row: Record<string, any>) {
+  voidRejectTarget.value = row;
+  voidRejectReason.value = '';
+  voidRejectDialogVisible.value = true;
+}
+
+async function submitVoidReject() {
+  if (!voidRejectTarget.value?.orderNo) return;
+  if (voidRejectReason.value.trim().length < 2) {
+    ElMessage.warning('请填写驳回理由');
+    return;
+  }
+  voidRejectSubmitting.value = true;
+  try {
+    await http.post(`/charges/${voidRejectTarget.value.orderNo}/void-confirm`, {
+      approve: false,
+      reason: voidRejectReason.value.trim(),
+    });
+    ElMessage.success('已驳回作废申请');
+    voidRejectDialogVisible.value = false;
+    await load();
+  } finally {
+    voidRejectSubmitting.value = false;
+  }
+}
+
 async function confirmVoid(orderNo: string, approve: boolean) {
-  await ElMessageBox.confirm(
-    approve ? '确认作废后将释放计费月段并回滚押金，是否继续？' : '驳回该作废申请，单据恢复为已生效？',
-    approve ? '确认作废' : '驳回申请',
-    { type: approve ? 'warning' : 'info' },
-  );
-  await http.post(`/charges/${orderNo}/void-confirm`, { approve });
-  ElMessage.success(approve ? '已作废' : '已驳回作废申请');
+  if (!approve) {
+    openVoidReject({ orderNo });
+    return;
+  }
+  await ElMessageBox.confirm('确认作废后将释放计费月段并回滚押金，是否继续？', '确认作废', {
+    type: 'warning',
+  });
+  await http.post(`/charges/${orderNo}/void-confirm`, { approve: true });
+  ElMessage.success('已作废');
   await load();
 }
 

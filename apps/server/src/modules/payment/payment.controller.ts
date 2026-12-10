@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString } from 'class-validator';
+import { IsString, MinLength } from 'class-validator';
 import { PermissionCodes } from '@pms/shared';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
 import { TenantContext } from '../../common/tenant/tenant-context';
@@ -9,9 +9,9 @@ import { Audit } from '../../common/interceptors/audit.decorator';
 import { PaymentService } from './payment.service';
 
 class RejectDto {
-  @IsOptional()
   @IsString()
-  reason?: string;
+  @MinLength(2)
+  reason!: string;
 }
 
 @ApiTags('payments')
@@ -63,7 +63,7 @@ export class PaymentController {
   @Audit('PAYMENT_REJECT')
   @Post('payments/records/:id/reject')
   reject(@Param('id') id: string, @Body() dto: RejectDto) {
-    return this.paymentService.reject(Number(id), dto.reason ?? '');
+    return this.paymentService.reject(Number(id), dto.reason);
   }
 }
 

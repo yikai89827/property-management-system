@@ -79,6 +79,22 @@ export class SeedService implements OnModuleInit {
       this.logger.warn(`company.session_idle_minutes migrate skipped: ${String(e)}`);
     }
 
+    // 0.2 驳回理由字段
+    try {
+      const receiptCols: { name: string }[] = await this.dataSource.query(`PRAGMA table_info('receipt_order')`);
+      if (receiptCols.length && !receiptCols.some((c) => c.name === 'void_reject_reason')) {
+        await this.dataSource.query(`ALTER TABLE receipt_order ADD COLUMN void_reject_reason text`);
+        this.logger.log('receipt_order: added void_reject_reason');
+      }
+      const payCols: { name: string }[] = await this.dataSource.query(`PRAGMA table_info('payment_record')`);
+      if (payCols.length && !payCols.some((c) => c.name === 'reject_reason')) {
+        await this.dataSource.query(`ALTER TABLE payment_record ADD COLUMN reject_reason text`);
+        this.logger.log('payment_record: added reject_reason');
+      }
+    } catch (e) {
+      this.logger.warn(`reject_reason migrate skipped: ${String(e)}`);
+    }
+
     // 1. 默认物业公司（强制纠正「桌信」错字 →「卓信」；重复公司不阻塞启动）
     const companyName = (process.env.DEFAULT_COMPANY_NAME ?? '株洲卓信物业管理有限责任公司').replace(
       /桌信/g,

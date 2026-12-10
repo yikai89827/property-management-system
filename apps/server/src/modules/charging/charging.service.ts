@@ -894,6 +894,7 @@ export class ChargingService {
       receivedAmount: receipt.receivedAmount,
       status: receipt.status,
       voidReason: receipt.voidReason ?? null,
+      voidRejectReason: receipt.voidRejectReason ?? null,
       voidRequestedAt: receipt.voidRequestedAt ?? null,
       voidApprovedAt: receipt.voidApprovedAt ?? null,
       payeeName: receipt.payeeName,
@@ -927,8 +928,11 @@ export class ChargingService {
     }
     receipt.status = ReceiptStatus.VOID_PENDING;
     receipt.voidReason = why;
+    receipt.voidRejectReason = undefined;
     receipt.voidRequestedBy = userId;
     receipt.voidRequestedAt = new Date().toISOString();
+    receipt.voidApprovedBy = undefined;
+    receipt.voidApprovedAt = undefined;
     await this.receiptRepo.save(receipt);
 
     const payer = this.safePayerSnapshot(receipt.payerSnapshot);
@@ -948,7 +952,17 @@ export class ChargingService {
   }
 
   /** 财务确认作废：释放月段台账、回滚押金与交房状态 */
-  async confirmVoid(companyId: number, userId: number, orderNo: string, approve: boolean) {
+  async confirmVoid(
+    companyId: number,
+    userId: number,
+    orderNo: string,
+    approve: boolean,
+    rejectReason?: string,
+  ) {
+    const whyReject = String(rejectReason ?? '').trim();
+    if (!approve && whyReject.length < 2) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请填写驳回理由');
+    }
     const result = await this.dataSource.transaction(async (manager) => {
       const receipt = await manager.findOne(ReceiptOrderEntity, { where: { companyId, orderNo } });
       if (!receipt) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不存在');
@@ -956,12 +970,23 @@ export class ChargingService {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '单据不在「作废待确认」状态');
       }
       if (!approve) {
+        const applyReason = receipt.voidReason;
         receipt.status = ReceiptStatus.EFFECTIVE;
+        receipt.voidRejectReason = whyReject;
         receipt.voidReason = undefined;
         receipt.voidRequestedBy = undefined;
         receipt.voidRequestedAt = undefined;
+        receipt.voidApprovedBy = userId;
+        receipt.voidApprovedAt = new Date().toISOString();
         await manager.save(receipt);
-        return { orderNo: receipt.orderNo, status: receipt.status, approved: false as boolean, receipt };
+        return {
+          orderNo: receipt.orderNo,
+          status: receipt.status,
+          approved: false as boolean,
+          receipt,
+          rejectReason: whyReject,
+          applyReason,
+        };
       }
 
       const customer = await manager.findOne(CustomerEntity, {
@@ -1006,14 +1031,23 @@ export class ChargingService {
       receipt.status = ReceiptStatus.VOID;
       receipt.voidApprovedBy = userId;
       receipt.voidApprovedAt = new Date().toISOString();
+      receipt.voidRejectReason = undefined;
       await manager.save(receipt);
-      return { orderNo: receipt.orderNo, status: receipt.status, approved: true as boolean, receipt };
+      return {
+        orderNo: receipt.orderNo,
+        status: receipt.status,
+        approved: true as boolean,
+        receipt,
+        rejectReason: undefined as string | undefined,
+        applyReason: receipt.voidReason,
+      };
     });
 
     const receipt = result.receipt;
     const payer = this.safePayerSnapshot(receipt.payerSnapshot);
     const chargeLabel = CHARGE_TYPE_LABELS[receipt.chargeType as ChargeType] ?? receipt.chargeType;
     const operator = await this.dataSource.getRepository(UserEntity).findOne({ where: { id: userId } });
+    const rejectPart = !result.approved && result.rejectReason ? `，驳回理由：${result.rejectReason}` : '';
     await this.adminInboxService.create({
       companyId,
       projectId: receipt.projectId,
@@ -1021,7 +1055,7 @@ export class ChargingService {
       title: result.approved ? '收款单作废已通过' : '收款单作废已驳回',
       content: `${payer.projectName ?? ''} ${payer.roomNo ?? ''} ${payer.customerName ?? ''} ${chargeLabel}单 ${receipt.orderNo} ${
         result.approved ? '已确认作废' : '作废申请已驳回，单据恢复生效'
-      }（处理人 ${operator?.realName ?? userId}）`,
+      }${rejectPart}（处理人 ${operator?.realName ?? userId}）`,
       linkPath: `/charging/receipts?orderNo=${encodeURIComponent(receipt.orderNo)}`,
       bizRef: `receipt:${receipt.id}`,
     });

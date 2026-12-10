@@ -89,17 +89,11 @@
                 <el-button link type="primary">确认到账</el-button>
               </template>
             </el-popconfirm>
-            <el-popconfirm
-              title="驳回该笔登记？月段将释放，业主可重新发起。"
-              confirm-button-text="驳回"
-              cancel-button-text="取消"
-              @confirm="rejectRecord(row.id)"
-            >
-              <template #reference>
-                <el-button link type="danger">驳回</el-button>
-              </template>
-            </el-popconfirm>
+            <el-button link type="danger" @click="openReject(row)">驳回</el-button>
           </template>
+          <span v-else-if="row.status === 'failed' && row.rejectReason" class="muted" :title="row.rejectReason">
+            理由：{{ row.rejectReason }}
+          </span>
           <span v-else class="muted">—</span>
         </template>
       </el-table-column>
@@ -116,6 +110,24 @@
       @current-change="load"
       @size-change="onPageSizeChange"
     />
+
+    <el-dialog v-model="rejectDialogVisible" title="驳回缴费登记" width="480">
+      <p style="margin: 0 0 12px; color: var(--el-text-color-secondary)">
+        单号 {{ rejectTarget?.orderNo }}，驳回后月段将释放，业主可重新发起。请填写驳回理由。
+      </p>
+      <el-input
+        v-model="rejectReason"
+        type="textarea"
+        :rows="3"
+        placeholder="请填写驳回理由（必填）"
+        maxlength="200"
+        show-word-limit
+      />
+      <template #footer>
+        <el-button @click="rejectDialogVisible = false">取消</el-button>
+        <el-button type="danger" :loading="rejectSubmitting" @click="submitReject">确认驳回</el-button>
+      </template>
+    </el-dialog>
   </el-card>
 </template>
 
@@ -165,11 +177,13 @@ const query = reactive({
 
 function buildParams(extra: Record<string, unknown> = {}) {
   const pid = currentProjectId.value;
+  const orderNo = query.orderNo.trim();
   return {
     status: statusFilter.value,
-    projectId: pid ?? undefined,
+    // 带单号查询时不限当前项目，避免通知跳转查空
+    projectId: orderNo ? undefined : (pid ?? undefined),
     roomNo: query.roomNo || undefined,
-    orderNo: query.orderNo || undefined,
+    orderNo: orderNo || undefined,
     customerName: query.customerName || undefined,
     methodCode: query.methodCode || undefined,
     startTime: dateRange.value?.[0],
@@ -189,6 +203,30 @@ async function load() {
   } finally {
     loading.value = false;
   }
+}
+
+/** 通知深链：按单号定位，自动切换状态页签与当前项目 */
+async function resolveByOrderNo(orderNo: string) {
+  query.orderNo = orderNo;
+  const data = await http.get<never, { list: Record<string, any>[] }>('/payments/records', {
+    params: { orderNo, page: 1, pageSize: 10 },
+  });
+  const hit =
+    (data.list ?? []).find((r) => r.orderNo === orderNo) ??
+    (data.list ?? [])[0];
+  if (!hit) {
+    ElMessage.warning(`未找到单据 ${orderNo}，请确认是否已处理或单号是否正确`);
+    statusFilter.value = 'pending';
+    await load();
+    return;
+  }
+  if (hit.status === 'pending' || hit.status === 'success' || hit.status === 'failed') {
+    statusFilter.value = hit.status;
+  }
+  if (hit.projectId && hit.projectId !== currentProjectId.value) {
+    projectStore.setCurrent(Number(hit.projectId));
+  }
+  await load();
 }
 
 function onPageSizeChange() {
@@ -217,10 +255,34 @@ async function confirmRecord(id: number) {
   await load();
 }
 
-async function rejectRecord(id: number) {
-  await http.post(`/payments/records/${id}/reject`, { reason: '未查询到到账记录' });
-  ElMessage.success('已驳回，月段已释放');
-  await load();
+const rejectDialogVisible = ref(false);
+const rejectTarget = ref<Record<string, any> | null>(null);
+const rejectReason = ref('');
+const rejectSubmitting = ref(false);
+
+function openReject(row: Record<string, any>) {
+  rejectTarget.value = row;
+  rejectReason.value = '';
+  rejectDialogVisible.value = true;
+}
+
+async function submitReject() {
+  if (!rejectTarget.value?.id) return;
+  if (rejectReason.value.trim().length < 2) {
+    ElMessage.warning('请填写驳回理由');
+    return;
+  }
+  rejectSubmitting.value = true;
+  try {
+    await http.post(`/payments/records/${rejectTarget.value.id}/reject`, {
+      reason: rejectReason.value.trim(),
+    });
+    ElMessage.success('已驳回，月段已释放');
+    rejectDialogVisible.value = false;
+    await load();
+  } finally {
+    rejectSubmitting.value = false;
+  }
 }
 
 async function exportExcel() {
@@ -277,8 +339,11 @@ async function exportExcel() {
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.loadOptions();
   const orderNo = typeof route.query.orderNo === 'string' ? route.query.orderNo.trim() : '';
-  if (orderNo) query.orderNo = orderNo;
-  await load();
+  if (orderNo) {
+    await resolveByOrderNo(orderNo);
+  } else {
+    await load();
+  }
 });
 </script>
 
