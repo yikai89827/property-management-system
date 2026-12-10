@@ -118,7 +118,17 @@
             @show="onInboxPopoverShow"
           >
             <template #reference>
-              <span class="bell-wrap" role="button" tabindex="0" title="消息通知" @keydown.enter.prevent="inboxPopoverVisible = !inboxPopoverVisible">
+              <span
+                class="bell-wrap"
+                :class="{
+                  'bell-has-unread': inbox.unreadCount.value > 0,
+                  'bell-alerting': inbox.alerting.value,
+                }"
+                role="button"
+                tabindex="0"
+                title="消息通知"
+                @keydown.enter.prevent="inboxPopoverVisible = !inboxPopoverVisible"
+              >
                 <el-badge :value="inbox.unreadCount.value" :hidden="!inbox.unreadCount.value" :max="99">
                   <el-button class="bell-btn" circle type="primary" plain>
                     <el-icon :size="18"><Bell /></el-icon>
@@ -234,6 +244,7 @@ const inbox = useAdminInbox();
 const inboxPopoverVisible = ref(false);
 
 function onInboxPopoverShow() {
+  inbox.acknowledgeAlert();
   void inbox.poll();
 }
 
@@ -368,8 +379,41 @@ onMounted(() => {
   align-items: center;
   cursor: pointer;
   line-height: 1;
+  border-radius: 50%;
 }
 .bell-btn { color: var(--pms-text-secondary); }
+.bell-has-unread .bell-btn {
+  color: var(--el-color-warning);
+  border-color: var(--el-color-warning-light-5);
+}
+.bell-has-unread {
+  animation: bell-glow 1.8s ease-in-out infinite;
+}
+.bell-alerting {
+  animation: bell-flash 0.7s ease-in-out infinite;
+}
+.bell-alerting .bell-btn {
+  color: var(--el-color-danger);
+  border-color: var(--el-color-danger);
+}
+@keyframes bell-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(230, 162, 60, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(230, 162, 60, 0);
+  }
+}
+@keyframes bell-flash {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(245, 108, 108, 0.55);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 12px 4px rgba(245, 108, 108, 0.45);
+    transform: scale(1.08);
+  }
+}
 .inbox-pop-hd {
   display: flex;
   justify-content: space-between;

@@ -121,6 +121,7 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import * as XLSX from 'xlsx';
 import { PAYMENT_STATUS_LABELS } from '@pms/shared';
@@ -137,6 +138,8 @@ const methodLabels: Record<string, string> = {
   CHEQUE: '支票',
 };
 const statusLabels = PAYMENT_STATUS_LABELS as Record<string, string>;
+
+const route = useRoute();
 
 const { projectStore, currentProjectId, projectName, requireProjectId } = useCurrentProject({
   onChange: () => {
@@ -273,6 +276,8 @@ async function exportExcel() {
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.loadOptions();
+  const orderNo = typeof route.query.orderNo === 'string' ? route.query.orderNo.trim() : '';
+  if (orderNo) query.orderNo = orderNo;
   await load();
 });
 </script>

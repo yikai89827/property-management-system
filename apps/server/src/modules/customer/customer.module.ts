@@ -9,7 +9,7 @@ import {
   ProjectEntity,
   VehiclePlateEntity,
 } from '../../database/entities/org-entities';
-import { ExtKeyRegistryEntity } from '../../database/entities/auth-entities';
+import { ExtKeyRegistryEntity, UserEntity } from '../../database/entities/auth-entities';
 import { PropertyFeeLedgerEntity, ReceiptOrderEntity } from '../../database/entities/charging-entities';
 import { FeeParameterModule } from '../fee-parameter/fee-parameter.module';
 import { CustomerService } from './customer.service';
@@ -27,6 +27,7 @@ import { CustomerController } from './customer.controller';
       OwnershipHistoryEntity,
       DecorateFilingEntity,
       ExtKeyRegistryEntity,
+      UserEntity,
       ReceiptOrderEntity,
       PropertyFeeLedgerEntity,
     ]),

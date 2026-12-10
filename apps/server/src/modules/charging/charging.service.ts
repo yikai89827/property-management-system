@@ -3,6 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import {
+  AdminInboxType,
+  CHARGE_TYPE_LABELS,
   ChargeType,
   DiscountType,
   ErrorCodes,
@@ -34,6 +36,7 @@ import {
 } from '../../database/entities/charging-entities';
 import { FeeCalculationService, FeeCalcResult } from '../fee-calculation/fee-calculation.service';
 import { CustomerService } from '../customer/customer.service';
+import { AdminInboxService } from '../admin-inbox/admin-inbox.service';
 import { SequenceService } from './sequence.service';
 
 export interface ChargeResult {
@@ -64,6 +67,7 @@ export class ChargingService {
     private readonly tenantService: TenantService,
     private readonly customerService: CustomerService,
     private readonly configService: ConfigService,
+    private readonly adminInboxService: AdminInboxService,
   ) {}
 
   private vacantPolicy(): VacantDiscountPolicy {
@@ -926,12 +930,26 @@ export class ChargingService {
     receipt.voidRequestedBy = userId;
     receipt.voidRequestedAt = new Date().toISOString();
     await this.receiptRepo.save(receipt);
+
+    const payer = this.safePayerSnapshot(receipt.payerSnapshot);
+    const chargeLabel = CHARGE_TYPE_LABELS[receipt.chargeType as ChargeType] ?? receipt.chargeType;
+    const applicant = await this.dataSource.getRepository(UserEntity).findOne({ where: { id: userId } });
+    await this.adminInboxService.create({
+      companyId,
+      projectId: receipt.projectId,
+      type: AdminInboxType.RECEIPT_VOID_APPLY,
+      title: '收款单作废待确认',
+      content: `${payer.projectName ?? ''} ${payer.roomNo ?? ''} ${payer.customerName ?? ''} ${chargeLabel}单 ${receipt.orderNo} 申请作废：${why}（申请人 ${applicant?.realName ?? userId}）`,
+      linkPath: `/charging/receipts?orderNo=${encodeURIComponent(receipt.orderNo)}`,
+      bizRef: `receipt:${receipt.id}`,
+    });
+
     return { orderNo: receipt.orderNo, status: receipt.status };
   }
 
   /** 财务确认作废：释放月段台账、回滚押金与交房状态 */
   async confirmVoid(companyId: number, userId: number, orderNo: string, approve: boolean) {
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       const receipt = await manager.findOne(ReceiptOrderEntity, { where: { companyId, orderNo } });
       if (!receipt) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不存在');
       if (receipt.status !== ReceiptStatus.VOID_PENDING) {
@@ -943,7 +961,7 @@ export class ChargingService {
         receipt.voidRequestedBy = undefined;
         receipt.voidRequestedAt = undefined;
         await manager.save(receipt);
-        return { orderNo: receipt.orderNo, status: receipt.status, approved: false };
+        return { orderNo: receipt.orderNo, status: receipt.status, approved: false as boolean, receipt };
       }
 
       const customer = await manager.findOne(CustomerEntity, {
@@ -989,7 +1007,37 @@ export class ChargingService {
       receipt.voidApprovedBy = userId;
       receipt.voidApprovedAt = new Date().toISOString();
       await manager.save(receipt);
-      return { orderNo: receipt.orderNo, status: receipt.status, approved: true };
+      return { orderNo: receipt.orderNo, status: receipt.status, approved: true as boolean, receipt };
     });
+
+    const receipt = result.receipt;
+    const payer = this.safePayerSnapshot(receipt.payerSnapshot);
+    const chargeLabel = CHARGE_TYPE_LABELS[receipt.chargeType as ChargeType] ?? receipt.chargeType;
+    const operator = await this.dataSource.getRepository(UserEntity).findOne({ where: { id: userId } });
+    await this.adminInboxService.create({
+      companyId,
+      projectId: receipt.projectId,
+      type: result.approved ? AdminInboxType.RECEIPT_VOID_APPROVED : AdminInboxType.RECEIPT_VOID_REJECTED,
+      title: result.approved ? '收款单作废已通过' : '收款单作废已驳回',
+      content: `${payer.projectName ?? ''} ${payer.roomNo ?? ''} ${payer.customerName ?? ''} ${chargeLabel}单 ${receipt.orderNo} ${
+        result.approved ? '已确认作废' : '作废申请已驳回，单据恢复生效'
+      }（处理人 ${operator?.realName ?? userId}）`,
+      linkPath: `/charging/receipts?orderNo=${encodeURIComponent(receipt.orderNo)}`,
+      bizRef: `receipt:${receipt.id}`,
+    });
+
+    return { orderNo: result.orderNo, status: result.status, approved: result.approved };
+  }
+
+  private safePayerSnapshot(raw?: string): {
+    projectName?: string;
+    roomNo?: string;
+    customerName?: string;
+  } {
+    try {
+      return JSON.parse(raw || '{}') as { projectName?: string; roomNo?: string; customerName?: string };
+    } catch {
+      return {};
+    }
   }
 }

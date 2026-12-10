@@ -44,6 +44,8 @@ export function useAdminInbox() {
   const latest = ref<InboxItem[]>([]);
   const desktopEnabled = ref(false);
   const connected = ref(false);
+  /** 有新推送时闪烁提示，打开铃铛后清除 */
+  const alerting = ref(false);
   const lastSeenAt = ref<string>(localStorage.getItem('pms_inbox_last_seen') || new Date(0).toISOString());
 
   let abort: AbortController | null = null;
@@ -171,7 +173,10 @@ export function useAdminInbox() {
     if (event === 'inbox') {
       const item = data.item as InboxItem;
       if (typeof data.unreadCount === 'number') unreadCount.value = data.unreadCount;
-      if (item?.id) handleNewItems([item], true);
+      if (item?.id) {
+        handleNewItems([item], true);
+        alerting.value = true;
+      }
       return;
     }
     // heartbeat / connected：忽略
@@ -261,6 +266,10 @@ export function useAdminInbox() {
     await refreshLatest();
   }
 
+  function acknowledgeAlert() {
+    alerting.value = false;
+  }
+
   onMounted(() => start());
   onUnmounted(() => stop());
 
@@ -269,10 +278,12 @@ export function useAdminInbox() {
     latest,
     desktopEnabled,
     connected,
+    alerting,
     canView,
     canUseDesktopNotification: canUseDesktopNotification(),
     poll,
     refreshLatest,
+    acknowledgeAlert,
     requestDesktopPermission,
     start,
     stop,

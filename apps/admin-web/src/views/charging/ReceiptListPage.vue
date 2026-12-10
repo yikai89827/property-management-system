@@ -124,6 +124,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { HOUSE_STATUS_LABELS, normalizeHouseStatus, PermissionCodes, RECEIPT_STATUS_LABELS } from '@pms/shared';
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
@@ -131,6 +132,8 @@ import { http } from '@/api/request';
 import { useAuthStore } from '@/stores/auth';
 import { formatDateTime } from '@/utils/format';
 import ReceiptPreview from './ReceiptPreview.vue';
+
+const route = useRoute();
 
 const ReceiptPrint = ReceiptPreview;
 const auth = useAuthStore();
@@ -243,7 +246,17 @@ async function confirmVoid(orderNo: string, approve: boolean) {
   await load();
 }
 
-onMounted(load);
+onMounted(async () => {
+  await load();
+  const orderNo = typeof route.query.orderNo === 'string' ? route.query.orderNo.trim() : '';
+  if (orderNo) {
+    try {
+      await showDetail(orderNo);
+    } catch {
+      ElMessage.warning(`未找到收款单 ${orderNo}`);
+    }
+  }
+});
 </script>
 
 <style scoped>

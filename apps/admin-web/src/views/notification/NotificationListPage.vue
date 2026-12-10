@@ -153,7 +153,7 @@ async function enableDesktop() {
   const perm = await Notification.requestPermission();
   desktopOn.value = perm === 'granted';
   if (desktopOn.value) {
-    ElMessage.success('桌面通知已开启：有新的业主缴费时将弹出系统通知');
+    ElMessage.success('桌面通知已开启：有新站内信时将弹出系统通知');
     new Notification('物业管理系统', { body: '桌面通知测试成功' });
   } else {
     ElMessage.warning('未获得桌面通知权限，请在浏览器设置中允许');

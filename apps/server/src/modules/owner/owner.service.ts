@@ -494,7 +494,7 @@ export class OwnerService {
           type: AdminInboxType.OWNER_PAYMENT_SUBMIT,
           title: '业主提交缴费待确认',
           content: `${project?.name ?? '项目'} ${customer.roomNo} ${customer.name} 申报物业费 ${input.months} 个月（${startMonth}~${endMonth}），金额 ¥${amountYuan}，单号 ${orderNo}`,
-          linkPath: '/payment-confirm',
+          linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
           bizRef: `receipt:${orderId}`,
         },
         manager,

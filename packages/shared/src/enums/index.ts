@@ -388,12 +388,30 @@ export enum NotificationType {
 export enum AdminInboxType {
   /** 业主端提交缴费待确认 */
   OWNER_PAYMENT_SUBMIT = 'OWNER_PAYMENT_SUBMIT',
+  /** 收款单作废申请待财务确认 */
+  RECEIPT_VOID_APPLY = 'RECEIPT_VOID_APPLY',
+  /** 作废申请已通过 */
+  RECEIPT_VOID_APPROVED = 'RECEIPT_VOID_APPROVED',
+  /** 作废申请已驳回 */
+  RECEIPT_VOID_REJECTED = 'RECEIPT_VOID_REJECTED',
+  /** 房屋转售 */
+  CUSTOMER_RESALE = 'CUSTOMER_RESALE',
+  /** 装修报备 */
+  CUSTOMER_DECORATE = 'CUSTOMER_DECORATE',
+  /** 档案解锁（可改核心字段） */
+  CUSTOMER_PROFILE_UNLOCK = 'CUSTOMER_PROFILE_UNLOCK',
   /** 系统提示 */
   SYSTEM = 'SYSTEM',
 }
 
 export const ADMIN_INBOX_TYPE_LABELS: Record<AdminInboxType, string> = {
   [AdminInboxType.OWNER_PAYMENT_SUBMIT]: '业主缴费待确认',
+  [AdminInboxType.RECEIPT_VOID_APPLY]: '作废待确认',
+  [AdminInboxType.RECEIPT_VOID_APPROVED]: '作废已通过',
+  [AdminInboxType.RECEIPT_VOID_REJECTED]: '作废已驳回',
+  [AdminInboxType.CUSTOMER_RESALE]: '房屋转售',
+  [AdminInboxType.CUSTOMER_DECORATE]: '装修报备',
+  [AdminInboxType.CUSTOMER_PROFILE_UNLOCK]: '档案解锁',
   [AdminInboxType.SYSTEM]: '系统消息',
 };
 

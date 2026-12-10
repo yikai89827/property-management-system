@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import {
+  AdminInboxType,
   ErrorCodes,
   FeeParameterCode,
   HouseStatus,
@@ -29,10 +30,11 @@ import {
   ProjectEntity,
   VehiclePlateEntity,
 } from '../../database/entities/org-entities';
-import { ExtKeyRegistryEntity } from '../../database/entities/auth-entities';
+import { ExtKeyRegistryEntity, UserEntity } from '../../database/entities/auth-entities';
 import { PropertyFeeLedgerEntity, ReceiptOrderEntity } from '../../database/entities/charging-entities';
 import { FeeParameterService } from '../fee-parameter/fee-parameter.service';
 import { FeeCalculationService } from '../fee-calculation/fee-calculation.service';
+import { AdminInboxService } from '../admin-inbox/admin-inbox.service';
 
 const SENSITIVE_FIELDS = new Set(['phone', 'idCard']);
 /** 档案确认后需解锁才能改的核心字段 */
@@ -69,8 +71,10 @@ export class CustomerService {
     @InjectRepository(ReceiptOrderEntity) private readonly receiptRepo: Repository<ReceiptOrderEntity>,
     @InjectRepository(PropertyFeeLedgerEntity) private readonly ledgerRepo: Repository<PropertyFeeLedgerEntity>,
     @InjectRepository(ExtKeyRegistryEntity) private readonly extKeyRepo: Repository<ExtKeyRegistryEntity>,
+    @InjectRepository(UserEntity) private readonly userRepo: Repository<UserEntity>,
     private readonly tenantService: TenantService,
     private readonly feeParameterService: FeeParameterService,
+    private readonly adminInboxService: AdminInboxService,
   ) {}
 
   isProfileLocked(customer: CustomerEntity): boolean {
@@ -743,6 +747,16 @@ export class CustomerService {
       }),
     );
     const project = await this.projectRepo.findOne({ where: { id: customer.projectId } });
+    const operator = await this.userRepo.findOne({ where: { id: userId } });
+    await this.adminInboxService.create({
+      companyId,
+      projectId: customer.projectId,
+      type: AdminInboxType.CUSTOMER_PROFILE_UNLOCK,
+      title: '客户档案已解锁',
+      content: `${project?.name ?? ''} ${customer.roomNo} ${customer.name} 档案已临时解锁，可修改核心字段（操作人 ${operator?.realName ?? userId}）`,
+      linkPath: `/customers/${customer.id}`,
+      bizRef: `customer:${customer.id}`,
+    });
     return this.toView(customer, project?.name);
   }
 
@@ -812,6 +826,16 @@ export class CustomerService {
       }),
     );
     const project = await this.projectRepo.findOne({ where: { id: customer.projectId } });
+    const operator = await this.userRepo.findOne({ where: { id: userId } });
+    await this.adminInboxService.create({
+      companyId,
+      projectId: customer.projectId,
+      type: AdminInboxType.CUSTOMER_RESALE,
+      title: '房屋转售已登记',
+      content: `${project?.name ?? ''} ${customer.roomNo} 业主由「${fromName}」变更为「${person.name}」（操作人 ${operator?.realName ?? userId}）`,
+      linkPath: `/customers/${customer.id}`,
+      bizRef: `customer:${customer.id}`,
+    });
     return this.toView(customer, project?.name);
   }
 
@@ -876,6 +900,21 @@ export class CustomerService {
       );
     }
     await this.customerRepo.save(customer);
+
+    const project = await this.projectRepo.findOne({ where: { id: customer.projectId } });
+    const operator = await this.userRepo.findOne({ where: { id: userId } });
+    await this.adminInboxService.create({
+      companyId,
+      projectId: customer.projectId,
+      type: AdminInboxType.CUSTOMER_DECORATE,
+      title: '装修报备已登记',
+      content: `${project?.name ?? ''} ${customer.roomNo} ${customer.name} 装修报备自 ${input.startDate}${
+        input.endDate ? ` 至 ${input.endDate}` : ''
+      }（操作人 ${operator?.realName ?? userId}）`,
+      linkPath: `/customers/${customer.id}`,
+      bizRef: `customer:${customer.id}:decorate:${filing.id}`,
+    });
+
     return filing;
   }
 
