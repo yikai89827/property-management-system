@@ -6,6 +6,7 @@ import {
   AdminInboxMessageEntity,
   AdminInboxReadEntity,
 } from '../../database/entities/phase2-entities';
+import { AdminInboxHub } from './admin-inbox.hub';
 
 @Injectable()
 export class AdminInboxService {
@@ -15,9 +16,10 @@ export class AdminInboxService {
     private readonly messageRepo: Repository<AdminInboxMessageEntity>,
     @InjectRepository(AdminInboxReadEntity)
     private readonly readRepo: Repository<AdminInboxReadEntity>,
+    private readonly hub: AdminInboxHub,
   ) {}
 
-  /** 事务内或事务外写入站内消息 */
+  /** 事务内或事务外写入站内消息；写入后 SSE 推送（延迟一拍，避开未提交事务） */
   async create(
     input: {
       companyId: number;
@@ -33,7 +35,7 @@ export class AdminInboxService {
     const repo = manager
       ? manager.getRepository(AdminInboxMessageEntity)
       : this.messageRepo;
-    return repo.save(
+    const saved = await repo.save(
       repo.create({
         companyId: input.companyId,
         projectId: input.projectId,
@@ -44,6 +46,22 @@ export class AdminInboxService {
         bizRef: input.bizRef,
       }),
     );
+    setTimeout(() => this.publishSaved(saved), manager ? 50 : 0);
+    return saved;
+  }
+
+  private publishSaved(m: AdminInboxMessageEntity) {
+    this.hub.publish({
+      id: m.id,
+      companyId: m.companyId,
+      projectId: m.projectId ?? null,
+      type: m.type,
+      typeLabel: ADMIN_INBOX_TYPE_LABELS[m.type as AdminInboxType] ?? m.type,
+      title: m.title,
+      content: m.content,
+      linkPath: m.linkPath ?? null,
+      createdAt: m.createdAt,
+    });
   }
 
   async unreadCount(companyId: number, userId: number) {

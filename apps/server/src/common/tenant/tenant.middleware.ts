@@ -19,7 +19,7 @@ export class TenantMiddleware implements NestMiddleware {
   ) {}
 
   async use(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const header = req.headers.authorization;
+    let header = req.headers.authorization;
     // 公开路径（登录/健康检查/文档）无令牌直接放行
     const url = req.originalUrl ?? req.url;
     const publicPrefixes = [
@@ -36,6 +36,14 @@ export class TenantMiddleware implements NestMiddleware {
     const isPublic = publicPrefixes.some(
       (p) => pathOnly === p || pathOnly.startsWith(`${p}/`) || pathOnly.startsWith(p),
     );
+    // EventSource 无法自定义 Header 时，允许 ?access_token=；fetch SSE 仍走 Authorization
+    if (!header?.startsWith('Bearer ')) {
+      const q = (req.query?.access_token ?? req.query?.token) as string | string[] | undefined;
+      const qToken = Array.isArray(q) ? q[0] : q;
+      if (qToken) {
+        header = `Bearer ${qToken}`;
+      }
+    }
     if (!header?.startsWith('Bearer ')) {
       if (isPublic) {
         return next();
@@ -88,9 +96,16 @@ export class TenantMiddleware implements NestMiddleware {
     TenantContext.run(payload, () => next());
   }
 
-  /** 后台心跳不续期 */
+  /** 后台心跳/SSE 长连接不续期 */
   private isIdleHeartbeat(pathOnly: string, req: Request): boolean {
-    if (pathOnly === '/api/v1/admin-inbox/poll' || pathOnly.endsWith('/admin-inbox/poll')) return true;
+    if (
+      pathOnly === '/api/v1/admin-inbox/poll' ||
+      pathOnly.endsWith('/admin-inbox/poll') ||
+      pathOnly === '/api/v1/admin-inbox/stream' ||
+      pathOnly.endsWith('/admin-inbox/stream')
+    ) {
+      return true;
+    }
     const touch = req.headers['x-session-touch'];
     return touch === '0' || touch === 'skip';
   }
