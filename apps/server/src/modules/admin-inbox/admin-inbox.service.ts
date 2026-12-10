@@ -1,12 +1,21 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
-import { ADMIN_INBOX_TYPE_LABELS, AdminInboxType } from '@pms/shared';
+import { ADMIN_INBOX_TYPE_LABELS, AdminInboxType, BuiltInRoles } from '@pms/shared';
 import {
   AdminInboxMessageEntity,
   AdminInboxReadEntity,
 } from '../../database/entities/phase2-entities';
+import { PermissionService } from '../permission/permission.service';
 import { AdminInboxHub } from './admin-inbox.hub';
+
+/** 待财务确认类消息默认受众：公司管理员 + 财务 */
+export const FINANCE_CONFIRM_AUDIENCE_ROLES = [BuiltInRoles.COMPANY_ADMIN, BuiltInRoles.FINANCE];
+
+export type AdminInboxAudience = {
+  roleCodes?: string[];
+  userIds?: number[];
+};
 
 @Injectable()
 export class AdminInboxService {
@@ -17,6 +26,7 @@ export class AdminInboxService {
     @InjectRepository(AdminInboxReadEntity)
     private readonly readRepo: Repository<AdminInboxReadEntity>,
     private readonly hub: AdminInboxHub,
+    private readonly permissionService: PermissionService,
   ) {}
 
   /** 事务内或事务外写入站内消息；写入后 SSE 推送（延迟一拍，避开未提交事务） */
@@ -29,12 +39,16 @@ export class AdminInboxService {
       content: string;
       linkPath?: string;
       bizRef?: string;
+      /** 指定受众；不传则为公司广播 */
+      audience?: AdminInboxAudience;
     },
     manager?: { getRepository: DataSource['manager']['getRepository'] },
   ) {
     const repo = manager
       ? manager.getRepository(AdminInboxMessageEntity)
       : this.messageRepo;
+    const roleCodes = (input.audience?.roleCodes ?? []).filter(Boolean);
+    const userIds = [...new Set((input.audience?.userIds ?? []).filter((id) => Number.isFinite(id) && id > 0))];
     const saved = await repo.save(
       repo.create({
         companyId: input.companyId,
@@ -44,13 +58,72 @@ export class AdminInboxService {
         content: input.content,
         linkPath: input.linkPath,
         bizRef: input.bizRef,
+        audienceRoles: roleCodes.length ? JSON.stringify(roleCodes) : undefined,
+        audienceUserIds: userIds.length ? JSON.stringify(userIds) : undefined,
       }),
     );
     setTimeout(() => this.publishSaved(saved), manager ? 50 : 0);
     return saved;
   }
 
+  private parseAudience(m: AdminInboxMessageEntity): AdminInboxAudience {
+    let roleCodes: string[] = [];
+    let userIds: number[] = [];
+    try {
+      if (m.audienceRoles) roleCodes = JSON.parse(m.audienceRoles) as string[];
+    } catch {
+      roleCodes = [];
+    }
+    try {
+      if (m.audienceUserIds) userIds = JSON.parse(m.audienceUserIds) as number[];
+    } catch {
+      userIds = [];
+    }
+    return {
+      roleCodes: Array.isArray(roleCodes) ? roleCodes.map(String) : [],
+      userIds: Array.isArray(userIds) ? userIds.map(Number).filter((n) => Number.isFinite(n)) : [],
+    };
+  }
+
+  /** 无受众限制 = 公司广播；否则需命中角色或用户 */
+  async matchesAudience(
+    companyId: number,
+    userId: number,
+    audience: AdminInboxAudience = {},
+  ): Promise<boolean> {
+    const roles = audience.roleCodes ?? [];
+    const users = audience.userIds ?? [];
+    if (roles.length === 0 && users.length === 0) return true;
+    if (users.includes(userId)) return true;
+    if (roles.length === 0) return false;
+    const resolved = await this.permissionService.resolveForUser(companyId, userId);
+    return resolved.roles.some((r) => roles.includes(r.code));
+  }
+
+  async isVisibleToUser(m: AdminInboxMessageEntity, userId: number): Promise<boolean> {
+    return this.matchesAudience(m.companyId, userId, this.parseAudience(m));
+  }
+
+  private async filterVisible(
+    messages: AdminInboxMessageEntity[],
+    companyId: number,
+    userId: number,
+  ): Promise<AdminInboxMessageEntity[]> {
+    if (messages.length === 0) return [];
+    const resolved = await this.permissionService.resolveForUser(companyId, userId);
+    const roleCodes = new Set(resolved.roles.map((r) => r.code));
+    return messages.filter((m) => {
+      const audience = this.parseAudience(m);
+      const roles = audience.roleCodes ?? [];
+      const users = audience.userIds ?? [];
+      if (roles.length === 0 && users.length === 0) return true;
+      if (users.includes(userId)) return true;
+      return roles.some((code) => roleCodes.has(code));
+    });
+  }
+
   private publishSaved(m: AdminInboxMessageEntity) {
+    const audience = this.parseAudience(m);
     this.hub.publish({
       id: m.id,
       companyId: m.companyId,
@@ -61,11 +134,17 @@ export class AdminInboxService {
       content: m.content,
       linkPath: m.linkPath ?? null,
       createdAt: m.createdAt,
+      audienceRoles: audience.roleCodes ?? [],
+      audienceUserIds: audience.userIds ?? [],
     });
   }
 
   async unreadCount(companyId: number, userId: number) {
-    const all = await this.messageRepo.find({ where: { companyId } });
+    const all = await this.filterVisible(
+      await this.messageRepo.find({ where: { companyId } }),
+      companyId,
+      userId,
+    );
     if (all.length === 0) return { unreadCount: 0 };
     const reads = await this.readRepo.find({
       where: { companyId, userId, messageId: In(all.map((m) => m.id)) },
@@ -88,8 +167,8 @@ export class AdminInboxService {
       .orderBy('m.createdAt', 'DESC');
     if (query.type) qb.andWhere('m.type = :type', { type: query.type });
 
-    // 先取公司消息，再按用户已读过滤（SQLite 下更稳）
-    const all = await qb.getMany();
+    const allRaw = await qb.getMany();
+    const all = await this.filterVisible(allRaw, companyId, userId);
     if (all.length === 0) {
       return { list: [], total: 0, page, pageSize };
     }
@@ -122,6 +201,7 @@ export class AdminInboxService {
   async markRead(companyId: number, userId: number, messageId: number) {
     const msg = await this.messageRepo.findOne({ where: { id: messageId, companyId } });
     if (!msg) return { ok: false };
+    if (!(await this.isVisibleToUser(msg, userId))) return { ok: false };
     const existed = await this.readRepo.findOne({ where: { messageId, userId } });
     if (existed) return { ok: true, already: true };
     await this.readRepo.save(
@@ -136,7 +216,11 @@ export class AdminInboxService {
   }
 
   async markAllRead(companyId: number, userId: number) {
-    const all = await this.messageRepo.find({ where: { companyId } });
+    const all = await this.filterVisible(
+      await this.messageRepo.find({ where: { companyId } }),
+      companyId,
+      userId,
+    );
     if (all.length === 0) return { count: 0 };
     const reads = await this.readRepo.find({
       where: { companyId, userId, messageId: In(all.map((m) => m.id)) },
@@ -161,11 +245,12 @@ export class AdminInboxService {
   /** 轮询增量：返回指定时间之后的未读消息（用于桌面通知） */
   async since(companyId: number, userId: number, afterIso?: string) {
     const { unreadCount } = await this.unreadCount(companyId, userId);
-    const all = await this.messageRepo.find({
+    const allRaw = await this.messageRepo.find({
       where: { companyId },
       order: { createdAt: 'DESC' },
-      take: 50,
+      take: 80,
     });
+    const all = await this.filterVisible(allRaw, companyId, userId);
     if (all.length === 0) {
       return { unreadCount: 0, items: [] as unknown[] };
     }

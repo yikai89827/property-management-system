@@ -4,6 +4,7 @@ import { DataSource, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import {
   AdminInboxType,
+  BuiltInRoles,
   CHARGE_TYPE_LABELS,
   ChargeType,
   DiscountType,
@@ -36,7 +37,11 @@ import {
 } from '../../database/entities/charging-entities';
 import { FeeCalculationService, FeeCalcResult } from '../fee-calculation/fee-calculation.service';
 import { CustomerService } from '../customer/customer.service';
-import { AdminInboxService } from '../admin-inbox/admin-inbox.service';
+import {
+  AdminInboxService,
+  FINANCE_CONFIRM_AUDIENCE_ROLES,
+} from '../admin-inbox/admin-inbox.service';
+import { PermissionService } from '../permission/permission.service';
 import { SequenceService } from './sequence.service';
 
 export interface ChargeResult {
@@ -47,6 +52,8 @@ export interface ChargeResult {
   receivedAmount: number;
   items: FeeCalcResult[];
   remark: string;
+  /** pending=待财务确认；effective=已直接入账（管理员/财务） */
+  status?: string;
   billingInfo?: Record<string, unknown>;
 }
 
@@ -68,7 +75,16 @@ export class ChargingService {
     private readonly customerService: CustomerService,
     private readonly configService: ConfigService,
     private readonly adminInboxService: AdminInboxService,
+    private readonly permissionService: PermissionService,
   ) {}
+
+  /** 公司管理员 / 财务：收费登记可直接入账；其余角色须财务确认 */
+  private async canDirectPost(companyId: number, userId: number): Promise<boolean> {
+    const resolved = await this.permissionService.resolveForUser(companyId, userId);
+    return resolved.roles.some(
+      (r) => r.code === BuiltInRoles.COMPANY_ADMIN || r.code === BuiltInRoles.FINANCE,
+    );
+  }
 
   private vacantPolicy(): VacantDiscountPolicy {
     return parseVacantDiscountPolicy(this.configService.get<string>('vacantDiscountPolicy'));
@@ -131,6 +147,7 @@ export class ChargingService {
     const userId = this.tenantService.requireUserId();
     const prefix = process.env.RECEIPT_NO_PREFIX ?? 'PM';
     const seqDate = new Date().toISOString().slice(0, 10);
+    const directPost = await this.canDirectPost(companyId, userId);
 
     const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
 
@@ -143,11 +160,12 @@ export class ChargingService {
       const project = await manager.findOne(ProjectEntity, { where: { id: input.projectId, companyId } });
       if (!project) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目不存在');
 
-      // ①a 仅以「是否已有生效/作废待确认的交房收款单」判断，不以房屋状态拦截。
+      // ①a 仅以「是否已有生效/待确认/作废待确认的交房收款单」判断，不以房屋状态拦截。
       // 存量导入常带交房时间并把状态写成「未装修」，但系统里尚未做过交房缴费。
       const existingDelivery = await manager.findOne(ReceiptOrderEntity, {
         where: [
           { companyId, customerId: customer.id, chargeType: ChargeType.DELIVERY, status: ReceiptStatus.EFFECTIVE },
+          { companyId, customerId: customer.id, chargeType: ChargeType.DELIVERY, status: ReceiptStatus.PENDING },
           { companyId, customerId: customer.id, chargeType: ChargeType.DELIVERY, status: ReceiptStatus.VOID_PENDING },
         ],
       });
@@ -155,7 +173,9 @@ export class ChargingService {
         const tip =
           existingDelivery.status === ReceiptStatus.VOID_PENDING
             ? `该房交房缴费单 ${existingDelivery.orderNo} 作废待确认，确认前不可重复交房缴费`
-            : `该房已交房缴费（单据 ${existingDelivery.orderNo}），请勿重复提交`;
+            : existingDelivery.status === ReceiptStatus.PENDING
+              ? `该房交房缴费单 ${existingDelivery.orderNo} 待财务确认，确认前不可重复提交`
+              : `该房已交房缴费（单据 ${existingDelivery.orderNo}），请勿重复提交`;
         throw new BusinessException(ErrorCodes.FEE_ALREADY_PAID, tip);
       }
 
@@ -207,7 +227,7 @@ export class ChargingService {
         throw new BusinessException(ErrorCodes.RECEIVED_NEGATIVE);
       }
 
-      // ③ 发号 + ④ 收款单（effective）+ 明细行（四项逐条 + 快照）
+      // ③ 发号 + ④ 收款单（pending 待财务确认）+ 明细行
       const orderNo = await this.sequenceService.nextOrderNo(
         manager,
         companyId,
@@ -216,12 +236,14 @@ export class ChargingService {
         input.projectId,
       );
       const now = new Date().toISOString();
+      const payeeName = (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员';
       // 实缴区间以欠费月数为准，不等于预览「计费截止月」
       const startMonth = FeeCalculationService.monthOf(customer.feeStartDate);
       const paidEndMonth =
         arrearsMonths > 0
           ? FeeCalculationService.addMonths(startMonth, arrearsMonths - 1)
           : startMonth;
+      const depositItem = items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION);
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
           companyId,
@@ -256,18 +278,23 @@ export class ChargingService {
             houseAreaFen: customer.houseArea,
             unitPriceFen: ctx.unitPrice,
             paymentMethodCode: input.paymentMethodCode,
+            payee: payeeName,
+            submittedAt: now,
+            depositCollected: depositItem?.amount ?? 0,
           }),
-          status: ReceiptStatus.EFFECTIVE,
-          payeeName: (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员',
-          paidAt: now,
+          status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
+          paidAt: directPost ? now : undefined,
+          payeeName,
+          submittedBy: userId,
           remark: RECEIPT_DELIVERY_PROPERTY_REMARK,
         }),
       );
+      const orderId = (receipt as ReceiptOrderEntity).id;
       await manager.save(
         items.map((item) =>
           manager.create(ReceiptOrderItemEntity, {
             companyId,
-            orderId: (receipt as ReceiptOrderEntity).id,
+            orderId,
             feeItemCode: item.feeItemCode,
             calcBasisSnapshot: item.calcBasis,
             parameterSnapshot: JSON.stringify(item.parameterSnapshot),
@@ -276,48 +303,64 @@ export class ChargingService {
         ),
       );
 
-      // ⑤ 物业费月段台账（effective：起始月起 arrearsMonths 个月）
+      // ⑤ 物业费月段台账（直接入账=effective；否则 pending 待财务确认）
       if (arrearsMonths > 0) {
         await manager.save(
           manager.create(PropertyFeeLedgerEntity, {
             companyId,
             customerId: customer.id,
-            receiptOrderId: (receipt as ReceiptOrderEntity).id,
+            receiptOrderId: orderId,
             startMonth,
             endMonth: paidEndMonth,
             months: arrearsMonths,
             unitPriceSnapshot: ctx.unitPrice,
             areaSnapshot: customer.houseArea,
-            status: LedgerStatus.EFFECTIVE,
+            status: directPost ? LedgerStatus.EFFECTIVE : LedgerStatus.PENDING,
           }),
         );
       }
 
-      // ⑥ 支付记录（offline_record，success）
+      // ⑥ 支付记录
       await manager.save(
         manager.create(PaymentRecordEntity, {
           companyId,
-          receiptOrderId: (receipt as ReceiptOrderEntity).id,
+          receiptOrderId: orderId,
           methodCode: input.paymentMethodCode,
           channelType: 'offline_record',
+          channelTradeNo: `STAFF-${orderNo}`,
           amount: received,
-          status: PaymentStatus.SUCCESS,
-          operatorId: userId,
+          status: directPost ? PaymentStatus.SUCCESS : PaymentStatus.PENDING,
           paidAt: now,
+          ...(directPost ? { operatorId: userId } : {}),
         }),
       );
 
-      // ⑦ 交房完成：未交房 → 未装修；装修押金计入余额
-      customer.deliveryDate = now.slice(0, 10);
-      customer.houseStatus = HouseStatus.UNDECORATED;
-      const depositItem = items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION);
-      if (depositItem?.amount) {
-        customer.depositBalanceFen = (customer.depositBalanceFen ?? 0) + depositItem.amount;
+      // ⑦ 管理员/财务直接入账：立即更新房屋与押金；其余角色等财务确认后再改
+      if (directPost) {
+        customer.deliveryDate = now;
+        customer.houseStatus = HouseStatus.UNDECORATED;
+        if (depositItem && depositItem.amount > 0) {
+          customer.depositBalanceFen = (customer.depositBalanceFen ?? 0) + depositItem.amount;
+        }
+        if (depositDeduct > 0) {
+          customer.depositBalanceFen = Math.max(0, (customer.depositBalanceFen ?? 0) - depositDeduct);
+        }
+        await manager.save(customer);
+      } else {
+        await this.adminInboxService.create(
+          {
+            companyId,
+            projectId: input.projectId,
+            type: AdminInboxType.STAFF_CHARGE_SUBMIT,
+            title: '交房缴费待财务确认',
+            content: `${project.name} ${customer.roomNo} ${customer.name} 交房缴费 ¥${(received / 100).toFixed(2)}，单号 ${orderNo}（登记人 ${payeeName}）`,
+            linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
+            bizRef: `receipt:${orderId}`,
+            audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
+          },
+          manager,
+        );
       }
-      if (depositDeduct > 0) {
-        customer.depositBalanceFen = Math.max(0, (customer.depositBalanceFen ?? 0) - depositDeduct);
-      }
-      await manager.save(customer);
 
       return {
         orderNo,
@@ -328,10 +371,10 @@ export class ChargingService {
         items,
         remark: RECEIPT_DELIVERY_PROPERTY_REMARK,
         paidAt: now,
-        payeeName: (receipt as ReceiptOrderEntity).payeeName,
+        payeeName,
+        status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
         payerSnapshot: JSON.parse((receipt as ReceiptOrderEntity).payerSnapshot || '{}'),
       };
-      // ⑧ 审计日志由 @Audit 拦截器在成功后写入
     });
   }
 
@@ -350,6 +393,7 @@ export class ChargingService {
     const userId = this.tenantService.requireUserId();
     const prefix = process.env.RECEIPT_NO_PREFIX ?? 'PM';
     const seqDate = new Date().toISOString().slice(0, 10);
+    const directPost = await this.canDirectPost(companyId, userId);
     const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
 
     return this.dataSource.transaction(async (manager) => {
@@ -420,6 +464,7 @@ export class ChargingService {
         input.projectId,
       );
       const now = new Date().toISOString();
+      const payeeName = (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员';
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
           companyId,
@@ -460,12 +505,13 @@ export class ChargingService {
             depositDeduct,
             receivedAmount: received,
             paymentMethodCode: input.paymentMethodCode,
-            payee: (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员',
-            paidAt: now,
+            payee: payeeName,
+            submittedAt: now,
           }),
-          status: ReceiptStatus.EFFECTIVE,
-          payeeName: (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员',
-          paidAt: now,
+          status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
+          paidAt: directPost ? now : undefined,
+          payeeName,
+          submittedBy: userId,
           remark: RECEIPT_DELIVERY_PROPERTY_REMARK,
         }),
       );
@@ -481,7 +527,7 @@ export class ChargingService {
         }),
       );
 
-      // 月段台账（effective）
+      // 月段台账（直接入账=effective；否则 pending 待财务确认）
       await manager.save(
         manager.create(PropertyFeeLedgerEntity, {
           companyId,
@@ -492,27 +538,41 @@ export class ChargingService {
           months: input.months,
           unitPriceSnapshot: ctx.unitPrice,
           areaSnapshot: customer.houseArea,
-          status: LedgerStatus.EFFECTIVE,
+          status: directPost ? LedgerStatus.EFFECTIVE : LedgerStatus.PENDING,
         }),
       );
 
-      // 支付记录 + 审计（拦截器）
       await manager.save(
         manager.create(PaymentRecordEntity, {
           companyId,
           receiptOrderId: orderId,
           methodCode: input.paymentMethodCode,
           channelType: 'offline_record',
+          channelTradeNo: `STAFF-${orderNo}`,
           amount: received,
-          status: PaymentStatus.SUCCESS,
-          operatorId: userId,
+          status: directPost ? PaymentStatus.SUCCESS : PaymentStatus.PENDING,
           paidAt: now,
+          ...(directPost ? { operatorId: userId } : {}),
         }),
       );
 
-      if (depositDeduct > 0) {
+      if (directPost && depositDeduct > 0) {
         customer.depositBalanceFen = Math.max(0, (customer.depositBalanceFen ?? 0) - depositDeduct);
         await manager.save(customer);
+      } else if (!directPost) {
+        await this.adminInboxService.create(
+          {
+            companyId,
+            projectId: input.projectId,
+            type: AdminInboxType.STAFF_CHARGE_SUBMIT,
+            title: '物业费续费待财务确认',
+            content: `${project.name} ${customer.roomNo} ${customer.name} 续费 ${input.months} 个月（${input.startMonth}~${endMonth}）¥${(received / 100).toFixed(2)}，单号 ${orderNo}（登记人 ${payeeName}）`,
+            linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
+            bizRef: `receipt:${orderId}`,
+            audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
+          },
+          manager,
+        );
       }
 
       return {
@@ -524,15 +584,16 @@ export class ChargingService {
         items: [calcItem],
         remark: RECEIPT_DELIVERY_PROPERTY_REMARK,
         paidAt: now,
-        payeeName: (receipt as ReceiptOrderEntity).payeeName,
+        payeeName,
+        status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
         payerSnapshot: JSON.parse((receipt as ReceiptOrderEntity).payerSnapshot || '{}'),
         billingInfo: {
           feeStartMonth: input.startMonth,
           feeEndMonth: endMonth,
           months: input.months,
           totalBillableMonths,
-          paidMonths: paidMonths + input.months,
-          remainingMonths: Math.max(0, remainingMonths - input.months),
+          paidMonths,
+          remainingMonths,
           houseAreaSnapshot: customer.houseArea,
           unitPriceSnapshot: ctx.unitPrice,
         },
@@ -553,6 +614,7 @@ export class ChargingService {
     const userId = this.tenantService.requireUserId();
     const prefix = process.env.RECEIPT_NO_PREFIX ?? 'PM';
     const seqDate = new Date().toISOString().slice(0, 10);
+    const directPost = await this.canDirectPost(companyId, userId);
     const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
 
     return this.dataSource.transaction(async (manager) => {
@@ -594,6 +656,7 @@ export class ChargingService {
         input.projectId,
       );
       const now = new Date().toISOString();
+      const payeeName = (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员';
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
           companyId,
@@ -624,12 +687,13 @@ export class ChargingService {
             discountAmount,
             receivedAmount: received,
             paymentMethodCode: input.paymentMethodCode,
-            payee: (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员',
-            paidAt: now,
+            payee: payeeName,
+            submittedAt: now,
           }),
-          status: ReceiptStatus.EFFECTIVE,
-          payeeName: (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员',
-          paidAt: now,
+          status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
+          paidAt: directPost ? now : undefined,
+          payeeName,
+          submittedBy: userId,
           remark: RECEIPT_FIXED_REMARK,
         }),
       );
@@ -651,12 +715,29 @@ export class ChargingService {
           receiptOrderId: orderId,
           methodCode: input.paymentMethodCode,
           channelType: 'offline_record',
+          channelTradeNo: `STAFF-${orderNo}`,
           amount: received,
-          status: PaymentStatus.SUCCESS,
-          operatorId: userId,
+          status: directPost ? PaymentStatus.SUCCESS : PaymentStatus.PENDING,
           paidAt: now,
+          ...(directPost ? { operatorId: userId } : {}),
         }),
       );
+
+      if (!directPost) {
+        await this.adminInboxService.create(
+          {
+            companyId,
+            projectId: input.projectId,
+            type: AdminInboxType.STAFF_CHARGE_SUBMIT,
+            title: `${category.name}待财务确认`,
+            content: `${project.name} ${customer.roomNo} ${customer.name} ${category.name} ¥${(received / 100).toFixed(2)}，单号 ${orderNo}（登记人 ${payeeName}）`,
+            linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
+            bizRef: `receipt:${orderId}`,
+            audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
+          },
+          manager,
+        );
+      }
 
       return {
         orderNo,
@@ -674,7 +755,8 @@ export class ChargingService {
         ],
         remark: RECEIPT_FIXED_REMARK,
         paidAt: now,
-        payeeName: (receipt as ReceiptOrderEntity).payeeName,
+        payeeName,
+        status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
         payerSnapshot: JSON.parse((receipt as ReceiptOrderEntity).payerSnapshot || '{}'),
       };
     });
@@ -946,6 +1028,7 @@ export class ChargingService {
       content: `${payer.projectName ?? ''} ${payer.roomNo ?? ''} ${payer.customerName ?? ''} ${chargeLabel}单 ${receipt.orderNo} 申请作废：${why}（申请人 ${applicant?.realName ?? userId}）`,
       linkPath: `/charging/receipts?orderNo=${encodeURIComponent(receipt.orderNo)}`,
       bizRef: `receipt:${receipt.id}`,
+      audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
     });
 
     return { orderNo: receipt.orderNo, status: receipt.status };
@@ -969,6 +1052,7 @@ export class ChargingService {
       if (receipt.status !== ReceiptStatus.VOID_PENDING) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '单据不在「作废待确认」状态');
       }
+      const applicantId = receipt.voidRequestedBy;
       if (!approve) {
         const applyReason = receipt.voidReason;
         receipt.status = ReceiptStatus.EFFECTIVE;
@@ -986,6 +1070,7 @@ export class ChargingService {
           receipt,
           rejectReason: whyReject,
           applyReason,
+          applicantId,
         };
       }
 
@@ -1040,6 +1125,7 @@ export class ChargingService {
         receipt,
         rejectReason: undefined as string | undefined,
         applyReason: receipt.voidReason,
+        applicantId,
       };
     });
 
@@ -1048,6 +1134,7 @@ export class ChargingService {
     const chargeLabel = CHARGE_TYPE_LABELS[receipt.chargeType as ChargeType] ?? receipt.chargeType;
     const operator = await this.dataSource.getRepository(UserEntity).findOne({ where: { id: userId } });
     const rejectPart = !result.approved && result.rejectReason ? `，驳回理由：${result.rejectReason}` : '';
+    const applicantIds = result.applicantId ? [result.applicantId] : [];
     await this.adminInboxService.create({
       companyId,
       projectId: receipt.projectId,
@@ -1058,6 +1145,10 @@ export class ChargingService {
       }${rejectPart}（处理人 ${operator?.realName ?? userId}）`,
       linkPath: `/charging/receipts?orderNo=${encodeURIComponent(receipt.orderNo)}`,
       bizRef: `receipt:${receipt.id}`,
+      // 驳回：优先通知申请人；通过：申请人 + 财务均可看到
+      audience: applicantIds.length
+        ? { userIds: applicantIds, roleCodes: result.approved ? FINANCE_CONFIRM_AUDIENCE_ROLES : undefined }
+        : { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
     });
 
     return { orderNo: result.orderNo, status: result.status, approved: result.approved };

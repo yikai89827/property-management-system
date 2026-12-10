@@ -53,13 +53,23 @@ export class AdminInboxController {
 
     const push$ = this.hub.subscribe(companyId).pipe(
       switchMap((item) =>
-        from(this.inboxService.unreadCount(companyId, userId)).pipe(
-          map(
-            ({ unreadCount }): MessageEvent => ({
-              type: 'inbox',
-              data: { item, unreadCount },
-            }),
-          ),
+        from(
+          this.inboxService.matchesAudience(companyId, userId, {
+            roleCodes: item.audienceRoles,
+            userIds: item.audienceUserIds,
+          }),
+        ).pipe(
+          switchMap((visible) => {
+            if (!visible) return from([] as MessageEvent[]);
+            return from(this.inboxService.unreadCount(companyId, userId)).pipe(
+              map(
+                ({ unreadCount }): MessageEvent => ({
+                  type: 'inbox',
+                  data: { item, unreadCount },
+                }),
+              ),
+            );
+          }),
         ),
       ),
     );

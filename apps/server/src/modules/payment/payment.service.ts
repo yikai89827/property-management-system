@@ -1,14 +1,30 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
-import { ChannelType, ErrorCodes, LedgerStatus, NotificationType, PaymentStatus, ReceiptStatus } from '@pms/shared';
+import {
+  AdminInboxType,
+  ChannelType,
+  ChargeType,
+  CHARGE_TYPE_LABELS,
+  ErrorCodes,
+  FeeItemCode,
+  HouseStatus,
+  LedgerStatus,
+  NotificationType,
+  PaymentStatus,
+  ReceiptStatus,
+} from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { TenantService } from '../../common/tenant/tenant.service';
 import { NotificationService } from '../notification/notification.service';
+import { AdminInboxService } from '../admin-inbox/admin-inbox.service';
+import { UserEntity } from '../../database/entities/auth-entities';
+import { CustomerEntity } from '../../database/entities/org-entities';
 import {
   PaymentRecordEntity,
   PropertyFeeLedgerEntity,
   ReceiptOrderEntity,
+  ReceiptOrderItemEntity,
 } from '../../database/entities/charging-entities';
 
 /**
@@ -71,6 +87,7 @@ export class PaymentService {
     @InjectRepository(PropertyFeeLedgerEntity) private readonly ledgerRepo: Repository<PropertyFeeLedgerEntity>,
     private readonly tenantService: TenantService,
     private readonly notificationService: NotificationService,
+    private readonly adminInboxService: AdminInboxService,
   ) {}
 
   /** 收款记录列表（支持状态 / 项目 / 房号 / 单号 / 业主 / 方式 / 时间筛选） */
@@ -199,8 +216,31 @@ export class PaymentService {
         .where('receiptOrderId = :orderId AND status = :pending', { orderId: order.id, pending: LedgerStatus.PENDING })
         .execute();
 
+      // 延迟副作用：交房状态、押金收取/抵扣（登记时非管理员/财务走待确认）
+      const customer = await manager.findOne(CustomerEntity, {
+        where: { id: order.customerId, companyId },
+      });
+      if (customer) {
+        const items = await manager.find(ReceiptOrderItemEntity, { where: { orderId: order.id } });
+        const depositCollected =
+          items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION)?.amount ?? 0;
+        if (order.chargeType === ChargeType.DELIVERY) {
+          customer.deliveryDate = now;
+          customer.houseStatus = HouseStatus.UNDECORATED;
+        }
+        if (depositCollected > 0) {
+          customer.depositBalanceFen = (customer.depositBalanceFen ?? 0) + depositCollected;
+        }
+        if ((order.depositDeduct ?? 0) > 0) {
+          customer.depositBalanceFen = Math.max(
+            0,
+            (customer.depositBalanceFen ?? 0) - order.depositDeduct,
+          );
+        }
+        await manager.save(customer);
+      }
+
       // 电子收据即收款单本体（同编号同金额），触发缴费结果通知
-      const snapshot = JSON.parse(order.payerSnapshot || '{}');
       await this.notificationService.push(
         manager,
         companyId,
@@ -210,12 +250,11 @@ export class PaymentService {
         `您的缴费单 ${order.orderNo}（${(order.receivedAmount / 100).toFixed(2)} 元）已确认到账，电子收据可查。`,
         order.orderNo,
       );
-      void snapshot;
       return { orderNo: order.orderNo };
     });
   }
 
-  /** 驳回（单事务）：单据转 void 冲销、月段释放、通知业主 */
+  /** 驳回（单事务）：单据转 void 冲销、月段释放、通知业主；管理端登记则站内信通知提交人 */
   async reject(recordId: number, reason: string): Promise<void> {
     const why = String(reason ?? '').trim();
     if (why.length < 2) {
@@ -223,7 +262,7 @@ export class PaymentService {
     }
     const companyId = this.tenantService.requireCompanyId();
     const userId = this.tenantService.requireUserId();
-    await this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       const record = await manager.findOne(PaymentRecordEntity, { where: { id: recordId, companyId } });
       if (!record) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款记录不存在');
       const order = await manager.findOne(ReceiptOrderEntity, { where: { id: record.receiptOrderId, companyId } });
@@ -257,7 +296,35 @@ export class PaymentService {
         `您的缴费登记 ${order.orderNo} 未通过确认：${why}，月段已释放，可重新发起缴费。`,
         order.orderNo,
       );
+
+      return {
+        order,
+        submitterId: order.submittedBy,
+      };
     });
+
+    // 管理端收费登记被驳回：站内信通知提交人（登记人）
+    if (result.submitterId) {
+      const operator = await this.dataSource.getRepository(UserEntity).findOne({ where: { id: userId } });
+      let payer: { projectName?: string; roomNo?: string; customerName?: string } = {};
+      try {
+        payer = JSON.parse(result.order.payerSnapshot || '{}');
+      } catch {
+        payer = {};
+      }
+      const chargeLabel =
+        CHARGE_TYPE_LABELS[result.order.chargeType as ChargeType] ?? result.order.chargeType;
+      await this.adminInboxService.create({
+        companyId,
+        projectId: result.order.projectId,
+        type: AdminInboxType.STAFF_CHARGE_REJECTED,
+        title: '收费登记已被驳回',
+        content: `${payer.projectName ?? ''} ${payer.roomNo ?? ''} ${payer.customerName ?? ''} ${chargeLabel}单 ${result.order.orderNo} 未通过确认：${why}（处理人 ${operator?.realName ?? userId}）`,
+        linkPath: `/charging/receipts?orderNo=${encodeURIComponent(result.order.orderNo)}`,
+        bizRef: `receipt:${result.order.id}`,
+        audience: { userIds: [result.submitterId] },
+      });
+    }
   }
 
   /** 支付渠道回调（一期统一返回"渠道未启用"占位；二期注册 Provider 后自动路由） */

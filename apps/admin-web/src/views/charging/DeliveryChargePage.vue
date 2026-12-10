@@ -188,7 +188,11 @@ async function submit() {
       paymentMethodName: methods.value.find((m) => m.code === form.paymentMethodCode)?.name,
     };
     receiptVisible.value = true;
-    ElMessage.success(`缴费成功，单据编号 ${data.orderNo}`);
+    ElMessage.success(
+      data.status === 'pending'
+        ? `已提交，待财务确认入账，单据编号 ${data.orderNo}`
+        : `缴费成功，单据编号 ${data.orderNo}`,
+    );
     previewData.value = null;
     roomNo.value = '';
     feeEndMonth.value = '';

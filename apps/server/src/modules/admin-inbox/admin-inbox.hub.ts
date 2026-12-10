@@ -11,6 +11,9 @@ export type AdminInboxPushPayload = {
   createdAt: string;
   companyId: number;
   projectId?: number | null;
+  /** 空数组表示公司广播 */
+  audienceRoles?: string[];
+  audienceUserIds?: number[];
 };
 
 /**

@@ -373,7 +373,11 @@ async function submit() {
       paidAt: snap.paidAt ?? data.paidAt,
     };
     receiptVisible.value = true;
-    ElMessage.success(`续费成功，单据编号 ${data.orderNo}`);
+    ElMessage.success(
+      data.status === 'pending'
+        ? `已提交，待财务确认入账，单据编号 ${data.orderNo}`
+        : `续费成功，单据编号 ${data.orderNo}`,
+    );
     billingInfo.value = null;
     customerInfo.value = null;
     roomNo.value = '';

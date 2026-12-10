@@ -49,18 +49,18 @@
       </el-form-item>
     </el-form>
 
-    <el-table :data="list" v-loading="loading" border>
-      <el-table-column prop="id" label="记录号" width="80" sortable />
-      <el-table-column prop="orderNo" label="单据编号" min-width="170" sortable />
+    <el-table :data="list" v-loading="loading" border class="payment-table">
+      <el-table-column prop="id" label="记录号" width="96" sortable class-name="col-nowrap" />
+      <el-table-column prop="orderNo" label="单据编号" width="168" show-overflow-tooltip sortable />
       <el-table-column prop="customerName" label="业主" width="90" sortable />
       <el-table-column prop="roomNo" label="房号" width="90" sortable />
-      <el-table-column prop="amount" label="金额（元）" width="110" align="right" sortable>
+      <el-table-column prop="amount" label="金额（元）" width="128" align="right" sortable class-name="col-nowrap">
         <template #default="{ row }">{{ (row.amount / 100).toFixed(2) }}</template>
       </el-table-column>
       <el-table-column prop="methodCode" label="申报方式" width="110" sortable>
         <template #default="{ row }">{{ methodLabels[row.methodCode] ?? row.methodCode }}</template>
       </el-table-column>
-      <el-table-column prop="channelTradeNo" label="申报流水号" min-width="140" show-overflow-tooltip>
+      <el-table-column prop="channelTradeNo" label="申报流水号" min-width="120" show-overflow-tooltip>
         <template #default="{ row }">{{ row.channelTradeNo || '—' }}</template>
       </el-table-column>
       <el-table-column prop="paidAt" label="收款时间" width="170" sortable>
@@ -76,7 +76,13 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="180" fixed="right">
+      <el-table-column label="备注" min-width="160" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.status === 'failed' && row.rejectReason">驳回：{{ row.rejectReason }}</span>
+          <span v-else class="muted">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="160" fixed="right">
         <template #default="{ row }">
           <template v-if="row.status === 'pending'">
             <el-popconfirm
@@ -91,9 +97,6 @@
             </el-popconfirm>
             <el-button link type="danger" @click="openReject(row)">驳回</el-button>
           </template>
-          <span v-else-if="row.status === 'failed' && row.rejectReason" class="muted" :title="row.rejectReason">
-            理由：{{ row.rejectReason }}
-          </span>
           <span v-else class="muted">—</span>
         </template>
       </el-table-column>
@@ -308,6 +311,7 @@ async function exportExcel() {
       '收款时间',
       '收款人',
       '状态',
+      '备注',
     ];
     const rows = data.list.map((row) => [
       row.id,
@@ -321,6 +325,7 @@ async function exportExcel() {
       formatDateTime(row.paidAt),
       row.payeeName ?? '',
       statusLabels[row.status] ?? row.status ?? '',
+      row.status === 'failed' && row.rejectReason ? `驳回：${row.rejectReason}` : '',
     ]);
     const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
     sheet['!cols'] = headers.map((h) => ({ wch: Math.max(12, h.length + 4) }));
@@ -357,4 +362,7 @@ onMounted(async () => {
 .toolbar { margin-bottom: 12px; }
 .query-form { margin-bottom: 4px; }
 .muted { color: var(--el-text-color-placeholder); }
+.payment-table :deep(.col-nowrap .cell) {
+  white-space: nowrap;
+}
 </style>

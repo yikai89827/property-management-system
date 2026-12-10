@@ -294,6 +294,17 @@ export class AdminInboxMessageEntity {
   @Column({ name: 'biz_ref', nullable: true })
   bizRef?: string;
 
+  /**
+   * 受众角色 JSON，如 ["finance","company_admin"]；
+   * 与 audienceUserIds 皆空时为公司广播。
+   */
+  @Column({ name: 'audience_roles', type: 'text', nullable: true })
+  audienceRoles?: string;
+
+  /** 受众用户 ID JSON，如 [12,34]；用于驳回通知提交人等 */
+  @Column({ name: 'audience_user_ids', type: 'text', nullable: true })
+  audienceUserIds?: string;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: string;
 }

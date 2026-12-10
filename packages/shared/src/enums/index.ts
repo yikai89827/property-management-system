@@ -388,6 +388,10 @@ export enum NotificationType {
 export enum AdminInboxType {
   /** 业主端提交缴费待确认 */
   OWNER_PAYMENT_SUBMIT = 'OWNER_PAYMENT_SUBMIT',
+  /** 管理端收费登记待财务确认 */
+  STAFF_CHARGE_SUBMIT = 'STAFF_CHARGE_SUBMIT',
+  /** 收费登记被财务驳回（通知提交人） */
+  STAFF_CHARGE_REJECTED = 'STAFF_CHARGE_REJECTED',
   /** 收款单作废申请待财务确认 */
   RECEIPT_VOID_APPLY = 'RECEIPT_VOID_APPLY',
   /** 作废申请已通过 */
@@ -406,6 +410,8 @@ export enum AdminInboxType {
 
 export const ADMIN_INBOX_TYPE_LABELS: Record<AdminInboxType, string> = {
   [AdminInboxType.OWNER_PAYMENT_SUBMIT]: '业主缴费待确认',
+  [AdminInboxType.STAFF_CHARGE_SUBMIT]: '收费登记待确认',
+  [AdminInboxType.STAFF_CHARGE_REJECTED]: '收费登记已驳回',
   [AdminInboxType.RECEIPT_VOID_APPLY]: '作废待确认',
   [AdminInboxType.RECEIPT_VOID_APPROVED]: '作废已通过',
   [AdminInboxType.RECEIPT_VOID_REJECTED]: '作废已驳回',

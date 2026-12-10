@@ -78,6 +78,10 @@ export class ReceiptOrderEntity {
   @Column({ name: 'payee_name' })
   payeeName!: string;
 
+  /** 登记提交人（管理端收费员/管理员）；驳回站内信定向用 */
+  @Column({ name: 'submitted_by', type: 'integer', nullable: true })
+  submittedBy?: number;
+
   @Column({ name: 'paid_at', nullable: true })
   paidAt?: string;
 

@@ -27,7 +27,10 @@ import {
 import { FeeCalculationService } from '../fee-calculation/fee-calculation.service';
 import { SequenceService } from '../charging/sequence.service';
 import { AuthService } from '../auth/auth.service';
-import { AdminInboxService } from '../admin-inbox/admin-inbox.service';
+import {
+  AdminInboxService,
+  FINANCE_CONFIRM_AUDIENCE_ROLES,
+} from '../admin-inbox/admin-inbox.service';
 import { isValidIdCard, isValidPhone } from '../../common/crypto/crypto.service';
 
 const MAX_FAIL_COUNT = 5;
@@ -496,6 +499,7 @@ export class OwnerService {
           content: `${project?.name ?? '项目'} ${customer.roomNo} ${customer.name} 申报物业费 ${input.months} 个月（${startMonth}~${endMonth}），金额 ¥${amountYuan}，单号 ${orderNo}`,
           linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
           bizRef: `receipt:${orderId}`,
+          audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
         },
         manager,
       );

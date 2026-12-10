@@ -263,7 +263,11 @@ async function submit() {
       feeCategoryName: categoryName.value,
     };
     receiptVisible.value = true;
-    ElMessage.success(`缴费成功，单据编号 ${data.orderNo}`);
+    ElMessage.success(
+      data.status === 'pending'
+        ? `已提交，待财务确认入账，单据编号 ${data.orderNo}`
+        : `缴费成功，单据编号 ${data.orderNo}`,
+    );
     roomNo.value = '';
     amountYuan.value = 100;
     discountYuan.value = 0;
