@@ -1,23 +1,38 @@
 <template>
   <div>
-    <van-nav-bar title="电子收据" left-arrow @click-left="$router.back()" />
+    <van-nav-bar title="缴费单据详情" left-arrow @click-left="$router.back()" />
     <div v-if="detail" class="receipt">
-      <h2 class="title">收款单（电子收据）</h2>
+      <h2 class="title">{{ detail.status === 'void' ? '缴费登记（已驳回）' : '收款单（电子收据）' }}</h2>
+      <van-notice-bar
+        v-if="detail.status === 'void' && detail.rejectReason"
+        color="#ee0a24"
+        background="#fff1f0"
+        wrapable
+        :scrollable="false"
+        :text="`驳回理由：${detail.rejectReason}`"
+      />
       <van-cell-group inset>
         <van-cell title="单据编号" :value="detail.orderNo" />
         <van-cell title="项目名称" :value="detail.projectName" />
         <van-cell title="缴费类型" :value="typeLabels[detail.chargeType] ?? detail.chargeType" />
         <van-cell title="应交金额" :value="`${Math.round(detail.receivableAmount / 100)} 元`" />
-        <van-cell title="优惠金额" :value="`${Math.round(detail.discountAmount / 100)} 元`" />
-        <van-cell title="押金抵扣" :value="`${Math.round(detail.depositDeduct / 100)} 元`" />
+        <van-cell title="优惠金额" :value="`${Math.round((detail.discountAmount ?? 0) / 100)} 元`" />
+        <van-cell title="押金抵扣" :value="`${Math.round((detail.depositDeduct ?? 0) / 100)} 元`" />
         <van-cell title="实收金额" :value="`${Math.round(detail.receivedAmount / 100)} 元`" value-class="strong" />
-        <van-cell title="状态" :value="statusLabels[detail.status] ?? detail.status" />
+        <van-cell title="状态" :value="statusLabels[detail.status] ?? detail.status" :value-class="detail.status === 'void' ? 'strong' : ''" />
+        <van-cell
+          v-if="detail.rejectReason"
+          title="驳回理由"
+          :value="detail.rejectReason"
+          value-class="strong"
+        />
         <van-cell title="收款日期" :value="detail.paidAt?.slice(0, 19).replace('T', ' ') ?? '—'" />
+        <van-cell title="提交日期" :value="detail.createdAt?.slice(0, 19).replace('T', ' ') ?? '—'" />
       </van-cell-group>
-      <div v-for="(i, k) in detail.items" :key="k" class="item">
+      <div v-for="(i, k) in detail.items || []" :key="k" class="item">
         <p class="basis">{{ i.calcBasis }}</p>
       </div>
-      <p class="remark">{{ detail.remark }}</p>
+      <p v-if="detail.remark" class="remark">{{ detail.remark }}</p>
     </div>
   </div>
 </template>
@@ -30,7 +45,12 @@ import { http } from '@/api/request';
 const route = useRoute();
 const detail = ref<Record<string, any> | null>(null);
 const typeLabels: Record<string, string> = { DELIVERY: '交房缴费', PROPERTY: '物业费', OTHER: '其他缴费' };
-const statusLabels: Record<string, string> = { effective: '已生效', pending: '确认中', void: '已驳回' };
+const statusLabels: Record<string, string> = {
+  effective: '已生效',
+  pending: '确认中',
+  void: '已驳回',
+  void_pending: '作废待确认',
+};
 
 onMounted(async () => {
   detail.value = await http.get<never, Record<string, any>>(`/owner/receipts/${route.params.orderNo}`);

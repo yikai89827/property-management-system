@@ -99,6 +99,7 @@ import { http } from '@/api/request';
 
 const PROJECT_KEY = 'pms_owner_project_id';
 const PROJECT_NAME_KEY = 'pms_owner_project_name';
+const PHONE_KEY = 'pms_owner_phone';
 
 interface ProjectBrief {
   id: number;
@@ -291,6 +292,7 @@ async function handleVerify(customerId?: number) {
       showToast('验证失败，请稍后重试');
       return;
     }
+    if (phone) localStorage.setItem(PHONE_KEY, phone);
     localStorage.setItem('pms_owner_token', data.ownerToken);
     localStorage.setItem('pms_owner_brief', JSON.stringify(data.customerBrief ?? {}));
     if (data.allProperties) {
@@ -320,6 +322,10 @@ function selectProperty(customerId: number) {
 }
 
 onMounted(async () => {
+  const savedPhone = localStorage.getItem(PHONE_KEY)?.trim() ?? '';
+  if (/^1[3-9]\d{9}$/.test(savedPhone)) {
+    form.phone = savedPhone;
+  }
   await loadProjectOptions();
   const id = readProjectIdFromUrl();
   if (id) {

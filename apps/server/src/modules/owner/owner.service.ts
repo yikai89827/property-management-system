@@ -325,6 +325,15 @@ export class OwnerService {
     const pendingMonths = ledgers
       .filter((l) => l.status === LedgerStatus.PENDING)
       .reduce((s, l) => s + l.months, 0);
+
+    // 近期缴费登记（含待确认/已驳回），欠费页直接可见
+    const recentOrders = await this.receiptRepo.find({
+      where: { companyId, customerId },
+      order: { createdAt: 'DESC' },
+      take: 8,
+    });
+    const recentReceipts = await this.attachPaymentMeta(companyId, recentOrders, project?.name ?? '');
+
     return {
       customerId: customer.id,
       customerName: customer.name,
@@ -343,6 +352,8 @@ export class OwnerService {
       unitPrice: ctx.unitPrice,
       pendingMonths,
       hasPendingCharge: pendingMonths > 0,
+      recentReceipts,
+      latestRejected: recentReceipts.find((r) => r.status === ReceiptStatus.VOID && r.rejectReason) ?? null,
       paidLedgers: ledgers
         .filter((l) => l.status === LedgerStatus.EFFECTIVE || l.status === LedgerStatus.PENDING)
         .map((l) => ({ startMonth: l.startMonth, endMonth: l.endMonth, months: l.months, status: l.status })),
@@ -533,7 +544,46 @@ export class OwnerService {
     });
   }
 
-  /** 我的电子收据列表（全部历史收据分页） */
+  /** 附带支付驳回理由等展示字段 */
+  private async attachPaymentMeta(
+    companyId: number,
+    orders: ReceiptOrderEntity[],
+    fallbackProjectName = '',
+  ) {
+    if (!orders.length) return [];
+    const payments = await this.paymentRepo.find({
+      where: { companyId, receiptOrderId: In(orders.map((o) => o.id)) },
+      order: { id: 'DESC' },
+    });
+    const payByOrder = new Map<number, PaymentRecordEntity>();
+    for (const p of payments) {
+      if (!payByOrder.has(p.receiptOrderId)) payByOrder.set(p.receiptOrderId, p);
+    }
+    return orders.map((r) => {
+      const snapshot = JSON.parse(r.snapshotJson || '{}') as { projectName?: string };
+      const pay = payByOrder.get(r.id);
+      const rejectReason =
+        (pay?.rejectReason || '').trim() ||
+        (r.voidReason || '').trim() ||
+        null;
+      return {
+        orderNo: r.orderNo,
+        projectName: snapshot.projectName ?? fallbackProjectName,
+        chargeType: r.chargeType,
+        receivableAmount: r.receivableAmount,
+        discountAmount: r.discountAmount,
+        depositDeduct: r.depositDeduct,
+        receivedAmount: r.receivedAmount,
+        paidAt: r.paidAt,
+        createdAt: r.createdAt,
+        status: r.status,
+        paymentStatus: pay?.status ?? null,
+        rejectReason,
+      };
+    });
+  }
+
+  /** 我的电子收据列表（含待确认/已驳回/已生效，全部分页） */
   async receipts(customerId: number, page = 1, pageSize = 20) {
     const companyId = this.tenantService.requireCompanyId();
     const qb = this.receiptRepo
@@ -547,43 +597,22 @@ export class OwnerService {
     const customer = await this.customerRepo.findOne({ where: { id: customerId } });
     const project = customer ? await this.projectRepo.findOne({ where: { id: customer.projectId } }) : null;
     return {
-      list: list.map((r) => {
-        const snapshot = JSON.parse(r.snapshotJson || '{}');
-        return {
-          orderNo: r.orderNo,
-          projectName: snapshot.projectName ?? project?.name ?? '',
-          chargeType: r.chargeType,
-          receivableAmount: r.receivableAmount,
-          discountAmount: r.discountAmount,
-          depositDeduct: r.depositDeduct,
-          receivedAmount: r.receivedAmount,
-          paidAt: r.paidAt,
-          status: r.status,
-        };
-      }),
+      list: await this.attachPaymentMeta(companyId, list, project?.name ?? ''),
       total,
       page,
       pageSize,
     };
   }
 
-  /** 电子收据详情（与收款单同编号同金额） */
+  /** 电子收据详情（与收款单同编号同金额；驳回单展示驳回理由） */
   async receiptDetail(customerId: number, orderNo: string) {
     const companyId = this.tenantService.requireCompanyId();
     const receipt = await this.receiptRepo.findOne({ where: { companyId, orderNo, customerId } });
     if (!receipt) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收据不存在');
     const items = await this.dataSource.getRepository(ReceiptOrderItemEntity).find({ where: { orderId: receipt.id } });
-    const snapshot = JSON.parse(receipt.snapshotJson || '{}');
+    const [brief] = await this.attachPaymentMeta(companyId, [receipt]);
     return {
-      orderNo: receipt.orderNo,
-      projectName: snapshot.projectName ?? '',
-      chargeType: receipt.chargeType,
-      receivableAmount: receipt.receivableAmount,
-      discountAmount: receipt.discountAmount,
-      depositDeduct: receipt.depositDeduct,
-      receivedAmount: receipt.receivedAmount,
-      paidAt: receipt.paidAt,
-      status: receipt.status,
+      ...brief,
       items: items.map((i) => ({ feeItemCode: i.feeItemCode, amount: i.amount, calcBasis: i.calcBasisSnapshot })),
       remark: receipt.remark,
     };

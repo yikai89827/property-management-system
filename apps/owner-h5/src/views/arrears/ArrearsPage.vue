@@ -8,6 +8,16 @@
       </van-empty>
     </div>
     <div v-else-if="arrears" class="content">
+      <van-notice-bar
+        v-if="arrears.latestRejected?.rejectReason"
+        color="#ee0a24"
+        background="#fff1f0"
+        wrapable
+        :scrollable="false"
+        :text="`缴费单 ${arrears.latestRejected.orderNo} 已驳回：${arrears.latestRejected.rejectReason}`"
+        @click="$router.push(`/receipts/${arrears.latestRejected.orderNo}`)"
+      />
+
       <van-cell-group inset class="identity">
         <van-cell title="小区" :value="arrears.projectName || '—'" />
         <van-cell title="房号" :value="arrears.roomNo || '—'" />
@@ -28,12 +38,35 @@
         </template>
       </van-empty>
 
+      <van-cell-group
+        v-if="(arrears.recentReceipts || []).length"
+        inset
+        style="margin-top: 12px"
+      >
+        <van-cell title="近期缴费单据" />
+        <van-cell
+          v-for="r in arrears.recentReceipts"
+          :key="r.orderNo"
+          :title="r.orderNo"
+          :label="receiptLabel(r)"
+          is-link
+          @click="$router.push(`/receipts/${r.orderNo}`)"
+        >
+          <template #value>
+            <div class="receipt-value">
+              <span :class="['tag', `tag-${r.status}`]">{{ statusLabels[r.status] ?? r.status }}</span>
+              <span :class="r.status === 'void' ? 'amount' : ''">{{ Math.round(r.receivedAmount / 100) }} 元</span>
+            </div>
+          </template>
+        </van-cell>
+      </van-cell-group>
+
       <div class="actions">
         <van-button type="primary" block round :disabled="arrears.remainingMonths === 0" @click="$router.push('/charge')">
           去缴费
         </van-button>
         <van-button type="default" block round plain style="margin-top: 12px" @click="$router.push('/receipts')">
-          查看电子收据
+          查看全部单据
         </van-button>
       </div>
     </div>
@@ -49,6 +82,17 @@ const router = useRouter();
 const arrears = ref<Record<string, any> | null>(null);
 const loading = ref(true);
 const loadError = ref('');
+const statusLabels: Record<string, string> = {
+  effective: '已生效',
+  pending: '确认中',
+  void: '已驳回',
+  void_pending: '作废待确认',
+};
+
+function receiptLabel(r: Record<string, any>) {
+  if (r.status === 'void' && r.rejectReason) return `驳回：${r.rejectReason}`;
+  return statusLabels[r.status] ?? r.status;
+}
 
 function reVerify() {
   localStorage.removeItem('pms_owner_token');
@@ -87,6 +131,24 @@ onMounted(() => {
 .identity { margin-bottom: 0; }
 .amount { color: #ee0a24; font-weight: bold; }
 .actions { margin-top: 24px; }
+.receipt-value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  font-size: 13px;
+}
+.tag {
+  margin-left: 8px;
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.tag-void { color: #ee0a24; background: #fff1f0; }
+.tag-pending { color: #ed6a0c; background: #fffbe8; }
+.tag-effective { color: #07c160; background: #e8f8f0; }
+.tag-void_pending { color: #969799; background: #f7f8fa; }
 .paid-icon {
   width: 64px;
   height: 64px;
