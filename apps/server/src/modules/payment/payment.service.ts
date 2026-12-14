@@ -169,6 +169,8 @@ export class PaymentService {
           methodCode: p.methodCode,
           channelType: p.channelType,
           channelTradeNo: p.channelTradeNo,
+          declaredOrderTail: payer.declaredOrderTail ?? null,
+          declaredTradeNo: payer.declaredTradeNo ?? null,
           status: p.status,
           rejectReason: p.rejectReason ?? null,
           paidAt: p.paidAt ?? order?.paidAt,

@@ -15,18 +15,20 @@
         <van-cell title="剩余应交月数" :value="`${arrears.remainingMonths} 个月`" />
         <van-cell title="最早未缴月" :value="startMonthDisplay" />
         <van-field v-model="months" type="digit" label="缴纳月数" placeholder="不超过剩余应交月数" />
-        <van-field name="picker" label="申报付款方式" :model-value="methodName" is-link readonly placeholder="选择" @click="showPicker = true" />
-        <van-field v-model="tradeNo" label="转账流水号" placeholder="选填，便于物业核对" />
-      </van-cell-group>
-
-      <van-popup v-model:show="showPicker" position="bottom" round>
-        <van-picker
-          :columns="methodColumns"
-          @confirm="onMethodPick"
-          @cancel="showPicker = false"
+        <van-field
+          v-model="orderTail"
+          type="digit"
+          label="支付订单尾号"
+          placeholder="付款成功页 4 位订单尾号"
+          maxlength="4"
         />
-        <div v-if="methodColumns.length === 0" class="empty-methods">暂无可用付款方式，请联系物业配置</div>
-      </van-popup>
+        <van-field
+          v-model="tradeNo"
+          label="流水号"
+          placeholder="有完整流水号时可填"
+          maxlength="64"
+        />
+      </van-cell-group>
 
       <div class="pay-amount">
         预计缴纳金额：<span>{{ payAmount }}</span> 元
@@ -41,7 +43,22 @@
       >
         提交缴费登记
       </van-button>
-      <van-notice-bar wrapable text="一期收款登记模式：提交后由物业确认到账，确认后生效并生成电子收据；驳回后月段释放可重新发起。" />
+      <van-notice-bar
+        wrapable
+        text="请先长按下方收款码付款；支付完成后填写订单尾号和/或流水号（至少填一项）再提交，物业确认到账后生效。"
+      />
+
+      <div class="pay-qr">
+        <div class="pay-qr-title">长按识别付款</div>
+        <div class="pay-qr-hint">支持建行生活 / 云闪付 / 微信 / 支付宝</div>
+        <img
+          class="pay-qr-img"
+          :src="payQrUrl"
+          alt="物业收款码"
+          @click="previewQr"
+        />
+        <div class="pay-qr-tip">建行支付完成页有「订单尾号」4 位；若另有完整流水号也可一并填写，便于财务核对</div>
+      </div>
     </div>
   </div>
 </template>
@@ -49,17 +66,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { showToast } from 'vant';
+import { showImagePreview, showToast } from 'vant';
 import { http } from '@/api/request';
 
 const router = useRouter();
+const payQrBase = import.meta.env.BASE_URL?.endsWith('/')
+  ? import.meta.env.BASE_URL
+  : `${import.meta.env.BASE_URL || '/'}/`;
+const payQrUrl = `${payQrBase}pay-qrcode.jpg`;
 const arrears = ref<Record<string, any> | null>(null);
-const methods = ref<{ code: string; name: string }[]>([]);
-const methodColumns = computed(() => methods.value.map((m) => ({ text: m.name, value: m.code })));
-const showPicker = ref(false);
-const methodName = ref('');
-const methodCode = ref('');
 const months = ref('1');
+const orderTail = ref('');
 const tradeNo = ref('');
 const submitting = ref(false);
 
@@ -73,24 +90,12 @@ const canSubmit = computed(
 
 const payAmount = computed(() => {
   const m = Number(months.value || 0);
-  if (!arrears.value || m <= 0 || !arrears.value.remainingMonths) return '0.00';
+  if (!arrears.value || m <= 0 || !arrears.value.remainingMonths) return '0';
   return String(Math.round(((arrears.value.arrearsAmount / arrears.value.remainingMonths) * m) / 100));
 });
 
-function onMethodPick(payload: {
-  selectedOptions: Array<{ text?: string; value?: string | number }>;
-  selectedValues: Array<string | number>;
-}) {
-  const opt = payload.selectedOptions?.[0];
-  const code = String(opt?.value ?? payload.selectedValues?.[0] ?? '');
-  const name = String(opt?.text ?? '');
-  if (!code) {
-    showToast('请选择申报付款方式');
-    return;
-  }
-  methodName.value = name || code;
-  methodCode.value = code;
-  showPicker.value = false;
+function previewQr() {
+  showImagePreview({ images: [payQrUrl], closeable: true });
 }
 
 async function submit() {
@@ -107,20 +112,30 @@ async function submit() {
     showToast('缴纳月数不能超过剩余应交月数');
     return;
   }
-  if (!methodCode.value) {
-    showToast('请选择申报付款方式');
+  const tail = orderTail.value.trim();
+  const serial = tradeNo.value.trim();
+  if (tail && !/^\d{4}$/.test(tail)) {
+    showToast('支付订单尾号须为 4 位数字');
+    return;
+  }
+  if (!tail && !serial) {
+    showToast('请至少填写支付订单尾号或流水号');
     return;
   }
   submitting.value = true;
   try {
     const data = await http.post<never, Record<string, any>>('/owner/charges/property', {
       months: m,
-      // 服务端会以最早未缴月为准；此处传 earliestUnpaidMonth 仅作兼容
       startMonth: arrears.value?.earliestUnpaidMonth || arrears.value?.feeStartMonth || '',
-      declaredPaymentMethodCode: methodCode.value,
-      declaredTradeNo: tradeNo.value || undefined,
+      // 扫码付款统一记为移动支付
+      declaredPaymentMethodCode: 'MOBILE_PAY',
+      declaredOrderTail: tail || undefined,
+      declaredTradeNo: serial || undefined,
     });
-    router.push({ path: '/charge/result', query: { orderNo: data.orderNo, amount: String(Math.round(data.amount / 100)) } });
+    router.push({
+      path: '/charge/result',
+      query: { orderNo: data.orderNo, amount: String(Math.round(data.amount / 100)) },
+    });
   } catch {
     // 拦截器已提示
   } finally {
@@ -131,15 +146,44 @@ async function submit() {
 onMounted(async () => {
   arrears.value = await http.get<never, Record<string, any>>('/owner/arrears');
   months.value = String(arrears.value?.remainingMonths || 1);
-  methods.value = (await http.get<never, { code: string; name: string }[]>('/owner/payment-methods')).filter(
-    (m) => m.code !== 'CASH',
-  );
 });
 </script>
 
 <style scoped>
-.content { padding: 16px; }
+.content { padding: 16px; padding-bottom: 32px; }
 .pay-amount { margin: 16px 0; font-size: 15px; }
 .pay-amount span { color: #ee0a24; font-weight: bold; font-size: 20px; }
-.empty-methods { padding: 24px; text-align: center; color: #969799; font-size: 14px; }
+.pay-qr {
+  margin-top: 16px;
+  padding: 16px 12px 20px;
+  background: #fff;
+  border-radius: 12px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+}
+.pay-qr-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #323233;
+}
+.pay-qr-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #969799;
+}
+.pay-qr-img {
+  display: block;
+  width: 100%;
+  max-width: 280px;
+  margin: 12px auto 0;
+  border-radius: 8px;
+  -webkit-touch-callout: default;
+  user-select: auto;
+}
+.pay-qr-tip {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #646566;
+}
 </style>

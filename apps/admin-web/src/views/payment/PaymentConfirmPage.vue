@@ -57,11 +57,14 @@
       <el-table-column prop="amount" label="金额（元）" width="128" align="right" sortable class-name="col-nowrap">
         <template #default="{ row }">{{ Math.round(row.amount / 100) }}</template>
       </el-table-column>
-      <el-table-column prop="methodCode" label="申报方式" width="110" sortable>
+      <el-table-column prop="methodCode" label="付款方式" width="110" sortable>
         <template #default="{ row }">{{ methodLabels[row.methodCode] ?? row.methodCode }}</template>
       </el-table-column>
-      <el-table-column prop="channelTradeNo" label="申报流水号" min-width="120" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.channelTradeNo || '—' }}</template>
+      <el-table-column label="支付订单尾号" width="110" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.declaredOrderTail || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="流水号" min-width="120" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.declaredTradeNo || row.channelTradeNo || '—' }}</template>
       </el-table-column>
       <el-table-column prop="paidAt" label="收款时间" width="170" sortable>
         <template #default="{ row }">{{ formatDateTime(row.paidAt) }}</template>
@@ -306,8 +309,9 @@ async function exportExcel() {
       '业主',
       '房号',
       '金额（元）',
-      '申报方式',
-      '申报流水号',
+      '付款方式',
+      '支付订单尾号',
+      '流水号',
       '收款时间',
       '收款人',
       '状态',
@@ -321,7 +325,8 @@ async function exportExcel() {
       row.roomNo ?? '',
       Math.round((row.amount ?? 0) / 100),
       methodLabels[row.methodCode] ?? row.methodCode ?? '',
-      row.channelTradeNo ?? '',
+      row.declaredOrderTail ?? '',
+      row.declaredTradeNo || row.channelTradeNo || '',
       formatDateTime(row.paidAt),
       row.payeeName ?? '',
       statusLabels[row.status] ?? row.status ?? '',

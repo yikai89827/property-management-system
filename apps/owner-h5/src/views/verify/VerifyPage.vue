@@ -23,17 +23,17 @@
         />
         <van-field
           v-model="form.name"
-          label="姓名（可选）"
+          label="姓名"
           placeholder="一人多房时建议填写"
         />
         <van-field
           v-model="form.roomId"
-          label="房号（可选）"
+          label="房号"
           placeholder="一人多房时填写以消歧"
         />
         <van-field
           v-model="form.idCard"
-          label="身份证（可选）"
+          label="身份证"
           placeholder="有身份证时可填"
           maxlength="18"
         />
@@ -56,29 +56,11 @@
         block
         round
         :loading="loading"
-        :disabled="!resolvedProjectId"
         class="submit"
-        @click="handleVerify()"
+        @click="onSubmitClick"
       >
         验证并查看欠费
       </van-button>
-      <van-collapse v-model="compatOpen">
-        <van-collapse-item title="兼容旧方式：房号+姓名+手机后四位" name="1">
-          <van-field v-model="legacy.roomId" label="房号" placeholder="如 1-101" />
-          <van-field v-model="legacy.name" label="姓名" placeholder="与档案登记一致" />
-          <van-field v-model="legacy.phoneLast4" label="手机后四位" maxlength="4" />
-          <van-button
-            size="small"
-            type="primary"
-            block
-            :loading="loading"
-            :disabled="!resolvedProjectId"
-            @click="handleLegacy"
-          >
-            兼容验证
-          </van-button>
-        </van-collapse-item>
-      </van-collapse>
     </div>
 
     <van-popup v-model:show="projectPickerVisible" position="bottom" round>
@@ -111,8 +93,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import { showToast } from 'vant';
+import { showSuccessToast, showToast } from 'vant';
 import axios from 'axios';
+import { http } from '@/api/request';
 
 const PROJECT_KEY = 'pms_owner_project_id';
 const PROJECT_NAME_KEY = 'pms_owner_project_name';
@@ -130,7 +113,6 @@ const projectLoading = ref(false);
 const projectPickerVisible = ref(false);
 const projectKeyword = ref('');
 const projectOptions = ref<ProjectBrief[]>([]);
-const compatOpen = ref<string[]>([]);
 const resolvedProjectId = ref<number | null>(null);
 const projectName = ref('');
 const projectAddress = ref('');
@@ -138,7 +120,6 @@ const candidates = ref<
   { customerId: number; roomNo: string; residentType: string; projectName: string; houseStatus: string }[]
 >([]);
 const form = reactive({ phone: '', name: '', roomId: '', idCard: '' });
-const legacy = reactive({ roomId: '', name: '', phoneLast4: '' });
 
 const projectDisplay = computed(() => {
   if (!resolvedProjectId.value) return '';
@@ -256,51 +237,67 @@ async function bindInitialProject(id: number) {
   }
 }
 
+function onSubmitClick() {
+  void handleVerify();
+}
+
 async function handleVerify(customerId?: number) {
   if (!resolvedProjectId.value) {
     showToast('请先选择缴费小区');
+    await openProjectPicker();
     return;
   }
   const phone = form.phone.trim();
   const idCard = form.idCard.trim().toUpperCase();
+  const name = form.name.trim();
+  const roomId = form.roomId.trim();
   if (!phone && !idCard) {
-    showToast('请填写手机号（推荐）或身份证号');
+    showToast('请填写手机号或身份证号');
     return;
   }
   if (phone && !/^1[3-9]\d{9}$/.test(phone)) {
     showToast('手机号格式不正确');
     return;
   }
+  if (loading.value) return;
   loading.value = true;
   try {
-    const res = await axios.post('/api/v1/owner/auth/verify', {
+    // http 拦截器已 toast 业务错误；成功时直接返回 data
+    const data = await http.post<
+      never,
+      {
+        ownerToken: string;
+        needSelectProperty?: boolean;
+        properties?: typeof candidates.value;
+        customerBrief: Record<string, unknown>;
+        allProperties?: unknown;
+      }
+    >('/owner/auth/verify', {
       projectId: String(resolvedProjectId.value),
       phone: phone || undefined,
       idCard: idCard || undefined,
-      name: form.name.trim() || undefined,
-      roomId: form.roomId || undefined,
+      name: name || undefined,
+      roomId: roomId || undefined,
       customerId,
     });
-    const body = res.data;
-    if (body.code !== 0) {
-      showToast(body.message || '客户信息不匹配，请核对后重试');
+    if (data.needSelectProperty) {
+      candidates.value = data.properties ?? [];
+      showToast('检测到多套房源，请选择要缴费的房屋');
       return;
     }
-    if (body.data.needSelectProperty) {
-      candidates.value = body.data.properties ?? [];
-      showToast('检测到多套房源，请选择');
+    if (!data.ownerToken) {
+      showToast('验证失败，请稍后重试');
       return;
     }
-    localStorage.setItem('pms_owner_token', body.data.ownerToken);
-    localStorage.setItem('pms_owner_brief', JSON.stringify(body.data.customerBrief));
-    if (body.data.allProperties) {
-      localStorage.setItem('pms_owner_properties', JSON.stringify(body.data.allProperties));
+    localStorage.setItem('pms_owner_token', data.ownerToken);
+    localStorage.setItem('pms_owner_brief', JSON.stringify(data.customerBrief ?? {}));
+    if (data.allProperties) {
+      localStorage.setItem('pms_owner_properties', JSON.stringify(data.allProperties));
     }
-    showToast({ type: 'success', message: '验证成功' });
-    router.push('/arrears');
-  } catch (e: unknown) {
-    const message = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
-    showToast(message || '客户信息不匹配，请核对后重试');
+    showSuccessToast('验证成功');
+    await router.push('/arrears');
+  } catch {
+    // 错误提示已由 http 拦截器处理
   } finally {
     loading.value = false;
   }
@@ -308,40 +305,6 @@ async function handleVerify(customerId?: number) {
 
 function selectProperty(customerId: number) {
   void handleVerify(customerId);
-}
-
-async function handleLegacy() {
-  if (!resolvedProjectId.value) {
-    showToast('请先选择缴费小区');
-    return;
-  }
-  if (!legacy.roomId || !legacy.name || legacy.phoneLast4.length !== 4) {
-    showToast('请完整填写房号、姓名与手机号后四位');
-    return;
-  }
-  loading.value = true;
-  try {
-    const res = await axios.post('/api/v1/owner/auth/verify', {
-      projectId: String(resolvedProjectId.value),
-      roomId: legacy.roomId,
-      name: legacy.name,
-      phoneLast4: legacy.phoneLast4,
-    });
-    const body = res.data;
-    if (body.code !== 0) {
-      showToast(body.message || '客户信息不匹配，请核对后重试');
-      return;
-    }
-    localStorage.setItem('pms_owner_token', body.data.ownerToken);
-    localStorage.setItem('pms_owner_brief', JSON.stringify(body.data.customerBrief));
-    showToast({ type: 'success', message: '验证成功' });
-    router.push('/arrears');
-  } catch (e: unknown) {
-    const message = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
-    showToast(message || '客户信息不匹配，请核对后重试');
-  } finally {
-    loading.value = false;
-  }
 }
 
 onMounted(async () => {

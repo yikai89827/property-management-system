@@ -142,12 +142,19 @@ export class OwnerService {
         matched = units.find((c) => c.id === input.customerId);
         return null;
       }
-      if (input.roomId) {
-        matched = units.find((c) => c.roomNo === input.roomId);
-        return null;
+      // 房号命中则定房；未命中不直接失败（可选字段填错时仍可按手机继续）
+      if (input.roomId?.trim()) {
+        const room = input.roomId.trim();
+        const byRoom = units.find(
+          (c) => c.roomNo === room || c.roomNo.replace(/\s/g, '') === room.replace(/\s/g, ''),
+        );
+        if (byRoom) {
+          matched = byRoom;
+          return null;
+        }
       }
-      if (input.name) {
-        const byName = units.filter((c) => c.name === input.name);
+      if (input.name?.trim()) {
+        const byName = units.filter((c) => c.name === input.name!.trim());
         if (byName.length === 1) {
           matched = byName[0];
           return null;
@@ -345,7 +352,13 @@ export class OwnerService {
   /** 业主缴费提交（月段预占）：单事务内发号 + 收款单 pending + 月段 pending 阻止重复提交 */
   async submitPropertyCharge(
     customerId: number,
-    input: { months: number; startMonth: string; declaredPaymentMethodCode: string; declaredTradeNo?: string },
+    input: {
+      months: number;
+      startMonth: string;
+      declaredPaymentMethodCode?: string;
+      declaredOrderTail?: string;
+      declaredTradeNo?: string;
+    },
   ) {
     const companyId = this.tenantService.requireCompanyId();
     const prefix = process.env.RECEIPT_NO_PREFIX ?? 'PM';
@@ -354,6 +367,18 @@ export class OwnerService {
     if (!Number.isInteger(input.months) || input.months <= 0) {
       throw new BusinessException(ErrorCodes.CHARGE_MONTHS_INVALID);
     }
+    const orderTail = String(input.declaredOrderTail ?? '').trim();
+    const tradeNo = String(input.declaredTradeNo ?? '').trim();
+    if (orderTail && !/^\d{4}$/.test(orderTail)) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '支付订单尾号须为 4 位数字');
+    }
+    if (!orderTail && !tradeNo) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请至少填写支付订单尾号或流水号');
+    }
+    const methodCode = input.declaredPaymentMethodCode?.trim() || 'MOBILE_PAY';
+    const channelTradeNo = [orderTail ? `尾号${orderTail}` : '', tradeNo ? `流水${tradeNo}` : '']
+      .filter(Boolean)
+      .join(' / ');
 
     return this.dataSource.transaction(async (manager) => {
       const customer = await manager.findOne(CustomerEntity, { where: { id: customerId, companyId } });
@@ -435,8 +460,9 @@ export class OwnerService {
             projectName: project?.name ?? '',
             customerName: customer.name,
             roomNo: customer.roomNo,
-            declaredPaymentMethodCode: input.declaredPaymentMethodCode,
-            declaredTradeNo: input.declaredTradeNo,
+            declaredPaymentMethodCode: methodCode,
+            declaredOrderTail: orderTail || undefined,
+            declaredTradeNo: tradeNo || undefined,
             feeStartMonth: startMonth,
             feeEndMonth: endMonth,
             months: input.months,
@@ -478,9 +504,9 @@ export class OwnerService {
         manager.create(PaymentRecordEntity, {
           companyId,
           receiptOrderId: orderId,
-          methodCode: input.declaredPaymentMethodCode,
+          methodCode,
           channelType: 'offline_record',
-          channelTradeNo: input.declaredTradeNo ?? `DECLARED-${orderNo}`,
+          channelTradeNo,
           amount: receivable,
           status: PaymentStatus.PENDING,
           paidAt: now,
@@ -488,6 +514,7 @@ export class OwnerService {
       );
 
       const amountYuan = formatYuanInt(receivable);
+      const refPart = channelTradeNo ? `，${channelTradeNo}` : '';
       // 业主端申报：公司广播；凡有站内信读取权限的账户均可收到
       await this.adminInboxService.create(
         {
@@ -495,7 +522,7 @@ export class OwnerService {
           projectId: customer.projectId,
           type: AdminInboxType.OWNER_PAYMENT_SUBMIT,
           title: '业主提交缴费待确认',
-          content: `${project?.name ?? '项目'} ${customer.roomNo} ${customer.name} 申报物业费 ${input.months} 个月（${startMonth}~${endMonth}），金额 ¥${amountYuan}，单号 ${orderNo}`,
+          content: `${project?.name ?? '项目'} ${customer.roomNo} ${customer.name} 申报物业费 ${input.months} 个月（${startMonth}~${endMonth}），金额 ¥${amountYuan}${refPart}，单号 ${orderNo}`,
           linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
           bizRef: `receipt:${orderId}`,
         },

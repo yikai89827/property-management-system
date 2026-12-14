@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsInt, IsNumber, IsOptional, IsString, Matches, Min, MinLength } from 'class-validator';
 
 import { TenantContext } from '../../common/tenant/tenant-context';
 import { OwnerScopeGuard, Public } from '../../common/guards/owner-scope.guard';
@@ -47,9 +47,17 @@ export class OwnerChargePropertyDto {
   @IsString()
   startMonth!: string;
 
+  @IsOptional()
   @IsString()
-  declaredPaymentMethodCode!: string;
+  declaredPaymentMethodCode?: string;
 
+  /** 支付完成页「订单尾号」4 位数字（与流水号至少填一项） */
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}$/, { message: '支付订单尾号须为 4 位数字' })
+  declaredOrderTail?: string;
+
+  /** 完整流水号（与订单尾号至少填一项） */
   @IsOptional()
   @IsString()
   declaredTradeNo?: string;
@@ -113,8 +121,9 @@ export class OwnerController {
     return this.ownerService.submitPropertyCharge(customerId, {
       months: dto.months,
       startMonth: dto.startMonth,
-      declaredPaymentMethodCode: dto.declaredPaymentMethodCode,
-      declaredTradeNo: dto.declaredTradeNo,
+      declaredPaymentMethodCode: dto.declaredPaymentMethodCode?.trim() || 'MOBILE_PAY',
+      declaredOrderTail: dto.declaredOrderTail?.trim(),
+      declaredTradeNo: dto.declaredTradeNo?.trim(),
     });
   }
 
