@@ -5,8 +5,17 @@ import { showToast } from 'vant';
 export const http = axios.create({ baseURL: '/api/v1', timeout: 15000 });
 
 http.interceptors.request.use((config) => {
-  const token = localStorage.getItem('pms_owner_token');
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  const url = String(config.url ?? '');
+  // 公开接口不带业主令牌，避免过期 JWT 导致「登录已失效」
+  const isPublic =
+    url.includes('/owner/auth/verify') ||
+    url.includes('/owner/projects');
+  if (!isPublic) {
+    const token = localStorage.getItem('pms_owner_token');
+    if (token) config.headers.Authorization = `Bearer ${token}`;
+  } else if (config.headers) {
+    delete config.headers.Authorization;
+  }
   return config;
 });
 
@@ -28,7 +37,20 @@ http.interceptors.response.use(
   },
   (error) => {
     const body = error.response?.data;
-    showToast(body?.message || error.message || '网络异常');
+    const msg = body?.message || error.message || '网络异常';
+    if (body?.code === 'PMS-1002' || error.response?.status === 401) {
+      localStorage.removeItem('pms_owner_token');
+      const onVerify = /#\/verify(?:\?|$)/.test(window.location.hash);
+      // 已在验证页时不要循环跳转；提示改为重新验证
+      if (!onVerify) {
+        showToast(msg.includes('登录') ? '身份验证已过期，请重新验证' : msg || '请重新验证身份');
+        window.location.hash = '#/verify';
+      } else {
+        showToast(msg.includes('登录已失效') ? '请重新填写信息完成验证' : msg);
+      }
+      return Promise.reject(body ?? error);
+    }
+    showToast(msg);
     return Promise.reject(body ?? error);
   },
 );

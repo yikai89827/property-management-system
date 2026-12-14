@@ -133,8 +133,8 @@ const projectDisplay = computed(() => {
 
 const noticeText = computed(() =>
   resolvedProjectId.value
-    ? `已带入「${projectName.value || '项目 ' + resolvedProjectId.value}」。请用登记手机号验证；一人多房时补填姓名或房号。`
-    : '请扫描项目缴费二维码自动带入小区，也可手动选择其他小区。',
+    ? `请用登记手机号验证；一人多房时补填姓名或房号。`
+    : '请扫描项目缴费二维码，也可手动选择其他小区。',
 );
 
 const filteredProjects = computed(() => {
@@ -262,6 +262,8 @@ async function handleVerify(customerId?: number) {
   if (loading.value) return;
   loading.value = true;
   try {
+    // 验证前清掉本地过期业主令牌，避免公开接口仍带 Authorization 被判「登录已失效」
+    localStorage.removeItem('pms_owner_token');
     // http 拦截器已 toast 业务错误；成功时直接返回 data
     const data = await http.post<
       never,
@@ -294,10 +296,20 @@ async function handleVerify(customerId?: number) {
     if (data.allProperties) {
       localStorage.setItem('pms_owner_properties', JSON.stringify(data.allProperties));
     }
+    // 先跳转再提示；replace 避免返回键又回到验证表单
+    await router.replace('/arrears');
+    if (router.currentRoute.value.path !== '/arrears') {
+      window.location.hash = '#/arrears';
+    }
     showSuccessToast('验证成功');
-    await router.push('/arrears');
-  } catch {
-    // 错误提示已由 http 拦截器处理
+  } catch (err) {
+    // http 业务错误已由拦截器 toast；导航失败时强制进欠费页
+    if (localStorage.getItem('pms_owner_token') && router.currentRoute.value.path !== '/arrears') {
+      window.location.hash = '#/arrears';
+      showSuccessToast('验证成功');
+      return;
+    }
+    void err;
   } finally {
     loading.value = false;
   }

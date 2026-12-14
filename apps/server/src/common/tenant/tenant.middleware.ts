@@ -55,6 +55,10 @@ export class TenantMiddleware implements NestMiddleware {
     try {
       claims = this.jwtService.verify(token);
     } catch {
+      // 公开接口（如业主验证）即使带了过期令牌也放行，避免「登录已失效」挡住重新验证
+      if (isPublic) {
+        return next();
+      }
       throw new BusinessException(ErrorCodes.UNAUTHORIZED, '登录已失效，请重新登录', 401);
     }
 

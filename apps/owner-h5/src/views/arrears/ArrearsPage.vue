@@ -1,7 +1,13 @@
 <template>
   <div>
     <van-nav-bar title="我的欠费" left-text="重新验证" @click-left="reVerify" />
-    <div v-if="arrears" class="content">
+    <van-loading v-if="loading" class="page-loading" vertical>加载物业费信息…</van-loading>
+    <div v-else-if="loadError" class="content">
+      <van-empty :description="loadError">
+        <van-button type="primary" size="small" round @click="loadArrears">重新加载</van-button>
+      </van-empty>
+    </div>
+    <div v-else-if="arrears" class="content">
       <van-cell-group inset class="identity">
         <van-cell title="小区" :value="arrears.projectName || '—'" />
         <van-cell title="房号" :value="arrears.roomNo || '—'" />
@@ -41,20 +47,42 @@ import { http } from '@/api/request';
 
 const router = useRouter();
 const arrears = ref<Record<string, any> | null>(null);
+const loading = ref(true);
+const loadError = ref('');
 
 function reVerify() {
   localStorage.removeItem('pms_owner_token');
   localStorage.removeItem('pms_owner_brief');
   localStorage.removeItem('pms_owner_properties');
-  router.push('/verify');
+  router.replace('/verify');
 }
 
-onMounted(async () => {
-  arrears.value = await http.get<never, Record<string, any>>('/owner/arrears');
+async function loadArrears() {
+  loading.value = true;
+  loadError.value = '';
+  try {
+    arrears.value = await http.get<never, Record<string, any>>('/owner/arrears');
+  } catch (e: unknown) {
+    const msg =
+      e && typeof e === 'object' && 'message' in e
+        ? String((e as { message?: string }).message || '')
+        : '';
+    // 401 已由拦截器跳回验证页；其它错误留在本页可重试
+    if (!window.location.hash.includes('/verify')) {
+      loadError.value = msg || '物业费信息加载失败';
+    }
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => {
+  void loadArrears();
 });
 </script>
 
 <style scoped>
+.page-loading { display: flex; justify-content: center; padding: 48px 0; }
 .content { padding: 16px; }
 .identity { margin-bottom: 0; }
 .amount { color: #ee0a24; font-weight: bold; }

@@ -1,7 +1,8 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
 
 export const router = createRouter({
-  history: createWebHashHistory(),
+  // 生产部署在 /h5/ 时需带上 base，否则异步页面 chunk 路由可能跳转异常
+  history: createWebHashHistory(import.meta.env.BASE_URL),
   routes: [
     {
       path: '/',
