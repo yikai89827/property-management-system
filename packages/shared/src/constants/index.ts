@@ -116,6 +116,8 @@ export const PermissionCodes = {
   DICT_MANAGE: 'dict:manage',
   /** 站内消息查看/处理 */
   NOTIFICATION_VIEW: 'notification:view',
+  /** 数据库备份管理（配置/记录/手动备份） */
+  BACKUP_MANAGE: 'backup:manage',
 } as const;
 
 export type PermissionCode = (typeof PermissionCodes)[keyof typeof PermissionCodes];
@@ -169,9 +171,22 @@ export const PERMISSION_GROUPS: { group: string; permissions: { code: Permission
       { code: PermissionCodes.FEE_PARAMETER_MANAGE, name: '费用参数配置', type: 'operation' },
       { code: PermissionCodes.DICT_MANAGE, name: '字典管理', type: 'operation' },
       { code: PermissionCodes.NOTIFICATION_VIEW, name: '站内消息', type: 'query_scope' },
+      { code: PermissionCodes.BACKUP_MANAGE, name: '备份管理', type: 'operation' },
     ],
   },
 ];
+
+/** 数据库自动备份默认策略 */
+export const BACKUP_DEFAULTS = {
+  /** 默认每天备份时刻（小时，0–23） */
+  HOUR: 3,
+  /** 默认每天备份时刻（分钟，0–59） */
+  MINUTE: 0,
+  /** 默认保留天数（一个月） */
+  RETAIN_DAYS: 30,
+  RETAIN_DAYS_MIN: 7,
+  RETAIN_DAYS_MAX: 365,
+} as const;
 
 /** 内置角色（禁删） */
 export const BuiltInRoles = {

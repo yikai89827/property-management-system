@@ -66,6 +66,18 @@ cd apps/owner-h5 && npx vue-tsc --noEmit
 
 备份内容：业务库 `apps/server/data/pms.db`（`VACUUM INTO` 一致性快照）+ `.env`（加密密钥，还原后才能解密敏感字段）。
 
+### 管理端自动备份（推荐）
+
+服务端内置定时备份（默认每天 **03:00**，保留 **30 天**）：
+
+- 管理端 → **系统管理 → 备份管理**：可改时刻/保留天数、第二副本目录、立即备份、查看记录与下载
+- 冗余措施：`integrity_check`、SHA256、目录+压缩包、可选镜像目录（`BACKUP_MIRROR_DIR` 或页面配置）、启动错过补跑、失败站内信通知管理员
+- 环境变量：`BACKUP_DIR`（备份根目录，默认仓库 `backup/`）、`BACKUP_MIRROR_DIR`（第二副本，优先于页面配置）
+
+权限点：`backup:manage`（公司管理员默认具备；升级后重启一次即可由 seed 补齐）。
+
+### 脚本备份（运维兜底）
+
 **本机（Windows）：**
 
 ```powershell
@@ -82,14 +94,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\restore-pms.ps1 -BackupPath .
 
 ```bash
 bash deploy/backup-pms.sh
-# bash deploy/backup-pms.sh /opt/pms /var/backups/pms 14
+# bash deploy/backup-pms.sh /opt/pms /var/backups/pms 30
 
 # 还原（会 pm2 stop/start pms-server；需输入 YES）
 bash deploy/restore-pms.sh /opt/pms/backup/pms-20261210-103000.tar.gz
 # YES=1 SKIP_ENV=1 bash deploy/restore-pms.sh /path/to/pms.db
 ```
 
-建议每日定时跑备份脚本；还原后重启服务即可（表结构由启动/seed 幂等校验）。
+还原后重启服务即可（表结构由启动/seed 幂等校验）。
 
 ## 生产部署注意
 

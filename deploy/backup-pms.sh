@@ -7,7 +7,7 @@ set -euo pipefail
 
 ROOT="${1:-/opt/pms}"
 OUT_DIR="${2:-${ROOT}/backup}"
-KEEP="${3:-14}"
+KEEP="${3:-30}"
 DB_PATH="${DATABASE_PATH:-${ROOT}/apps/server/data/pms.db}"
 # DATABASE_PATH 若是相对路径，相对 apps/server
 if [[ "${DB_PATH}" != /* ]]; then

@@ -65,6 +65,7 @@ const permissionRoutes: {
   { path: '/login-logs', component: () => import('@/views/audit/LoginLogPage.vue'), permission: PermissionCodes.AUDIT_VIEW, title: '登录记录', icon: 'Monitor' },
   { path: '/audit-logs', component: () => import('@/views/audit/AuditLogPage.vue'), permission: PermissionCodes.AUDIT_VIEW, title: '操作日志', icon: 'Document' },
   { path: '/settings', component: () => import('@/views/settings/SettingsPage.vue'), permission: PermissionCodes.FEE_PARAMETER_MANAGE, title: '系统配置', icon: 'Setting' },
+  { path: '/backup', component: () => import('@/views/backup/BackupManagePage.vue'), permission: PermissionCodes.BACKUP_MANAGE, title: '备份管理', icon: 'Folder' },
 ];
 
 /** 侧栏分组定义（二级菜单）；其他缴费以三级子项挂入 */
@@ -96,7 +97,7 @@ const menuGroupDefs: {
     key: 'system',
     title: '系统管理',
     icon: 'Tools',
-    paths: ['/notifications', '/permission', '/login-logs', '/audit-logs', '/settings'],
+    paths: ['/notifications', '/permission', '/login-logs', '/audit-logs', '/settings', '/backup'],
   },
 ];
 

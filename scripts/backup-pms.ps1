@@ -14,7 +14,7 @@
 #>
 param(
   [string]$OutDir = '',
-  [int]$Keep = 14,
+  [int]$Keep = 30,
   [switch]$SkipEnv,
   [string]$DbPath = '',
   [string]$EnvPath = ''

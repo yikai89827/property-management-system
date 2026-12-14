@@ -21,5 +21,6 @@ data/
 *.tgz
 *.tar.gz
 apps/server/data/
-backup/
+# 仅忽略仓库根目录下的备份产物，勿匹配 apps/**/backup 源码目录
+/backup/
 pre-restore-*/

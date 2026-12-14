@@ -406,6 +406,8 @@ export enum AdminInboxType {
   CUSTOMER_PROFILE_UNLOCK = 'CUSTOMER_PROFILE_UNLOCK',
   /** 系统提示 */
   SYSTEM = 'SYSTEM',
+  /** 数据库备份失败 */
+  BACKUP_FAILED = 'BACKUP_FAILED',
 }
 
 export const ADMIN_INBOX_TYPE_LABELS: Record<AdminInboxType, string> = {
@@ -419,6 +421,7 @@ export const ADMIN_INBOX_TYPE_LABELS: Record<AdminInboxType, string> = {
   [AdminInboxType.CUSTOMER_DECORATE]: '装修报备',
   [AdminInboxType.CUSTOMER_PROFILE_UNLOCK]: '档案解锁',
   [AdminInboxType.SYSTEM]: '系统消息',
+  [AdminInboxType.BACKUP_FAILED]: '备份失败',
 };
 
 /** 通知 outbox 状态 */
