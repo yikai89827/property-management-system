@@ -6,7 +6,7 @@
         <van-cell-group inset v-for="r in list" :key="r.orderNo" class="receipt-item" @click="$router.push(`/receipts/${r.orderNo}`)">
           <van-cell :title="r.orderNo" :label="`${r.projectName} · ${typeLabels[r.chargeType] ?? r.chargeType}`" is-link>
             <template #value>
-              <span class="amount">{{ (r.receivedAmount / 100).toFixed(2) }} 元</span>
+              <span class="amount">{{ Math.round(r.receivedAmount / 100) }} 元</span>
             </template>
           </van-cell>
           <van-cell :title="r.paidAt?.slice(0, 10) ?? '待确认'" :value="statusLabels[r.status] ?? r.status" />

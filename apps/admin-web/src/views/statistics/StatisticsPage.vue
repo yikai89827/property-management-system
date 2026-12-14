@@ -202,7 +202,7 @@ const columnMap: Record<StatKind, ColumnDef[]> = {
 const currentColumns = computed(() => columnMap[kind.value]);
 
 function yuan(cents: number | undefined | null) {
-  return Number(((Number(cents) || 0) / 100).toFixed(2));
+  return Math.round((Number(cents) || 0) / 100);
 }
 
 /** 从房号解析楼栋：优先取「-」前缀，其次「N栋」 */
@@ -225,11 +225,7 @@ function tableRowClassName({ row }: { row: Record<string, string | number> }) {
 }
 
 function sumNumberField(rows: Record<string, string | number>[], key: string) {
-  return Number(
-    rows
-      .reduce((s, r) => s + (Number(r[key]) || 0), 0)
-      .toFixed(2),
-  );
+  return Math.round(rows.reduce((s, r) => s + (Number(r[key]) || 0), 0));
 }
 
 function categoryLabel(code: string) {

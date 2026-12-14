@@ -74,7 +74,7 @@ const canSubmit = computed(
 const payAmount = computed(() => {
   const m = Number(months.value || 0);
   if (!arrears.value || m <= 0 || !arrears.value.remainingMonths) return '0.00';
-  return (((arrears.value.arrearsAmount / arrears.value.remainingMonths) * m) / 100).toFixed(2);
+  return String(Math.round(((arrears.value.arrearsAmount / arrears.value.remainingMonths) * m) / 100));
 });
 
 function onMethodPick(payload: {
@@ -120,7 +120,7 @@ async function submit() {
       declaredPaymentMethodCode: methodCode.value,
       declaredTradeNo: tradeNo.value || undefined,
     });
-    router.push({ path: '/charge/result', query: { orderNo: data.orderNo, amount: (data.amount / 100).toFixed(2) } });
+    router.push({ path: '/charge/result', query: { orderNo: data.orderNo, amount: String(Math.round(data.amount / 100)) } });
   } catch {
     // 拦截器已提示
   } finally {

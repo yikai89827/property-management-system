@@ -64,7 +64,7 @@
         <template #default="{ row }">{{ row.deliveryDate || '未交房' }}</template>
       </el-table-column>
       <el-table-column prop="depositBalanceFen" label="押金余额" width="110" sortable>
-        <template #default="{ row }">{{ ((row.depositBalanceFen ?? 0) / 100).toFixed(2) }}</template>
+        <template #default="{ row }">{{ Math.round((row.depositBalanceFen ?? 0) / 100) }}</template>
       </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">

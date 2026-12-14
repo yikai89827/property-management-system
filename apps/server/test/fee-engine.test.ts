@@ -60,37 +60,37 @@ describe('费用计算引擎（住房口径）', () => {
     }
   });
 
-  it('面积小数边界（33.33㎡）金额精确到分，无浮点误差', () => {
+  it('面积小数边界（33.33㎡）最终金额四舍五入到整元', () => {
     const areaFen = 3333; // 33.33㎡
     const decoration = service.calcDecorationMgmt(areaFen, ctx);
     const garbage = service.calcGarbageTransport(areaFen, ctx);
-    // 3333×180/100 = 5999.4 → 5999 分
-    expect(decoration.amount).toBe(5999);
-    expect(garbage.amount).toBe(8333); // 3333×250/100 = 8332.5 → 8333 分
-    expect(Number.isInteger(decoration.amount)).toBe(true);
-    expect(Number.isInteger(garbage.amount)).toBe(true);
+    // 3333×180/100 = 5999.4 分 → 60 元；垃圾 8332.5 分 → 83 元
+    expect(decoration.amount).toBe(6000);
+    expect(garbage.amount).toBe(8300);
+    expect(decoration.amount % 100).toBe(0);
+    expect(garbage.amount % 100).toBe(0);
   });
 
   it('物业费 = 面积百分位 × 单价分 ÷ 100 × 月数', () => {
     expect(service.calcPropertyFee(10000, 6, ctx).amount).toBe(72000); // 100×1.2×6 = 720 元
   });
 
-  it('千分位整数：多月先 ×1000 运算，最终再落到分', () => {
-    // 128.68→128680，1.20→1200；128680×1200×48 / 1e6 = 7411.968元 → 7411.97元
-    expect(service.calcPropertyFee(12868, 48, ctx).amount).toBe(741197);
+  it('千分位整数：多月运算后四舍五入到整元', () => {
+    // 128.68×1.20×48 = 7411.968元 → 7412 元
+    expect(service.calcPropertyFee(12868, 48, ctx).amount).toBe(741200);
   });
 
-  it('按天折算：通分累加千分位，最终再落到分', () => {
-    // 33.33×1.20×17/31 = 21.933…元 → 21.93元（中间不按月先取整）
+  it('按天折算：通分累加后四舍五入到整元', () => {
+    // 33.33×1.20×17/31 ≈ 21.93元 → 22 元
     const item = service.calcPropertyFeeByDateRange(3333, '2022-05-15', '2022-05-31', ctx);
-    expect(item.amount).toBe(2193);
+    expect(item.amount).toBe(2200);
   });
 
   it('起始日非 1 号时按天折算首月', () => {
-    // 月租 12000 分；2022-05-15~31：17/31；再加 6 月整月
+    // 月租 12000 分；2022-05-15~31：17/31；再加 6 月整月 → 整元
     const item = service.calcPropertyFeeByDateRange(10000, '2022-05-15', '2022-06-30', ctx);
     const mayPart = Math.round((12000 * 17) / 31);
-    expect(item.amount).toBe(mayPart + 12000);
+    expect(item.amount).toBe(Math.round((mayPart + 12000) / 100) * 100);
     expect(item.calcBasis).toContain('按天');
   });
 
@@ -98,7 +98,7 @@ describe('费用计算引擎（住房口径）', () => {
     const items = service.calcDeliveryFees(10000, 2, ctx, '2022-05-15');
     const property = items[3];
     const mayPart = Math.round((12000 * 17) / 31);
-    expect(property.amount).toBe(mayPart + 12000);
+    expect(property.amount).toBe(Math.round((mayPart + 12000) / 100) * 100);
   });
 });
 

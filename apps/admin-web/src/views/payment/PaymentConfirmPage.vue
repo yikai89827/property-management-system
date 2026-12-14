@@ -55,7 +55,7 @@
       <el-table-column prop="customerName" label="业主" width="90" sortable />
       <el-table-column prop="roomNo" label="房号" width="90" sortable />
       <el-table-column prop="amount" label="金额（元）" width="128" align="right" sortable class-name="col-nowrap">
-        <template #default="{ row }">{{ (row.amount / 100).toFixed(2) }}</template>
+        <template #default="{ row }">{{ Math.round(row.amount / 100) }}</template>
       </el-table-column>
       <el-table-column prop="methodCode" label="申报方式" width="110" sortable>
         <template #default="{ row }">{{ methodLabels[row.methodCode] ?? row.methodCode }}</template>
@@ -319,7 +319,7 @@ async function exportExcel() {
       row.projectName || projectName.value,
       row.customerName ?? '',
       row.roomNo ?? '',
-      Number(((row.amount ?? 0) / 100).toFixed(2)),
+      Math.round((row.amount ?? 0) / 100),
       methodLabels[row.methodCode] ?? row.methodCode ?? '',
       row.channelTradeNo ?? '',
       formatDateTime(row.paidAt),

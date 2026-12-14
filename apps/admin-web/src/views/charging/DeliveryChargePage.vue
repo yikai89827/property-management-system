@@ -40,10 +40,10 @@
         </el-table-column>
         <el-table-column prop="calcBasis" label="计算依据" />
         <el-table-column label="金额（元）" width="130" align="right">
-          <template #default="{ row }">{{ (row.amount / 100).toFixed(2) }}</template>
+          <template #default="{ row }">{{ Math.round(row.amount / 100) }}</template>
         </el-table-column>
       </el-table>
-      <div class="total">合计应交：<span>{{ (previewData.totalReceivable / 100).toFixed(2) }}</span> 元</div>
+      <div class="total">合计应交：<span>{{ Math.round(previewData.totalReceivable / 100) }}</span> 元</div>
 
       <el-form inline style="margin-top: 16px">
         <el-form-item label="物业费截止月" required>
@@ -62,10 +62,10 @@
           </el-select>
         </el-form-item>
         <el-form-item label="优惠金额（元）">
-          <el-input-number v-model="form.discountYuan" :min="0" :precision="2" />
+          <el-input-number v-model="form.discountYuan" :min="0" :precision="0" :step="1" />
         </el-form-item>
         <el-form-item label="押金抵扣（元）">
-          <el-input-number v-model="form.deductYuan" :min="0" :precision="2" />
+          <el-input-number v-model="form.deductYuan" :min="0" :precision="0" :step="1" />
         </el-form-item>
         <el-form-item label="收款方式" required>
           <el-select v-model="form.paymentMethodCode" style="width: 140px">

@@ -47,10 +47,11 @@ const CN_DIGITS = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌'
 const CN_INT_UNITS = ['', '拾', '佰', '仟'];
 const CN_SEC_UNITS = ['', '万', '亿', '兆'];
 
-/** 金额（分）→ 人民币大写，如 470800 → 人民币肆仟柒佰零捌元整 */
+/** 金额（分）→ 人民币大写；先四舍五入到整元，如 470850 → 人民币肆仟柒佰零玖元整 */
 export function amountFenToChineseUpper(fen?: number | null): string {
   if (fen == null || Number.isNaN(Number(fen))) return '—';
-  let n = Math.round(Number(fen));
+  // 业务按整元：先四舍五入到元再转大写（无角分）
+  let n = Math.round(Number(fen) / 100) * 100;
   if (n < 0) return `负${amountFenToChineseUpper(-n).replace(/^人民币/, '')}`;
   if (n === 0) return '人民币零元整';
 

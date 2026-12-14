@@ -2,10 +2,31 @@
  * 金额/面积整数运算（千分位）：
  * 1. 三位小数先 ×1000 变成整数；
  * 2. 中间只用整数乘加，不除、不四舍五入；
- * 3. 全部算完后，再落到「分」（两位小数元）。
+ * 3. 全部算完后，再落到「分」，金额最终再四舍五入到整元。
  *
  * 库内仍用百分位（面积 0.01㎡、金额分）存储；计算时升到千分位。
+ * 业务收款按整元：展示与入账金额不含角分。
  */
+
+/** 分 → 整数元（四舍五入） */
+export function fenToYuanInt(fen: number): number {
+  return Math.round((Number(fen) || 0) / 100);
+}
+
+/** 分 → 整元展示字符串（无小数） */
+export function formatYuanInt(fen: number): string {
+  return String(fenToYuanInt(fen));
+}
+
+/** 最终金额落到整元（分值变为 100 的倍数） */
+export function roundFenToYuan(fen: number): number {
+  return fenToYuanInt(fen) * 100;
+}
+
+/** 整数元录入 → 分 */
+export function yuanIntToFen(yuan: number): number {
+  return Math.round(Number(yuan) || 0) * 100;
+}
 
 /** 千分位缩放：1 元 = 1000 毫 */
 export const MILLI_SCALE = 1000;

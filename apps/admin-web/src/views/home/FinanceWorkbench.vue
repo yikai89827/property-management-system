@@ -198,7 +198,7 @@ function onGrainChange() {
 }
 
 function yuan(cents: number) {
-  return `¥${(Number(cents || 0) / 100).toFixed(2)}`;
+  return `¥${String(Math.round((Number(cents||0))/100))}`;
 }
 
 function formatTime(v: string) {
@@ -267,7 +267,7 @@ function renderCategory() {
   const colors = chartColors();
   const data = byCategory.value
     .filter((c) => c.receivedAmount > 0)
-    .map((c) => ({ name: c.categoryLabel, value: Number((c.receivedAmount / 100).toFixed(2)) }));
+    .map((c) => ({ name: c.categoryLabel, value: Math.round(c.receivedAmount / 100) }));
   categoryChart.setOption({
     tooltip: { trigger: 'item', formatter: '{b}: ¥{c} ({d}%)' },
     legend: { type: 'scroll', bottom: 0, textStyle: { color: colors.text } },

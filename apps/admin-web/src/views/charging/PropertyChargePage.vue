@@ -27,7 +27,7 @@
         <el-descriptions-item label="交房时间">{{ customerInfo?.deliveryDate ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="装修时间">{{ customerInfo?.decorateDate ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="押金余额">
-          <span class="amount">{{ (((customerInfo?.depositBalanceFen as number) ?? 0) / 100).toFixed(2) }} 元</span>
+          <span class="amount">{{ Math.round((((customerInfo?.depositBalanceFen as number) ?? 0) / 100)) }} 元</span>
         </el-descriptions-item>
         <el-descriptions-item label="空置优惠资格">
           <el-tag :type="vacantAllowedForRange ? 'success' : 'warning'" size="small">
@@ -48,12 +48,12 @@
           <el-tag :type="billingInfo.remainingMonths > 0 ? 'danger' : 'success'">{{ billingInfo.remainingMonths }}</el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="欠费金额">
-          <span class="amount">{{ ((billingInfo.arrearsAmount ?? 0) / 100).toFixed(2) }} 元</span>
+          <span class="amount">{{ Math.round((billingInfo.arrearsAmount ?? 0) / 100) }} 元</span>
         </el-descriptions-item>
         <el-descriptions-item label="房屋面积">{{ (billingInfo.houseAreaSnapshot / 100).toFixed(2) }}㎡</el-descriptions-item>
         <el-descriptions-item label="单价">{{ (billingInfo.unitPriceSnapshot / 100).toFixed(2) }} 元/㎡/月</el-descriptions-item>
         <el-descriptions-item label="本次应交">
-          <span class="amount">{{ (billingInfo.receivableAmount / 100).toFixed(2) }} 元</span>
+          <span class="amount">{{ Math.round(billingInfo.receivableAmount / 100) }} 元</span>
         </el-descriptions-item>
       </el-descriptions>
 
@@ -97,14 +97,15 @@
           <div class="period-hint">{{ vacantPeriodHintText }}</div>
         </el-form-item>
         <el-form-item label="优惠金额（元）">
-          <el-input-number v-model="form.discountYuan" :min="0" :precision="2" :disabled="form.discountType === 'VACANT' && !vacantAllowedForRange" />
+          <el-input-number v-model="form.discountYuan" :min="0" :precision="0" :step="1" :disabled="form.discountType === 'VACANT' && !vacantAllowedForRange" />
         </el-form-item>
         <el-form-item label="押金抵扣（元）">
           <el-input-number
             v-model="form.deductYuan"
             :min="0"
-            :max="((customerInfo?.depositBalanceFen as number) ?? 0) / 100"
-            :precision="2"
+            :max="Math.round((((customerInfo?.depositBalanceFen as number) ?? 0) / 100))"
+            :precision="0"
+            :step="1"
           />
         </el-form-item>
         <el-form-item label="收款方式" required>

@@ -22,10 +22,10 @@
           <el-input v-model="roomNo" style="width: 220px" placeholder="如 1-101 / 15栋203204205" clearable />
         </el-form-item>
         <el-form-item label="费用金额（元）" required>
-          <el-input-number v-model="amountYuan" :min="0.01" :precision="2" />
+          <el-input-number v-model="amountYuan" :min="1" :precision="0" :step="1" />
         </el-form-item>
         <el-form-item label="优惠金额（元）">
-          <el-input-number v-model="discountYuan" :min="0" :precision="2" />
+          <el-input-number v-model="discountYuan" :min="0" :precision="0" :step="1" />
         </el-form-item>
         <el-form-item label="收款方式" required>
           <el-select v-model="paymentMethodCode" style="width: 200px">
@@ -33,7 +33,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="实收金额（元）">
-          <span class="amount">{{ actual.toFixed(2) }}</span>
+          <span class="amount">{{ Math.round(actual) }}</span>
         </el-form-item>
         <el-form-item>
           <el-button type="primary" size="large" :loading="charging" native-type="submit">提交缴费</el-button>
@@ -69,13 +69,13 @@
         <el-table-column prop="customerName" label="姓名" width="100" sortable />
         <el-table-column prop="roomNo" label="房号" width="100" sortable />
         <el-table-column prop="receivableAmount" label="应交（元）" width="110" align="right" sortable>
-          <template #default="{ row }">{{ (row.receivableAmount / 100).toFixed(2) }}</template>
+          <template #default="{ row }">{{ Math.round(row.receivableAmount / 100) }}</template>
         </el-table-column>
         <el-table-column prop="discountAmount" label="优惠（元）" width="100" align="right" sortable>
-          <template #default="{ row }">{{ (row.discountAmount / 100).toFixed(2) }}</template>
+          <template #default="{ row }">{{ Math.round(row.discountAmount / 100) }}</template>
         </el-table-column>
         <el-table-column prop="receivedAmount" label="实收（元）" width="110" align="right" sortable>
-          <template #default="{ row }">{{ (row.receivedAmount / 100).toFixed(2) }}</template>
+          <template #default="{ row }">{{ Math.round(row.receivedAmount / 100) }}</template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="110" sortable>
           <template #default="{ row }">

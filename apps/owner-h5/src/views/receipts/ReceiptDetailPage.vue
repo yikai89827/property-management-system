@@ -7,10 +7,10 @@
         <van-cell title="单据编号" :value="detail.orderNo" />
         <van-cell title="项目名称" :value="detail.projectName" />
         <van-cell title="缴费类型" :value="typeLabels[detail.chargeType] ?? detail.chargeType" />
-        <van-cell title="应交金额" :value="`${(detail.receivableAmount / 100).toFixed(2)} 元`" />
-        <van-cell title="优惠金额" :value="`${(detail.discountAmount / 100).toFixed(2)} 元`" />
-        <van-cell title="押金抵扣" :value="`${(detail.depositDeduct / 100).toFixed(2)} 元`" />
-        <van-cell title="实收金额" :value="`${(detail.receivedAmount / 100).toFixed(2)} 元`" value-class="strong" />
+        <van-cell title="应交金额" :value="`${Math.round(detail.receivableAmount / 100)} 元`" />
+        <van-cell title="优惠金额" :value="`${Math.round(detail.discountAmount / 100)} 元`" />
+        <van-cell title="押金抵扣" :value="`${Math.round(detail.depositDeduct / 100)} 元`" />
+        <van-cell title="实收金额" :value="`${Math.round(detail.receivedAmount / 100)} 元`" value-class="strong" />
         <van-cell title="状态" :value="statusLabels[detail.status] ?? detail.status" />
         <van-cell title="收款日期" :value="detail.paidAt?.slice(0, 19).replace('T', ' ') ?? '—'" />
       </van-cell-group>

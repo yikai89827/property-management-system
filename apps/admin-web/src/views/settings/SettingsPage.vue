@@ -184,7 +184,11 @@ const newMethod = reactive({ code: '', name: '' });
 
 function formatParam(code: string, value: number): string {
   const div = displayRules[code] ?? 1;
-  return `${(value / div).toFixed(2)}${code === FeeParameterCode.DEPOSIT_DECORATION_AMOUNT ? ' 元' : ' 元/㎡'}`;
+  const unit = code === FeeParameterCode.DEPOSIT_DECORATION_AMOUNT ? ' 元' : ' 元/㎡';
+  if (code === FeeParameterCode.DEPOSIT_DECORATION_AMOUNT) {
+    return `${Math.round(value / div)}${unit}`;
+  }
+  return `${(value / div).toFixed(2)}${unit}`;
 }
 
 async function loadParams() {

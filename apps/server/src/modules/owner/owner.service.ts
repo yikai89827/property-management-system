@@ -4,6 +4,7 @@ import { DataSource, In, Repository } from 'typeorm';
 import {
   AdminInboxType,
   ErrorCodes,
+  formatYuanInt,
   LedgerStatus,
   PaymentStatus,
   ReceiptStatus,
@@ -486,7 +487,7 @@ export class OwnerService {
         }),
       );
 
-      const amountYuan = (receivable / 100).toFixed(2);
+      const amountYuan = formatYuanInt(receivable);
       // 业主端申报：公司广播；凡有站内信读取权限的账户均可收到
       await this.adminInboxService.create(
         {

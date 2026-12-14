@@ -218,6 +218,10 @@ const displayDiv: Record<string, number> = {
 function formatParam(code: string, value: number) {
   const div = displayDiv[code] ?? 1;
   const unit = code === FeeParameterCode.DEPOSIT_DECORATION_AMOUNT ? ' 元' : ' 元/㎡';
+  // 押金按整元；单价费率仍保留两位小数
+  if (code === FeeParameterCode.DEPOSIT_DECORATION_AMOUNT) {
+    return `${Math.round(value / div)}${unit}`;
+  }
   return `${(value / div).toFixed(2)}${unit}`;
 }
 

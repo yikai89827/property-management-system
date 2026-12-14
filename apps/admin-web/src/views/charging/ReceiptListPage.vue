@@ -33,13 +33,13 @@
         </template>
       </el-table-column>
       <el-table-column prop="receivableAmount" label="应交（元）" width="110" align="right" sortable>
-        <template #default="{ row }">{{ (row.receivableAmount / 100).toFixed(2) }}</template>
+        <template #default="{ row }">{{ Math.round(row.receivableAmount / 100) }}</template>
       </el-table-column>
       <el-table-column prop="discountAmount" label="优惠（元）" width="100" align="right" sortable>
-        <template #default="{ row }">{{ (row.discountAmount / 100).toFixed(2) }}</template>
+        <template #default="{ row }">{{ Math.round(row.discountAmount / 100) }}</template>
       </el-table-column>
       <el-table-column prop="receivedAmount" label="实收（元）" width="110" align="right" sortable>
-        <template #default="{ row }">{{ (row.receivedAmount / 100).toFixed(2) }}</template>
+        <template #default="{ row }">{{ Math.round(row.receivedAmount / 100) }}</template>
       </el-table-column>
       <el-table-column prop="payeeName" label="收款人" width="100" sortable />
       <el-table-column prop="paidAt" label="收款日期" width="170" sortable>

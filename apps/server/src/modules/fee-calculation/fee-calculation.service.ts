@@ -5,6 +5,7 @@ import {
   BillingPeriodMode,
   FeeItemCode,
   FeeParameterCode,
+  formatYuanInt,
   HouseStatus,
   PropertyType,
   isCommercialProperty,
@@ -14,6 +15,7 @@ import {
   PROPERTY_TYPE_LABELS,
   propertyFeeFullMonthsFen,
   propertyFeeSegmentsFen,
+  roundFenToYuan,
 } from '@pms/shared';
 import { FeeParameterService } from '../fee-parameter/fee-parameter.service';
 import { PropertyFeeLedgerEntity } from '../../database/entities/charging-entities';
@@ -43,7 +45,7 @@ export interface ParameterContext {
 
 /**
  * 费用计算引擎：纯函数计算器 + 参数快照。
- * 精度口径：三位小数先 ×1000 升为整数 → 中间只做整数乘加 → 最终再四舍五入到分。
+ * 精度口径：三位小数先 ×1000 升为整数 → 中间只做整数乘加 → 落到分后再四舍五入到整元。
  *
  * 门面与住房口径不同：
  * - 住房物业费：面积 × 住房单价 × 月数
@@ -179,12 +181,13 @@ export class FeeCalculationService {
     };
   }
 
-  /** 装修押金：固定金额 */
+  /** 装修押金：固定金额（整元） */
   calcDepositDeposit(ctx: ParameterContext): FeeCalcResult {
+    const amount = roundFenToYuan(ctx.depositAmount);
     return {
       feeItemCode: FeeItemCode.DEPOSIT_DECORATION,
-      amount: ctx.depositAmount,
-      calcBasis: `装修押金固定 ${ctx.depositAmount / 100} 元`,
+      amount,
+      calcBasis: `装修押金固定 ${formatYuanInt(amount)} 元`,
       parameterSnapshot: this.snapshot(ctx),
     };
   }
@@ -195,7 +198,7 @@ export class FeeCalculationService {
    * - 门面：面积 × 0.01 × 90 = 面积 × 0.9 元/㎡
    */
   calcDecorationMgmt(areaFen: number, ctx: ParameterContext): FeeCalcResult {
-    const amount = lineFeeFen(areaFen, ctx.decorationMgmtRate);
+    const amount = roundFenToYuan(lineFeeFen(areaFen, ctx.decorationMgmtRate));
     const area = (areaFen / 100).toFixed(2);
     const yuanPerSqm = (ctx.decorationMgmtRate / 100).toFixed(2);
     const formula = isCommercialProperty(ctx.propertyType)
@@ -204,25 +207,25 @@ export class FeeCalculationService {
     return {
       feeItemCode: FeeItemCode.DECORATION_MGMT,
       amount,
-      calcBasis: `${formula} = ${(amount / 100).toFixed(2)}元`,
+      calcBasis: `${formula} = ${formatYuanInt(amount)}元`,
       parameterSnapshot: this.snapshot(ctx),
     };
   }
 
   /** 垃圾清运费：面积 × 2.5 元（住房/门面相同） */
   calcGarbageTransport(areaFen: number, ctx: ParameterContext): FeeCalcResult {
-    const amount = lineFeeFen(areaFen, ctx.garbageTransportRate);
+    const amount = roundFenToYuan(lineFeeFen(areaFen, ctx.garbageTransportRate));
     return {
       feeItemCode: FeeItemCode.GARBAGE_TRANSPORT,
       amount,
-      calcBasis: `${(areaFen / 100).toFixed(2)}㎡ × 2.5 元/㎡ = ${(amount / 100).toFixed(2)}元`,
+      calcBasis: `${(areaFen / 100).toFixed(2)}㎡ × 2.5 元/㎡ = ${formatYuanInt(amount)}元`,
       parameterSnapshot: this.snapshot(ctx),
     };
   }
 
-  /** 物业费：面积 × 单价 × 月数；千分位整数运算，最终再落到分 */
+  /** 物业费：面积 × 单价 × 月数；千分位整数运算，最终四舍五入到整元 */
   calcPropertyFee(areaFen: number, months: number, ctx: ParameterContext): FeeCalcResult {
-    const amount = propertyFeeFullMonthsFen(areaFen, ctx.unitPrice, months);
+    const amount = roundFenToYuan(propertyFeeFullMonthsFen(areaFen, ctx.unitPrice, months));
     const typeLabel = PROPERTY_TYPE_LABELS[ctx.propertyType] ?? '住房';
     const rateHint =
       ctx.propertyType === PropertyType.COMMERCIAL_L1
@@ -233,7 +236,7 @@ export class FeeCalculationService {
     return {
       feeItemCode: FeeItemCode.PROPERTY_FEE,
       amount,
-      calcBasis: `${(areaFen / 100).toFixed(2)}㎡ × ${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月（${typeLabel}，${rateHint}）× ${months}个月 = ${(amount / 100).toFixed(2)}元`,
+      calcBasis: `${(areaFen / 100).toFixed(2)}㎡ × ${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月（${typeLabel}，${rateHint}）× ${months}个月 = ${formatYuanInt(amount)}元`,
       parameterSnapshot: this.snapshot(ctx),
     };
   }
@@ -243,9 +246,9 @@ export class FeeCalculationService {
     return new Date(year, month1to12, 0).getDate();
   }
 
-  /** 单月物业费（分）；与多月同一口径（×1000 整数运算后最终落分） */
+  /** 单月物业费（分）；与多月同一口径，最终四舍五入到整元 */
   monthlyPropertyAmount(areaFen: number, ctx: ParameterContext): number {
-    return propertyFeeFullMonthsFen(areaFen, ctx.unitPrice, 1);
+    return roundFenToYuan(propertyFeeFullMonthsFen(areaFen, ctx.unitPrice, 1));
   }
 
   /**
@@ -287,13 +290,13 @@ export class FeeCalculationService {
         cursorY += 1;
       }
     }
-    const amount = propertyFeeSegmentsFen(areaFen, ctx.unitPrice, segments);
+    const amount = roundFenToYuan(propertyFeeSegmentsFen(areaFen, ctx.unitPrice, segments));
     const typeLabel = PROPERTY_TYPE_LABELS[ctx.propertyType] ?? '住房';
     const monthHint = parts.length <= 4 ? parts.join('；') : `${parts[0]} … 共${parts.length}段`;
     return {
       feeItemCode: FeeItemCode.PROPERTY_FEE,
       amount,
-      calcBasis: `${(areaFen / 100).toFixed(2)}㎡ × ${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月（${typeLabel}）按天：${startDate}~${endDate}；${monthHint} = ${(amount / 100).toFixed(2)}元`,
+      calcBasis: `${(areaFen / 100).toFixed(2)}㎡ × ${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月（${typeLabel}）按天：${startDate}~${endDate}；${monthHint} = ${formatYuanInt(amount)}元`,
       parameterSnapshot: this.snapshot(ctx),
     };
   }

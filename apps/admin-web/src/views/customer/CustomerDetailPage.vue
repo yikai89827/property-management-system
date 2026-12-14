@@ -37,7 +37,7 @@
             <el-descriptions-item label="物业费起始">{{ detail.feeStartDate }}</el-descriptions-item>
             <el-descriptions-item label="装修时间">{{ detail.decorateDate ?? '—' }}</el-descriptions-item>
             <el-descriptions-item label="交房时间">{{ detail.deliveryDate ? formatDate(detail.deliveryDate) : '未交房' }}</el-descriptions-item>
-            <el-descriptions-item label="装修押金余额">{{ ((detail.depositBalanceFen ?? 0) / 100).toFixed(2) }} 元</el-descriptions-item>
+            <el-descriptions-item label="装修押金余额">{{ Math.round((detail.depositBalanceFen ?? 0) / 100) }} 元</el-descriptions-item>
             <el-descriptions-item label="合同签约">{{ detail.contractDate ?? '—' }}</el-descriptions-item>
           </el-descriptions>
 
@@ -180,7 +180,7 @@
               <el-tag :type="feeStatus.arrearsMonths > 0 ? 'danger' : 'success'">{{ feeStatus.arrearsMonths }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="欠费金额">
-              <span class="amount">{{ (feeStatus.arrearsAmount / 100).toFixed(2) }} 元</span>
+              <span class="amount">{{ Math.round(feeStatus.arrearsAmount / 100) }} 元</span>
             </el-descriptions-item>
           </el-descriptions>
           <el-divider>已缴月段（跟房源，转售后仍保留）</el-divider>
@@ -280,7 +280,7 @@
           <el-date-picker v-model="editForm.contractDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" clearable />
         </el-form-item>
         <el-form-item label="装修押金余额">
-          <el-input-number v-model="editForm.depositBalanceYuan" :min="0" :precision="2" :step="100" />
+          <el-input-number v-model="editForm.depositBalanceYuan" :min="0" :precision="0" :step="100" />
           <span style="margin-left: 8px">元</span>
         </el-form-item>
       </el-form>
@@ -464,7 +464,7 @@ function openEdit() {
   }
   editForm.decorateDate = detail.value.decorateDate || undefined;
   editForm.contractDate = detail.value.contractDate || undefined;
-  editForm.depositBalanceYuan = Number(((detail.value.depositBalanceFen ?? 0) / 100).toFixed(2));
+  editForm.depositBalanceYuan = Math.round((detail.value.depositBalanceFen ?? 0) / 100);
   editVisible.value = true;
 }
 

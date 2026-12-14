@@ -23,7 +23,7 @@
             <tr v-for="(item, i) in order.items" :key="i">
               <td class="fee-name">{{ feeItemLabels[item.feeItemCode] ?? item.feeItemCode }}</td>
               <td class="basis">{{ item.calcBasis }}</td>
-              <td class="num">{{ (item.amount / 100).toFixed(2) }}</td>
+              <td class="num">{{ Math.round(item.amount / 100) }}</td>
             </tr>
             <tr v-if="billingInfo">
               <td class="fee-name">计费区间</td>
@@ -33,11 +33,11 @@
           </tbody>
         </table>
         <div class="grid">
-          <div>应交金额：{{ (order.receivableAmount / 100).toFixed(2) }} 元</div>
+          <div>应交金额：{{ Math.round(order.receivableAmount / 100) }} 元</div>
           <div>优惠类型：{{ payer.discountType ? discountLabels[payer.discountType] ?? payer.discountType : '—' }}</div>
-          <div>优惠金额：{{ (order.discountAmount / 100).toFixed(2) }} 元</div>
-          <div>押金抵扣：{{ (order.depositDeduct / 100).toFixed(2) }} 元</div>
-          <div class="strong">实收金额：{{ (order.receivedAmount / 100).toFixed(2) }} 元</div>
+          <div>优惠金额：{{ Math.round(order.discountAmount / 100) }} 元</div>
+          <div>押金抵扣：{{ Math.round(order.depositDeduct / 100) }} 元</div>
+          <div class="strong">实收金额：{{ Math.round(order.receivedAmount / 100) }} 元</div>
           <div>收款方式：{{ payer.paymentMethodName ?? payer.paymentMethodCode }}</div>
           <div class="full strong amount-upper">大写金额：{{ receivedAmountUpper }}</div>
           <div>收 款 人：{{ payer.payee ?? order.payeeName ?? '—' }}</div>

@@ -8,6 +8,7 @@ import {
   CHARGE_TYPE_LABELS,
   ErrorCodes,
   FeeItemCode,
+  formatYuanInt,
   HouseStatus,
   LedgerStatus,
   NotificationType,
@@ -247,7 +248,7 @@ export class PaymentService {
         order.customerId,
         NotificationType.PAYMENT_RESULT,
         '缴费确认到账',
-        `您的缴费单 ${order.orderNo}（${(order.receivedAmount / 100).toFixed(2)} 元）已确认到账，电子收据可查。`,
+        `您的缴费单 ${order.orderNo}（${formatYuanInt(order.receivedAmount)} 元）已确认到账，电子收据可查。`,
         order.orderNo,
       );
       return { orderNo: order.orderNo };

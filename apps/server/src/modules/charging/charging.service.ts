@@ -21,6 +21,7 @@ import {
   RECEIPT_DELIVERY_PROPERTY_REMARK,
   RECEIPT_FIXED_REMARK,
   VacantDiscountPolicy,
+  formatYuanInt,
   yuanToFen,
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
@@ -128,7 +129,7 @@ export class ChargingService {
     if (depositDeduct > balance) {
       throw new BusinessException(
         ErrorCodes.DEDUCT_EXCEED_LIMIT,
-        `押金抵扣超出剩余押金（剩余 ${(balance / 100).toFixed(2)} 元）`,
+        `押金抵扣超出剩余押金（剩余 ${formatYuanInt(balance)} 元）`,
       );
     }
   }
@@ -353,7 +354,7 @@ export class ChargingService {
             projectId: input.projectId,
             type: AdminInboxType.STAFF_CHARGE_SUBMIT,
             title: '交房缴费待财务确认',
-            content: `${project.name} ${customer.roomNo} ${customer.name} 交房缴费 ¥${(received / 100).toFixed(2)}，单号 ${orderNo}（登记人 ${payeeName}）`,
+            content: `${project.name} ${customer.roomNo} ${customer.name} 交房缴费 ¥${formatYuanInt(received)}，单号 ${orderNo}（登记人 ${payeeName}）`,
             linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
             bizRef: `receipt:${orderId}`,
             audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
@@ -566,7 +567,7 @@ export class ChargingService {
             projectId: input.projectId,
             type: AdminInboxType.STAFF_CHARGE_SUBMIT,
             title: '物业费续费待财务确认',
-            content: `${project.name} ${customer.roomNo} ${customer.name} 续费 ${input.months} 个月（${input.startMonth}~${endMonth}）¥${(received / 100).toFixed(2)}，单号 ${orderNo}（登记人 ${payeeName}）`,
+            content: `${project.name} ${customer.roomNo} ${customer.name} 续费 ${input.months} 个月（${input.startMonth}~${endMonth}）¥${formatYuanInt(received)}，单号 ${orderNo}（登记人 ${payeeName}）`,
             linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
             bizRef: `receipt:${orderId}`,
             audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
@@ -705,7 +706,7 @@ export class ChargingService {
           orderId,
           feeItemCode: FeeItemCode.PROPERTY_FEE,
           feeCategoryRef: category.id,
-          calcBasisSnapshot: `${category.name}：固定录入 ${(input.amount / 100).toFixed(2)}元`,
+          calcBasisSnapshot: `${category.name}：固定录入 ${formatYuanInt(input.amount)}元`,
           amount: input.amount,
         }),
       );
@@ -730,7 +731,7 @@ export class ChargingService {
             projectId: input.projectId,
             type: AdminInboxType.STAFF_CHARGE_SUBMIT,
             title: `${category.name}待财务确认`,
-            content: `${project.name} ${customer.roomNo} ${customer.name} ${category.name} ¥${(received / 100).toFixed(2)}，单号 ${orderNo}（登记人 ${payeeName}）`,
+            content: `${project.name} ${customer.roomNo} ${customer.name} ${category.name} ¥${formatYuanInt(received)}，单号 ${orderNo}（登记人 ${payeeName}）`,
             linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
             bizRef: `receipt:${orderId}`,
             audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
@@ -749,7 +750,7 @@ export class ChargingService {
           {
             feeItemCode: FeeItemCode.PROPERTY_FEE,
             amount: input.amount,
-            calcBasis: `${category.name}：固定录入 ${(input.amount / 100).toFixed(2)}元`,
+            calcBasis: `${category.name}：固定录入 ${formatYuanInt(input.amount)}元`,
             parameterSnapshot: {},
           },
         ],

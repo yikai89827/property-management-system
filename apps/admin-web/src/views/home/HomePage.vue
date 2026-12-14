@@ -193,7 +193,7 @@ const showFinanceWorkbench = computed(() => isFinanceRole.value && canStats.valu
 const showBossCharts = computed(() => isManagement.value && canStats.value && !showFinanceWorkbench.value);
 
 function yuan(cents: number) {
-  return `¥${(Number(cents || 0) / 100).toFixed(2)}`;
+  return `¥${String(Math.round((Number(cents||0))/100))}`;
 }
 
 const kpis = computed(() => [
@@ -319,7 +319,7 @@ function renderCategory() {
     .filter((c) => c.receivedAmount > 0)
     .map((c) => ({
       name: feeCategoryLabel(c.category, c.categoryLabel),
-      value: Number((c.receivedAmount / 100).toFixed(2)),
+      value: Math.round(c.receivedAmount / 100),
     }));
   categoryChart.setOption({
     tooltip: { trigger: 'item', formatter: '{b}: ¥{c} ({d}%)' },
