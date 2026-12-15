@@ -995,9 +995,9 @@ export class CustomerService {
         trackable['feeStartDate'] = v;
         customer.feeStartDate = String(v);
       },
-      decorateDate: (v) => {
-        trackable['decorateDate'] = v;
-        customer.decorateDate = v ? String(v) : undefined;
+      // 装修时间仅由「装修报备」写入，档案编辑忽略此字段，避免无报备却有装修时间导致业务口径混乱
+      decorateDate: () => {
+        /* ignored */
       },
       deliveryDate: (v) => {
         trackable['deliveryDate'] = v;

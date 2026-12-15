@@ -39,6 +39,7 @@ if [[ "${need_env}" -eq 1 ]]; then
 PORT=3000
 HOST=127.0.0.1
 DATABASE_PATH=/opt/pms/apps/server/data/pms.db
+BACKUP_DIR=/opt/pms/backup
 DB_AUTO_SYNC=true
 ENCRYPTION_KEY=${ENC}
 BLIND_INDEX_KEY=${BLIND}
@@ -51,6 +52,11 @@ H5_BASE_URL=http://www.ykbox.online/h5
 EOF
   echo "已生成 ${ENV_FILE}"
 fi
+# 已有 .env 时补齐备份目录（不覆盖已有配置）
+if [[ -f "${ENV_FILE}" ]] && ! grep -q '^BACKUP_DIR=' "${ENV_FILE}" 2>/dev/null; then
+  echo 'BACKUP_DIR=/opt/pms/backup' >> "${ENV_FILE}"
+fi
+mkdir -p /opt/pms/backup
 
 echo "==> Nginx"
 cp /opt/pms/deploy/nginx-pms.conf /etc/nginx/conf.d/pms.conf

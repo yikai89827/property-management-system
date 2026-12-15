@@ -2,9 +2,22 @@
   <div class="page">
     <el-card shadow="never">
       <template #header>
-        <div class="hd">
-          <span>备份管理</span>
-          <span class="hint">默认每天凌晨 3:00 自动备份，保留 30 天；可改时刻与保留天数，并支持第二副本目录</span>
+        <div class="hd-row">
+          <div class="hd">
+            <span>备份管理</span>
+            <span class="hint">
+              默认每天凌晨 3:00 自动备份，保留 30 天；兼容内网 Windows / Linux，路径按部署目录自动识别
+            </span>
+          </div>
+          <el-button
+            type="success"
+            size="large"
+            :loading="running"
+            :disabled="meta.running"
+            @click="runNow"
+          >
+            立即备份
+          </el-button>
         </div>
       </template>
 
@@ -17,72 +30,91 @@
         description="备份使用 SQLite VACUUM INTO 在线一致性快照；成功后做 integrity_check 与 SHA256 校验；可额外打压缩包并复制到第二目录。下载接口仅提供库文件/压缩包，不会单独下发 .env。含密钥的完整备份请在服务器备份目录中取用。"
       />
 
-      <el-form label-width="140px" class="cfg" v-loading="settingsLoading">
-        <el-row :gutter="16">
-          <el-col :span="8">
+      <el-form label-width="128px" class="cfg" v-loading="settingsLoading">
+        <el-row :gutter="24">
+          <el-col :xs="24" :sm="12" :md="8">
             <el-form-item label="启用定时备份">
               <el-switch v-model="form.enabled" />
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :md="8">
             <el-form-item label="每天备份时刻">
               <div class="time-row">
-                <el-input-number v-model="form.hour" :min="0" :max="23" controls-position="right" />
+                <el-input-number
+                  v-model="form.hour"
+                  :min="0"
+                  :max="23"
+                  :controls="true"
+                  controls-position="right"
+                  class="time-input"
+                />
                 <span>时</span>
-                <el-input-number v-model="form.minute" :min="0" :max="59" controls-position="right" />
+                <el-input-number
+                  v-model="form.minute"
+                  :min="0"
+                  :max="59"
+                  :controls="true"
+                  controls-position="right"
+                  class="time-input"
+                />
                 <span>分</span>
               </div>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :md="8">
             <el-form-item label="保留天数">
               <el-input-number
                 v-model="form.retainDays"
                 :min="defaults.RETAIN_DAYS_MIN"
                 :max="defaults.RETAIN_DAYS_MAX"
                 controls-position="right"
+                class="days-input"
               />
             </el-form-item>
           </el-col>
         </el-row>
 
-        <el-row :gutter="16">
-          <el-col :span="8">
+        <el-row :gutter="24">
+          <el-col :xs="24" :sm="12" :md="8">
             <el-form-item label="备份 .env">
               <el-switch v-model="form.includeEnv" />
               <span class="mini">还原解密必需</span>
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :md="8">
             <el-form-item label="完整性校验">
               <el-switch v-model="form.verifyIntegrity" />
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :md="8">
             <el-form-item label="生成压缩包">
               <el-switch v-model="form.keepArchive" />
             </el-form-item>
           </el-col>
         </el-row>
 
-        <el-row :gutter="16">
-          <el-col :span="8">
+        <el-row :gutter="24">
+          <el-col :xs="24" :sm="12" :md="8">
             <el-form-item label="启动错过补跑">
               <el-switch v-model="form.catchUpOnStartup" />
             </el-form-item>
           </el-col>
-          <el-col :span="16">
+          <el-col :xs="24" :sm="12" :md="16">
             <el-form-item label="第二副本目录">
               <el-input
                 v-model="form.mirrorDir"
                 clearable
-                placeholder="绝对路径；也可由环境变量 BACKUP_MIRROR_DIR 覆盖"
+                :placeholder="meta.mirrorPlaceholder || '可选；也可由环境变量 BACKUP_MIRROR_DIR 覆盖'"
               />
             </el-form-item>
           </el-col>
         </el-row>
 
-        <el-descriptions :column="2" border size="small" class="mb">
+        <p class="path-tip">
+          以下路径由服务端按当前运行环境自动识别（一期内网 Windows 常见为项目目录下的 backup\；Linux 生产多为 /opt/pms/backup），无需手工填写。
+        </p>
+        <el-descriptions :column="1" border size="small" class="mb path-box" title="运行时路径（自动识别）">
+          <el-descriptions-item label="运行系统">{{ meta.platformLabel || meta.platform || '—' }}</el-descriptions-item>
           <el-descriptions-item label="备份根目录">{{ meta.backupRoot || '—' }}</el-descriptions-item>
           <el-descriptions-item label="数据库路径">{{ meta.dbPath || '—' }}</el-descriptions-item>
           <el-descriptions-item label="有效镜像目录">{{ meta.mirrorEffective || '未配置' }}</el-descriptions-item>
@@ -91,7 +123,14 @@
 
         <el-form-item>
           <el-button type="primary" :loading="saving" @click="saveSettings">保存配置</el-button>
-          <el-button type="success" :loading="running" :disabled="meta.running" @click="runNow">立即备份</el-button>
+          <el-button
+            type="success"
+            :loading="running"
+            :disabled="meta.running"
+            @click="runNow"
+          >
+            立即备份
+          </el-button>
           <el-button @click="reloadAll">刷新</el-button>
         </el-form-item>
       </el-form>
@@ -99,9 +138,14 @@
 
     <el-card shadow="never" style="margin-top: 16px">
       <template #header>
-        <div class="hd">
-          <span>备份记录</span>
-          <span class="hint">成功 / 失败均有记录；失败会通知公司管理员站内信</span>
+        <div class="hd-row">
+          <div class="hd">
+            <span>备份记录</span>
+            <span class="hint">成功 / 失败均有记录；失败会通知公司管理员站内信</span>
+          </div>
+          <el-button type="success" plain :loading="running" :disabled="meta.running" @click="runNow">
+            立即备份
+          </el-button>
         </div>
       </template>
 
@@ -191,6 +235,9 @@ type SettingsView = {
   mirrorEffective?: string;
   nextRunAt?: string;
   running?: boolean;
+  platform?: string;
+  platformLabel?: string;
+  mirrorPlaceholder?: string;
   defaults?: typeof BACKUP_DEFAULTS;
 };
 
@@ -238,6 +285,9 @@ const meta = reactive({
   mirrorEffective: '',
   nextRunAt: '',
   running: false,
+  platform: '',
+  platformLabel: '',
+  mirrorPlaceholder: '',
 });
 
 function triggerLabel(t: string) {
@@ -284,6 +334,9 @@ async function loadSettings() {
     meta.mirrorEffective = data.mirrorEffective ?? '';
     meta.nextRunAt = data.nextRunAt ?? '';
     meta.running = !!data.running;
+    meta.platform = data.platform ?? '';
+    meta.platformLabel = data.platformLabel ?? '';
+    meta.mirrorPlaceholder = data.mirrorPlaceholder ?? '';
   } finally {
     settingsLoading.value = false;
   }
@@ -369,11 +422,38 @@ onMounted(() => {
 
 <style scoped>
 .page { padding: 0; }
-.hd { display: flex; flex-direction: column; gap: 4px; }
+.hd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.hd { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .hint { color: #909399; font-size: 12px; font-weight: normal; }
 .mb { margin-bottom: 16px; }
 .cfg { max-width: 1100px; }
-.time-row { display: flex; align-items: center; gap: 8px; }
+.time-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+.time-input {
+  width: 96px;
+}
+.days-input {
+  width: 120px;
+}
+.path-tip {
+  margin: 0 0 8px;
+  color: #909399;
+  font-size: 12px;
+}
+.path-box :deep(.el-descriptions__label) {
+  width: 120px;
+  white-space: nowrap;
+}
 .mini { margin-left: 8px; color: #909399; font-size: 12px; }
 .pager { margin-top: 12px; display: flex; justify-content: flex-end; }
 .bad { color: #f56c6c; }

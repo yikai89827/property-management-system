@@ -35,7 +35,7 @@
             <el-descriptions-item label="房屋面积">{{ (detail.houseAreaFen / 100).toFixed(2) }} ㎡</el-descriptions-item>
             <el-descriptions-item label="房屋状态">{{ statusLabels[detail.houseStatus] ?? detail.houseStatus }}</el-descriptions-item>
             <el-descriptions-item label="物业费起始">{{ detail.feeStartDate }}</el-descriptions-item>
-            <el-descriptions-item label="装修时间">{{ detail.decorateDate ?? '—' }}</el-descriptions-item>
+            <el-descriptions-item label="装修报备时间">{{ detail.decorateDate ?? '未报备' }}</el-descriptions-item>
             <el-descriptions-item label="交房时间">{{ detail.deliveryDate ? formatDate(detail.deliveryDate) : '未交房' }}</el-descriptions-item>
             <el-descriptions-item label="装修押金余额">{{ Math.round((detail.depositBalanceFen ?? 0) / 100) }} 元</el-descriptions-item>
             <el-descriptions-item label="合同签约">{{ detail.contractDate ?? '—' }}</el-descriptions-item>
@@ -226,7 +226,7 @@
         type="info"
         :closable="false"
         style="margin-bottom: 12px"
-        title="修改会写入变更历史。装修报备后房屋状态为「已装修」不可回退；空置优惠以报备为准。"
+        title="修改会写入变更历史。装修时间请在下方「装修报备」登记，报备后才可押金抵扣；报备后房屋状态为「已装修」不可回退。"
       />
       <el-form :model="editForm" label-width="110px">
         <el-form-item label="姓名" required>
@@ -272,9 +272,6 @@
             <el-option v-for="opt in houseStatusOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
           </el-select>
           <div class="status-tip">填写交房时间后，未交房会自动改为未装修</div>
-        </el-form-item>
-        <el-form-item label="装修时间">
-          <el-date-picker v-model="editForm.decorateDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" clearable />
         </el-form-item>
         <el-form-item label="合同签约">
           <el-date-picker v-model="editForm.contractDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" clearable />
@@ -401,7 +398,6 @@ const editForm = reactive({
   feeStartDate: '',
   deliveryDate: '' as string | undefined,
   houseStatus: HouseStatus.UNDELIVERED as string,
-  decorateDate: '' as string | undefined,
   contractDate: '' as string | undefined,
   depositBalanceYuan: 0,
 });
@@ -462,7 +458,6 @@ function openEdit() {
   if (editForm.deliveryDate && editForm.houseStatus === HouseStatus.UNDELIVERED) {
     editForm.houseStatus = HouseStatus.UNDECORATED;
   }
-  editForm.decorateDate = detail.value.decorateDate || undefined;
   editForm.contractDate = detail.value.contractDate || undefined;
   editForm.depositBalanceYuan = Math.round((detail.value.depositBalanceFen ?? 0) / 100);
   editVisible.value = true;
@@ -489,7 +484,6 @@ async function submitEdit() {
       feeStartDate: editForm.feeStartDate,
       deliveryDate: editForm.deliveryDate || '',
       houseStatus: editForm.houseStatus,
-      decorateDate: editForm.decorateDate || '',
       contractDate: editForm.contractDate || '',
       depositBalanceYuan: editForm.depositBalanceYuan,
     });

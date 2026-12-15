@@ -108,6 +108,7 @@ export class BackupService {
   statusSnapshot(settings: BackupSettingsEntity) {
     const now = new Date();
     const next = this.computeNextRun(settings, now);
+    const platform = process.platform;
     return {
       ...settings,
       defaults: BACKUP_DEFAULTS,
@@ -117,6 +118,11 @@ export class BackupService {
       mirrorEffective: this.resolveMirrorDir(settings),
       nextRunAt: next.toISOString(),
       running: this.running,
+      platform,
+      platformLabel: platform === 'win32' ? 'Windows' : platform === 'linux' ? 'Linux' : platform,
+      /** 内网 Windows 可用本机盘符或 UNC 共享作为第二副本，例如 D:\\pms-backups 或 \\\\nas\\pms-backups */
+      mirrorPlaceholder:
+        platform === 'win32' ? '例如 D:\\pms-backups 或 \\\\nas\\pms-backups' : '例如 /var/backups/pms-mirror',
     };
   }
 
@@ -418,12 +424,25 @@ export class BackupService {
 
   resolveBackupRoot(): string {
     if (process.env.BACKUP_DIR?.trim()) return path.resolve(process.env.BACKUP_DIR.trim());
-    // 默认：仓库根 backup/（cwd 一般为 apps/server）
+    // 未配置时：相对业务库所在项目根的 backup/（生产 cwd=apps/server → /opt/pms/backup）
+    const db = this.resolveDbPath();
+    // .../apps/server/data/pms.db → 上溯到仓库根
+    const serverDataDir = path.dirname(db);
+    const serverDir = path.dirname(serverDataDir);
+    const appsDir = path.dirname(serverDir);
+    const rootDir = path.dirname(appsDir);
+    if (path.basename(appsDir) === 'apps') {
+      return path.join(rootDir, 'backup');
+    }
     return path.resolve(process.cwd(), '..', '..', 'backup');
   }
 
   resolveDbPath(): string {
-    return path.resolve(process.cwd(), process.env.DATABASE_PATH ?? './data/pms.db');
+    const configured = process.env.DATABASE_PATH?.trim();
+    if (configured) {
+      return path.isAbsolute(configured) ? configured : path.resolve(process.cwd(), configured);
+    }
+    return path.resolve(process.cwd(), './data/pms.db');
   }
 
   resolveEnvPath(): string {

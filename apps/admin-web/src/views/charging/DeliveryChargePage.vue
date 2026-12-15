@@ -20,12 +20,12 @@
         <el-descriptions-item label="面积">{{ (previewData.customer.houseAreaFen / 100).toFixed(2) }}㎡</el-descriptions-item>
         <el-descriptions-item label="状态">{{ previewData.customer.houseStatusLabel }}</el-descriptions-item>
         <el-descriptions-item label="物业费起始">{{ previewData.customer.feeStartDate ?? '—' }}</el-descriptions-item>
-        <el-descriptions-item label="装修时间">{{ previewData.customer.decorateDate ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="装修报备时间">{{ previewData.customer.decorateDate ?? '未报备' }}</el-descriptions-item>
         <el-descriptions-item label="计费区间">{{ previewData.feeStartMonth }} ~ {{ previewData.feeEndMonth }}</el-descriptions-item>
         <el-descriptions-item label="欠费月数">{{ previewData.arrearsMonths }}</el-descriptions-item>
         <el-descriptions-item label="空置优惠资格">
-          <el-tag :type="previewData.customer.vacantEligible ? 'success' : 'warning'">
-            {{ previewData.customer.vacantEligibleLabel || (previewData.customer.vacantEligible ? '未装修，可选空置优惠' : '已装修，不可选空置优惠') }}
+          <el-tag :type="vacantAllowedForRange ? 'success' : 'warning'">
+            {{ previewData.customer.vacantEligibleLabel || (vacantAllowedForRange ? '本段可用' : '本段不可用') }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="押金抵扣">
@@ -57,15 +57,43 @@
           <span class="hint">默认年底，少数业主可改为次年某月（如买房后缴一年至次年同月前）</span>
         </el-form-item>
         <el-form-item label="优惠类型">
-          <el-select v-model="form.discountType" clearable style="width: 140px">
+          <el-select v-model="form.discountType" clearable style="width: 140px" @change="onDiscountTypeChange">
             <el-option v-for="(l, v) in discountLabels" :key="v" :label="l" :value="v" />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="form.discountType === 'VACANT'" label="空置优惠时段">
+          <el-date-picker
+            v-model="vacantPeriod"
+            type="monthrange"
+            value-format="YYYY-MM"
+            start-placeholder="优惠起"
+            end-placeholder="优惠止"
+            :clearable="false"
+            style="width: 240px"
+          />
+          <div class="period-hint">{{ vacantPeriodHintText }}</div>
+        </el-form-item>
         <el-form-item label="优惠金额（元）">
-          <el-input-number v-model="form.discountYuan" :min="0" :precision="0" :step="1" />
+          <el-input-number
+            v-model="form.discountYuan"
+            :min="0"
+            :precision="0"
+            :step="1"
+            :disabled="form.discountType === 'VACANT' && !vacantAllowedForRange"
+          />
         </el-form-item>
         <el-form-item label="押金抵扣（元）">
-          <el-input-number v-model="form.deductYuan" :min="0" :precision="0" :step="1" />
+          <el-input-number
+            v-model="form.deductYuan"
+            :min="0"
+            :max="deductMaxYuan"
+            :precision="0"
+            :step="1"
+            :disabled="!previewData.customer.depositDeductAllowed"
+          />
+          <div v-if="!previewData.customer.depositDeductAllowed" class="period-hint">
+            须先在客户档案完成装修报备后才可抵扣
+          </div>
         </el-form-item>
         <el-form-item label="收款方式" required>
           <el-select v-model="form.paymentMethodCode" style="width: 140px">
@@ -85,9 +113,17 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { DISCOUNT_TYPE_LABELS, FEE_ITEM_LABELS, yuanToFen } from '@pms/shared';
+import {
+  DISCOUNT_TYPE_LABELS,
+  DiscountType,
+  FEE_ITEM_LABELS,
+  parseVacantDiscountPolicy,
+  vacantDiscountPeriodHint,
+  VacantDiscountPolicy,
+  yuanToFen,
+} from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
 import ReceiptPreview from './ReceiptPreview.vue';
@@ -105,10 +141,93 @@ const feeEndMonth = ref('');
 const loading = ref(false);
 const charging = ref(false);
 const previewData = ref<Record<string, any> | null>(null);
+const vacantPeriod = ref<[string, string] | null>(null);
 const receiptVisible = ref(false);
 const receipt = ref<Record<string, any> | null>(null);
 const receiptPayer = ref<Record<string, any>>({});
 const form = reactive({ discountType: '', discountYuan: 0, deductYuan: 0, paymentMethodCode: 'CASH' });
+
+function addMonths(ym: string, delta: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const total = y * 12 + (m - 1) + delta;
+  return `${String(Math.floor(total / 12)).padStart(4, '0')}-${String((total % 12) + 1).padStart(2, '0')}`;
+}
+
+function monthDiffInclusive(start: string, end: string): number {
+  const [ys, ms] = start.split('-').map(Number);
+  const [ye, me] = end.split('-').map(Number);
+  return ye * 12 + me - (ys * 12 + ms) + 1;
+}
+
+const billingStart = computed(() => String(previewData.value?.feeStartMonth || ''));
+const billingMonths = computed(() => Math.max(1, Number(previewData.value?.arrearsMonths) || 1));
+
+function lastVacantEligibleMonth(): string | null {
+  const decorateDate = String(previewData.value?.customer?.decorateDate ?? '').trim();
+  if (!decorateDate) return null;
+  const policy = parseVacantDiscountPolicy(previewData.value?.customer?.vacantPolicy ?? VacantDiscountPolicy.BY_YEAR);
+  if (policy === VacantDiscountPolicy.BY_YEAR) {
+    const y = Number(decorateDate.slice(0, 4));
+    return `${y - 1}-12`;
+  }
+  if (policy === VacantDiscountPolicy.BY_MONTH) {
+    return addMonths(decorateDate.slice(0, 7), -1);
+  }
+  return null;
+}
+
+function syncVacantPeriod() {
+  const start = billingStart.value;
+  const end = String(previewData.value?.feeEndMonth || feeEndMonth.value || '');
+  if (!start || !end) {
+    vacantPeriod.value = null;
+    return;
+  }
+  const last = lastVacantEligibleMonth();
+  if (!last) {
+    vacantPeriod.value = [start, end];
+    return;
+  }
+  if (start > last) {
+    vacantPeriod.value = null;
+    return;
+  }
+  vacantPeriod.value = [start, end <= last ? end : last];
+}
+
+const vacantHint = computed(() => {
+  if (!billingStart.value) return { allowed: false, periodLabel: '', eligibleLabel: '', reason: '' };
+  return vacantDiscountPeriodHint({
+    policy: parseVacantDiscountPolicy(previewData.value?.customer?.vacantPolicy ?? VacantDiscountPolicy.BY_YEAR),
+    houseStatus: previewData.value?.customer?.houseStatus,
+    decorateDate: previewData.value?.customer?.decorateDate,
+    startMonth: billingStart.value,
+    months: billingMonths.value,
+  });
+});
+
+const vacantAllowedForRange = computed(() => vacantHint.value.allowed);
+const vacantPeriodHintText = computed(
+  () => previewData.value?.customer?.vacantPeriodLabel || vacantHint.value.periodLabel || '',
+);
+
+const deductMaxYuan = computed(() => {
+  const bal = Math.round((Number(previewData.value?.customer?.depositBalanceFen) || 0) / 100);
+  // 交房单会新收装修押金，可抵扣上限放宽到余额+本笔预估押金项（后端仍会严格校验）
+  const depositItem = (previewData.value?.feeItems || []).find((i: any) => i.feeItemCode === 'DEPOSIT_DECORATION');
+  const collected = depositItem ? Math.round(Number(depositItem.amount) / 100) : 0;
+  return Math.max(0, bal + collected);
+});
+
+function onDiscountTypeChange() {
+  if (form.discountType === DiscountType.VACANT) {
+    syncVacantPeriod();
+    if (!vacantAllowedForRange.value) {
+      ElMessage.warning(vacantHint.value.reason || '当前计费月段不可享受空置房优惠');
+      form.discountYuan = 0;
+    }
+  }
+}
 
 async function fetchPreview(endMonth?: string) {
   const pid = requireProjectId();
@@ -130,6 +249,8 @@ async function preview() {
     if (!data) return;
     previewData.value = data;
     feeEndMonth.value = data.feeEndMonth || data.defaultFeeEndMonth || '';
+    form.deductYuan = 0;
+    syncVacantPeriod();
   } catch {
     previewData.value = null;
   } finally {
@@ -144,6 +265,10 @@ async function onFeeEndMonthChange() {
     const data = await fetchPreview(feeEndMonth.value);
     if (!data) return;
     previewData.value = data;
+    syncVacantPeriod();
+    if (form.discountType === DiscountType.VACANT && !vacantAllowedForRange.value) {
+      form.discountYuan = 0;
+    }
   } catch {
     // 拦截器已提示
   } finally {
@@ -156,6 +281,21 @@ async function submit() {
   if (!pid) return;
   if (!form.paymentMethodCode) {
     ElMessage.warning('请选择收款方式');
+    return;
+  }
+  if (form.discountType === DiscountType.VACANT && !vacantAllowedForRange.value) {
+    ElMessage.warning(vacantHint.value.reason || '当前计费月段不可享受空置房优惠');
+    return;
+  }
+  if (form.discountType === DiscountType.VACANT && vacantPeriod.value) {
+    const [ps, pe] = vacantPeriod.value;
+    if (ps && pe && monthDiffInclusive(ps, pe) < 1) {
+      ElMessage.warning('空置优惠时段无效');
+      return;
+    }
+  }
+  if (form.deductYuan > 0 && !previewData.value?.customer?.depositDeductAllowed) {
+    ElMessage.warning('未进行装修报备不可押金抵扣；请先在客户档案中登记装修报备');
     return;
   }
   charging.value = true;
@@ -196,6 +336,7 @@ async function submit() {
     previewData.value = null;
     roomNo.value = '';
     feeEndMonth.value = '';
+    vacantPeriod.value = null;
   } catch {
     // PMS-4001/4002/4003/4004 由拦截器回显
   } finally {
@@ -214,4 +355,5 @@ onMounted(async () => {
 .total { text-align: right; font-size: 16px; margin-top: 8px; }
 .total span { color: #f56c6c; font-weight: bold; }
 .hint { margin-left: 8px; color: #909399; font-size: 12px; }
+.period-hint { margin-top: 4px; color: #909399; font-size: 12px; line-height: 1.4; }
 </style>

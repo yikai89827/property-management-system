@@ -200,9 +200,6 @@
         <el-form-item label="物业费起始时间" required>
           <el-date-picker v-model="form.feeStartDate" type="date" value-format="YYYY-MM-DD" />
         </el-form-item>
-        <el-form-item label="装修时间">
-          <el-date-picker v-model="form.decorateDate" type="date" value-format="YYYY-MM-DD" />
-        </el-form-item>
         <el-form-item label="合同签约时间">
           <el-date-picker v-model="form.contractDate" type="date" value-format="YYYY-MM-DD" />
         </el-form-item>
@@ -326,7 +323,6 @@ const form = reactive({
   idCard: '',
   houseArea: 100,
   feeStartDate: '',
-  decorateDate: '',
   contractDate: '',
   houseStatus: HouseStatus.UNDELIVERED,
   confirmAfterCreate: true,
@@ -361,7 +357,7 @@ function openCreate() {
     residentType: ResidentType.OWNER,
     propertyType: PropertyType.RESIDENTIAL,
     name: '', phone: '', roomNo: '', idCard: '',
-    houseArea: 100, feeStartDate: '', decorateDate: '', contractDate: '',
+    houseArea: 100, feeStartDate: '', contractDate: '',
     houseStatus: HouseStatus.UNDELIVERED,
     confirmAfterCreate: true,
   });
@@ -419,7 +415,7 @@ function downloadTemplate() {
     ['5. 已缴月数：期初已缴清的月份数（从起始月起连续已缴），用于系统启用前的历史缴费'],
     ['6. 交房时间：期初已交房客户请填写；填写后房屋状态不会再显示为「未交房」'],
     ['7. 装修押金余额：单位元，填写尚未抵扣的剩余装修押金，允许填 0（存量已清零）；与交房收取的押金统一在「押金统计」查询'],
-    ['8. 房屋状态：未交房 / 未装修 / 已装修；有装修日期或完成装修报备后系统记为已装修'],
+    ['8. 房屋状态：未交房 / 未装修 / 已装修；装修时间请在档案「装修报备」中登记，报备后才可押金抵扣'],
     ['9. 住户类型：业主 / 租户'],
     ['10. 请删除示例行后再导入正式数据；单次建议不超过 2000 行'],
   ]);
@@ -593,7 +589,6 @@ async function submit() {
       projectId: pid,
       idCard: form.idCard.trim() || undefined,
       contractDate: form.contractDate || undefined,
-      decorateDate: form.decorateDate || undefined,
     });
     if (confirmAfterCreate && created?.id) {
       await http.post(`/customers/${created.id}/confirm-profile`);

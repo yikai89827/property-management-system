@@ -106,7 +106,11 @@
             :max="Math.round((((customerInfo?.depositBalanceFen as number) ?? 0) / 100))"
             :precision="0"
             :step="1"
+            :disabled="!customerInfo?.depositDeductAllowed"
           />
+          <div v-if="customerInfo && !customerInfo.depositDeductAllowed" class="period-hint">
+            须先在客户档案完成装修报备后才可抵扣
+          </div>
         </el-form-item>
         <el-form-item label="收款方式" required>
           <el-select v-model="form.paymentMethodCode" style="width: 140px">
@@ -339,6 +343,10 @@ async function submit() {
   }
   if (form.discountType === DiscountType.VACANT && !vacantAllowedForRange.value) {
     ElMessage.warning(vacantHint.value.reason || '当前月段不可享受空置房优惠');
+    return;
+  }
+  if (form.deductYuan > 0 && !customerInfo.value?.depositDeductAllowed) {
+    ElMessage.warning('未进行装修报备不可押金抵扣；请先在客户档案中登记装修报备');
     return;
   }
   charging.value = true;

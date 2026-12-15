@@ -68,20 +68,30 @@ cd apps/owner-h5 && npx vue-tsc --noEmit
 
 ### 管理端自动备份（推荐）
 
-服务端内置定时备份（默认每天 **03:00**，保留 **30 天**）：
+服务端内置定时备份（默认每天 **03:00**，保留 **30 天**），**Windows / Linux 均可**：
 
 - 管理端 → **系统管理 → 备份管理**：可改时刻/保留天数、第二副本目录、立即备份、查看记录与下载
-- 冗余措施：`integrity_check`、SHA256、目录+压缩包、可选镜像目录（`BACKUP_MIRROR_DIR` 或页面配置）、启动错过补跑、失败站内信通知管理员
-- 环境变量：`BACKUP_DIR`（备份根目录，默认仓库 `backup/`）、`BACKUP_MIRROR_DIR`（第二副本，优先于页面配置）
+- 路径自动识别：相对业务库定位项目根下的 `backup/`（Windows 如 `D:\work\...\backup`，Linux 如 `/opt/pms/backup`）
+- 冗余措施：`integrity_check`、SHA256、目录+压缩包、可选第二副本（本机盘符 / UNC 共享 / Linux 路径）、启动错过补跑、失败站内信
+- 环境变量：`BACKUP_DIR`、`BACKUP_MIRROR_DIR`（可选覆盖；Windows 示例 `D:\pms-backups`、`\\nas\pms-backups`）
 
 权限点：`backup:manage`（公司管理员默认具备；升级后重启一次即可由 seed 补齐）。
 
+### 一期内网 Windows 服务器
+
+一期若部署在物业公司内网 Windows 机：
+
+1. 用 NSSM / pm2-windows / 计划任务 常驻 `apps/server`（保证开机自启）
+2. 打开管理端「备份管理」确认运行系统为 Windows、备份根目录正确，点一次「立即备份」验证
+3. 建议把「第二副本目录」设到另一块盘或 NAS（如 `E:\pms-backups`、`\\fileserver\pms-backups`），单盘故障仍可恢复
+4. 脚本兜底仍可用下方 `scripts\backup-pms.ps1`（与管理端备份互为补充）
+
 ### 脚本备份（运维兜底）
 
-**本机（Windows）：**
+**本机 / 内网 Windows：**
 
 ```powershell
-# 备份 → backup/pms-yyyyMMdd-HHmmss/ 与同名 .zip（默认保留最近 14 份）
+# 备份 → backup/pms-yyyyMMdd-HHmmss/ 与同名 .zip（默认保留 30 份）
 pnpm backup
 # 或
 powershell -ExecutionPolicy Bypass -File .\scripts\backup-pms.ps1 -OutDir D:\pms-backups -Keep 30
@@ -90,7 +100,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\backup-pms.ps1 -OutDir D:\pms
 powershell -ExecutionPolicy Bypass -File .\scripts\restore-pms.ps1 -BackupPath .\backup\pms-20261210-103000.zip
 ```
 
-**生产机（Linux，默认根目录 `/opt/pms`）：**
+**公网 / Linux 生产（默认根目录 `/opt/pms`）：**
 
 ```bash
 bash deploy/backup-pms.sh
