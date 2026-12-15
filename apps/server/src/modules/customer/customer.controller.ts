@@ -74,6 +74,20 @@ class ImportCustomersDto {
   rows!: Record<string, unknown>[];
 }
 
+class ImportDecorateFilingsDto {
+  @IsOptional()
+  @IsNumber()
+  defaultProjectId?: number;
+
+  /** 未交房客户是否自动记交房后报备（期初存量默认 true） */
+  @IsOptional()
+  @IsBoolean()
+  autoMarkDelivered?: boolean;
+
+  @IsArray()
+  rows!: Record<string, unknown>[];
+}
+
 class UpdateCustomerDto {
   @IsOptional() name?: string;
   @IsOptional() phone?: string;
@@ -194,6 +208,18 @@ export class CustomerController {
     return this.customerService.importBatch(this.companyId(), {
       defaultProjectId: dto.defaultProjectId,
       confirmProfile: dto.confirmProfile ?? true,
+      rows: Array.isArray(dto.rows) ? dto.rows : [],
+    });
+  }
+
+  /** 批量导入装修报备（按项目+房号匹配；原「装修时间」可作开始日期） */
+  @RequirePermissions(PermissionCodes.CUSTOMER_DECORATE)
+  @Audit('DECORATE_FILING_IMPORT')
+  @Post('customers/decorate-filings/import')
+  importDecorateFilings(@Body() dto: ImportDecorateFilingsDto) {
+    return this.customerService.importDecorateFilingsBatch(this.companyId(), this.userId(), {
+      defaultProjectId: dto.defaultProjectId,
+      autoMarkDelivered: dto.autoMarkDelivered ?? true,
       rows: Array.isArray(dto.rows) ? dto.rows : [],
     });
   }

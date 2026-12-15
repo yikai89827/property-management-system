@@ -852,6 +852,7 @@ export class CustomerService {
     userId: number,
     customerId: number,
     input: { startDate: string; endDate?: string; remark?: string },
+    options?: { skipInbox?: boolean; autoMarkDelivered?: boolean },
   ) {
     const customer = await this.getOrThrow(companyId, customerId);
     if (!input.startDate) {
@@ -880,42 +881,172 @@ export class CustomerService {
     const before = normalizeHouseStatus(customer.houseStatus);
     if (before !== HouseStatus.DECORATED) {
       if (before === HouseStatus.UNDELIVERED) {
-        throw new BusinessException(
-          ErrorCodes.VALIDATION_FAILED,
-          '未交房不可直接装修报备；请先完成交房缴费或在档案中填写交房时间',
+        if (!options?.autoMarkDelivered) {
+          throw new BusinessException(
+            ErrorCodes.VALIDATION_FAILED,
+            '未交房不可直接装修报备；请先完成交房缴费或在档案中填写交房时间',
+          );
+        }
+        // 期初批量导入：未交房先记交房日=报备开始日，再记已装修
+        const fromUndelivered = customer.houseStatus;
+        customer.deliveryDate = customer.deliveryDate || input.startDate;
+        customer.houseStatus = HouseStatus.DECORATED;
+        await this.changeLogRepo.save(
+          this.changeLogRepo.create({
+            companyId,
+            customerId,
+            operatorId: userId,
+            fieldName: '房屋状态',
+            oldValue: fromUndelivered,
+            newValue: HouseStatus.DECORATED,
+            changedAt: new Date().toISOString(),
+          }),
+        );
+      } else {
+        const from = customer.houseStatus;
+        customer.houseStatus = HouseStatus.DECORATED;
+        await this.changeLogRepo.save(
+          this.changeLogRepo.create({
+            companyId,
+            customerId,
+            operatorId: userId,
+            fieldName: '房屋状态',
+            oldValue: from,
+            newValue: HouseStatus.DECORATED,
+            changedAt: new Date().toISOString(),
+          }),
         );
       }
-      const from = customer.houseStatus;
-      customer.houseStatus = HouseStatus.DECORATED;
-      await this.changeLogRepo.save(
-        this.changeLogRepo.create({
-          companyId,
-          customerId,
-          operatorId: userId,
-          fieldName: '房屋状态',
-          oldValue: from,
-          newValue: HouseStatus.DECORATED,
-          changedAt: new Date().toISOString(),
-        }),
-      );
     }
     await this.customerRepo.save(customer);
 
-    const project = await this.projectRepo.findOne({ where: { id: customer.projectId } });
-    const operator = await this.userRepo.findOne({ where: { id: userId } });
-    await this.adminInboxService.create({
-      companyId,
-      projectId: customer.projectId,
-      type: AdminInboxType.CUSTOMER_DECORATE,
-      title: '装修报备已登记',
-      content: `${project?.name ?? ''} ${customer.roomNo} ${customer.name} 装修报备自 ${input.startDate}${
-        input.endDate ? ` 至 ${input.endDate}` : ''
-      }（操作人 ${operator?.realName ?? userId}）`,
-      linkPath: `/customers/${customer.id}`,
-      bizRef: `customer:${customer.id}:decorate:${filing.id}`,
-    });
+    if (!options?.skipInbox) {
+      const project = await this.projectRepo.findOne({ where: { id: customer.projectId } });
+      const operator = await this.userRepo.findOne({ where: { id: userId } });
+      await this.adminInboxService.create({
+        companyId,
+        projectId: customer.projectId,
+        type: AdminInboxType.CUSTOMER_DECORATE,
+        title: '装修报备已登记',
+        content: `${project?.name ?? ''} ${customer.roomNo} ${customer.name} 装修报备自 ${input.startDate}${
+          input.endDate ? ` 至 ${input.endDate}` : ''
+        }（操作人 ${operator?.realName ?? userId}）`,
+        linkPath: `/customers/${customer.id}`,
+        bizRef: `customer:${customer.id}:decorate:${filing.id}`,
+      });
+    }
 
     return filing;
+  }
+
+  /**
+   * Excel 批量导入装修报备（期初存量）：按项目+房号匹配客户，写入报备并允许押金抵扣。
+   * 列：项目编号/项目名称、房号、装修开始日期（或装修时间/报备开始）、结束日期、备注。
+   */
+  async importDecorateFilingsBatch(
+    companyId: number,
+    userId: number,
+    input: {
+      defaultProjectId?: number;
+      /** 未交房客户是否自动记交房并报备（期初导入用） */
+      autoMarkDelivered?: boolean;
+      rows: Array<Record<string, unknown>>;
+    },
+  ) {
+    const projects = await this.projectRepo.find({ where: { companyId } });
+    const byId = new Map(projects.map((p) => [p.id, p]));
+    const byName = new Map(projects.map((p) => [p.name.trim(), p]));
+
+    const success: { row: number; roomNo: string; customerId: number }[] = [];
+    const failed: { row: number; roomNo?: string; reason: string }[] = [];
+
+    for (let i = 0; i < input.rows.length; i++) {
+      const raw = input.rows[i];
+      const rowNo = i + 2;
+      try {
+        const get = (...keys: string[]) => {
+          for (const k of keys) {
+            const hit = Object.keys(raw).find((h) => h.trim() === k || h.replace(/\s/g, '') === k.replace(/\s/g, ''));
+            if (hit != null && raw[hit] !== undefined && raw[hit] !== null && String(raw[hit]).trim() !== '') {
+              return raw[hit];
+            }
+          }
+          // 模糊列名
+          for (const k of keys) {
+            const hit = Object.keys(raw).find((h) => h.includes(k));
+            if (hit != null && raw[hit] !== undefined && raw[hit] !== null && String(raw[hit]).trim() !== '') {
+              return raw[hit];
+            }
+          }
+          return undefined;
+        };
+
+        const roomNo = String(get('房号', 'roomNo') ?? '').trim();
+        const startRaw = get('装修开始日期', '报备开始', '装修时间', '装修日期', 'startDate', 'decorateDate');
+        const endRaw = get('装修结束日期', '报备结束', '结束日期', 'endDate');
+        const remark = String(get('备注', 'remark') ?? '').trim() || undefined;
+        const projectIdRaw = get('项目编号', 'projectId');
+        const projectName = String(get('项目名称', 'projectName') ?? '').trim();
+
+        if (!roomNo && !startRaw) continue; // 空行
+
+        let projectId =
+          projectIdRaw != null && String(projectIdRaw).trim() !== ''
+            ? Number(projectIdRaw)
+            : input.defaultProjectId;
+        if ((!projectId || !byId.has(projectId)) && projectName) {
+          projectId = byName.get(projectName)?.id;
+        }
+        if (!projectId || !byId.has(projectId)) {
+          throw new Error('项目不存在，请填写项目编号/名称或选择默认项目');
+        }
+        if (!roomNo) throw new Error('房号必填');
+
+        const startDate = this.normalizeImportDate(startRaw, true);
+        if (!startDate) throw new Error('装修开始日期必填（可用原「装修时间」列）');
+        const endDate = endRaw != null && String(endRaw).trim() !== '' ? this.normalizeImportDate(endRaw, true) : undefined;
+
+        const customer = await this.customerRepo.findOne({
+          where: { companyId, projectId, roomNo },
+        });
+        if (!customer || customer.deletedAt) {
+          throw new Error(`未找到客户：项目 ${projectId} 房号 ${roomNo}`);
+        }
+
+        await this.createDecorateFiling(
+          companyId,
+          userId,
+          customer.id,
+          { startDate, endDate: endDate || undefined, remark },
+          { skipInbox: true, autoMarkDelivered: !!input.autoMarkDelivered },
+        );
+        success.push({ row: rowNo, roomNo, customerId: customer.id });
+      } catch (e) {
+        let reason = e instanceof Error ? e.message : String(e);
+        if (e instanceof BusinessException) {
+          const body = e.getResponse();
+          if (body && typeof body === 'object' && 'message' in body) {
+            reason = String((body as { message?: string }).message || reason);
+          }
+        }
+        const rawRow = input.rows[i] as Record<string, unknown>;
+        const roomHint =
+          Object.entries(rawRow).find(([k]) => k.includes('房号') || k === 'roomNo')?.[1] ?? '';
+        failed.push({
+          row: rowNo,
+          roomNo: String(roomHint || ''),
+          reason,
+        });
+      }
+    }
+
+    return {
+      total: success.length + failed.length,
+      successCount: success.length,
+      failedCount: failed.length,
+      success,
+      failed,
+    };
   }
 
   async closeDecorateFiling(companyId: number, customerId: number, filingId: number, endDate?: string) {

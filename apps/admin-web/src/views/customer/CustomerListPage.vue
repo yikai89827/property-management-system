@@ -4,8 +4,9 @@
       <div class="card-header">
         <span>客户档案</span>
         <div class="header-actions">
-          <el-button v-if="auth.hasPermission('customer:create')" @click="downloadTemplate">下载导入模板</el-button>
-          <el-button v-if="auth.hasPermission('customer:create')" @click="openImport">Excel 一键导入</el-button>
+          <el-button v-if="auth.hasPermission('customer:create')" @click="downloadTemplate">下载客户导入模板</el-button>
+          <el-button v-if="auth.hasPermission('customer:create')" @click="openImport">Excel 导入客户</el-button>
+          <el-button v-if="auth.hasPermission('customer:decorate')" @click="openDecorateImport">装修报备批量导入</el-button>
           <el-button v-if="auth.hasPermission('customer:create')" type="primary" @click="openCreate">新建客户</el-button>
         </div>
       </div>
@@ -167,6 +168,89 @@
       </template>
     </el-dialog>
 
+    <el-dialog
+      v-model="decorateImportVisible"
+      title="装修报备批量导入"
+      width="720"
+      class="import-dialog"
+      destroy-on-close
+    >
+      <el-alert type="info" :closable="false" show-icon class="import-tip-alert">
+        <template #title>
+          用于把原先「客户档案装修时间」补成正式装修报备（报备后才可押金抵扣）。按项目+房号匹配已有客户；可用原装修时间列作为开始日期。
+        </template>
+      </el-alert>
+      <div class="import-meta">
+        <div class="meta-item">
+          <span class="meta-label">默认项目</span>
+          <el-tag type="primary" effect="plain">{{ projectName }}</el-tag>
+        </div>
+        <el-checkbox v-model="decorateAutoDeliver">未交房客户自动记交房并报备（期初存量建议勾选）</el-checkbox>
+      </div>
+      <el-upload
+        class="import-uploader"
+        drag
+        :auto-upload="false"
+        :show-file-list="false"
+        accept=".xlsx,.xls"
+        :disabled="decorateImporting"
+        @change="onDecorateUploadChange"
+      >
+        <div class="upload-inner">
+          <el-icon class="upload-icon" :size="40"><UploadFilled /></el-icon>
+          <div class="upload-title">将 Excel 拖到此处，或<em>点击选择文件</em></div>
+          <div class="upload-sub">列：项目编号/名称、房号、装修开始日期（或装修时间）、结束日期、备注</div>
+        </div>
+      </el-upload>
+      <div v-if="decorateFileName" class="file-chip">
+        <el-icon><Document /></el-icon>
+        <span class="file-name" :title="decorateFileName">{{ decorateFileName }}</span>
+        <el-tag size="small" type="success" effect="plain">已读取 {{ decorateRows.length }} 行</el-tag>
+        <el-button link type="danger" @click="clearDecorateImportFile">清除</el-button>
+      </div>
+      <div v-if="decorateImportResult" class="import-result">
+        <div class="result-stats">
+          <div class="stat-card total">
+            <div class="stat-num">{{ decorateImportResult.total }}</div>
+            <div class="stat-label">合计行数</div>
+          </div>
+          <div class="stat-card success">
+            <div class="stat-num">{{ decorateImportResult.successCount }}</div>
+            <div class="stat-label">成功</div>
+          </div>
+          <div class="stat-card fail">
+            <div class="stat-num">{{ decorateImportResult.failedCount }}</div>
+            <div class="stat-label">失败</div>
+          </div>
+        </div>
+        <el-table
+          v-if="decorateImportResult.failed?.length"
+          :data="decorateImportResult.failed"
+          size="small"
+          border
+          stripe
+          max-height="240"
+          class="fail-table"
+        >
+          <el-table-column prop="row" label="行号" width="70" />
+          <el-table-column prop="roomNo" label="房号" width="100" />
+          <el-table-column prop="reason" label="失败原因" min-width="220" show-overflow-tooltip />
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="downloadDecorateTemplate">下载报备模板</el-button>
+        <el-button @click="decorateImportVisible = false">关闭</el-button>
+        <el-button
+          type="primary"
+          :loading="decorateImporting"
+          :disabled="!decorateRows.length"
+          @click="submitDecorateImport"
+        >
+          开始导入{{ decorateRows.length ? `（${decorateRows.length} 行）` : '' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="dialogVisible" title="新建客户档案" width="640">
       <el-form :model="form" label-width="140px">
         <el-form-item label="所属项目">
@@ -295,6 +379,18 @@ const importResult = ref<{
   failed: { row: number; roomNo?: string; reason: string }[];
 } | null>(null);
 const importFileName = ref('');
+
+const decorateImportVisible = ref(false);
+const decorateAutoDeliver = ref(true);
+const decorateRows = ref<Record<string, unknown>[]>([]);
+const decorateImporting = ref(false);
+const decorateImportResult = ref<{
+  total: number;
+  successCount: number;
+  failedCount: number;
+  failed: { row: number; roomNo?: string; reason: string }[];
+} | null>(null);
+const decorateFileName = ref('');
 
 const TEMPLATE_HEADERS = [
   '项目编号',
@@ -553,6 +649,105 @@ async function submitImport() {
     await load();
   } finally {
     importing.value = false;
+  }
+}
+
+function downloadDecorateTemplate() {
+  const sample = [
+    {
+      项目编号: currentProjectId.value ?? '',
+      项目名称: projectName.value || '',
+      房号: '1-101',
+      装修开始日期: '2023-06-01',
+      装修结束日期: '',
+      备注: '期初补录',
+    },
+  ];
+  const sheet = XLSX.utils.json_to_sheet(sample);
+  const guide = XLSX.utils.aoa_to_sheet([
+    ['填写说明'],
+    ['1. 必填：房号、装修开始日期（也可用列名「装修时间」「装修日期」）'],
+    ['2. 项目：可填项目编号或项目名称；都空则使用当前顶部项目'],
+    ['3. 按项目+房号匹配已有客户；导入后生成有效装修报备，才可押金抵扣'],
+    ['4. 若客户仍为未交房，勾选「自动记交房」后会以报备开始日记为已交房并完成报备'],
+    ['5. 可从原客户表抽出「房号+装修时间」两列直接导入'],
+    ['6. 请删除示例行后再导入；单次建议不超过 2000 行'],
+  ]);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, '装修报备导入');
+  XLSX.utils.book_append_sheet(book, guide, '填写说明');
+  XLSX.writeFile(book, '装修报备导入模板.xlsx');
+  ElMessage.success('报备模板已下载');
+}
+
+function openDecorateImport() {
+  if (!requireProjectId()) return;
+  if (!auth.hasPermission('customer:decorate')) {
+    ElMessage.warning('无装修报备权限');
+    return;
+  }
+  clearDecorateImportFile();
+  decorateImportVisible.value = true;
+}
+
+function clearDecorateImportFile() {
+  decorateRows.value = [];
+  decorateImportResult.value = null;
+  decorateFileName.value = '';
+}
+
+function onDecorateUploadChange(uploadFile: UploadFile) {
+  const file = uploadFile.raw;
+  if (!file) return;
+  decorateFileName.value = file.name;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = new Uint8Array(reader.result as ArrayBuffer);
+      const wb = XLSX.read(data, { type: 'array', cellDates: true, cellNF: false, cellText: false });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: true });
+      decorateRows.value = rows
+        .filter((r) => Object.values(r).some((v) => String(v ?? '').trim() !== ''))
+        .map(normalizeImportRow);
+      decorateImportResult.value = null;
+      ElMessage.success(`已读取 ${decorateRows.value.length} 行，请点击开始导入`);
+    } catch {
+      ElMessage.error('无法解析 Excel，请使用下载的报备模板');
+      clearDecorateImportFile();
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+async function submitDecorateImport() {
+  const pid = requireProjectId();
+  if (!pid) return;
+  if (!decorateRows.value.length) {
+    ElMessage.warning('请先选择 Excel 文件');
+    return;
+  }
+  decorateImporting.value = true;
+  try {
+    decorateImportResult.value = await http.post<
+      never,
+      {
+        total: number;
+        successCount: number;
+        failedCount: number;
+        failed: { row: number; roomNo?: string; reason: string }[];
+      }
+    >('/customers/decorate-filings/import', {
+      defaultProjectId: pid,
+      autoMarkDelivered: decorateAutoDeliver.value,
+      rows: decorateRows.value,
+    });
+    ElMessage.success(
+      `报备导入完成：成功 ${decorateImportResult.value.successCount}，失败 ${decorateImportResult.value.failedCount}`,
+    );
+    await load();
+  } finally {
+    decorateImporting.value = false;
   }
 }
 
