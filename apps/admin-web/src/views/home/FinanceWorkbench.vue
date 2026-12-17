@@ -401,6 +401,11 @@ onUnmounted(() => {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+@media (max-width: 480px) {
+  .kpi-row {
+    grid-template-columns: 1fr;
+  }
+}
 .kpi {
   padding: 14px 16px;
   border: 1px solid var(--el-border-color-lighter);

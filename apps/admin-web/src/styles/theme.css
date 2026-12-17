@@ -39,3 +39,73 @@ html.dark .el-menu {
 html.dark .el-card {
   --el-card-bg-color: var(--pms-surface);
 }
+
+/* —— 管理端移动端体验优先（≤768px）—— */
+@media (max-width: 768px) {
+  html,
+  body,
+  #app {
+    overscroll-behavior-y: none;
+  }
+
+  /* 表格可横滑，避免挤扁列 */
+  .el-table {
+    width: 100%;
+  }
+  .el-card .el-table,
+  .el-main .el-table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* 筛选区：行内表单改为换行堆叠 */
+  .el-form--inline .el-form-item {
+    margin-right: 8px;
+    margin-bottom: 8px;
+  }
+
+  /* 弹窗尽量占满可视区，触控好点 */
+  .el-dialog {
+    --el-dialog-width: min(96vw, 640px) !important;
+    margin-top: 8vh !important;
+  }
+  .el-dialog.is-fullscreen,
+  .el-overlay-dialog .el-dialog {
+    max-width: 96vw;
+  }
+  .el-message-box {
+    width: min(92vw, 420px) !important;
+  }
+
+  /* 卡片/分页更紧凑 */
+  .el-card {
+    --el-card-padding: 12px;
+  }
+  .el-card__header {
+    padding: 12px;
+  }
+  .el-pagination {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    justify-content: flex-end;
+  }
+
+  /* 描述列表、表单项在窄屏更易读 */
+  .el-descriptions {
+    --el-descriptions-table-border: var(--pms-border);
+  }
+  .el-form-item__label {
+    height: auto;
+    line-height: 1.4;
+  }
+
+  /* 顶部操作按钮区允许换行 */
+  .card-header,
+  .header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+}

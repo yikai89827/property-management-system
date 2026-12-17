@@ -1,72 +1,22 @@
 <template>
-  <el-container class="layout">
-    <el-aside :width="asideWidth" class="aside" :class="{ collapsed: collapsed }">
+  <el-container class="layout" :class="{ 'is-mobile': isMobile }">
+    <!-- 桌面端侧栏；移动端不占位，全屏给内容 -->
+    <el-aside
+      v-show="!isMobile"
+      :width="asideWidth"
+      class="aside"
+      :class="{ collapsed: collapsed }"
+    >
       <div class="logo" :title="companyName">
         <span v-if="collapsed" class="logo-mark">卓</span>
         <span v-else class="logo-text">{{ companyName }}</span>
       </div>
-      <el-menu
-        :key="menuRenderKey"
-        router
-        :default-active="route.path"
-        :default-openeds="openedMenus"
-        :collapse="collapsed"
-        :collapse-transition="false"
-        class="menu"
-        :background-color="theme.isDark ? '#1a1f2e' : undefined"
-        :text-color="theme.isDark ? '#c9d1d9' : undefined"
-        :active-text-color="theme.isDark ? '#409eff' : undefined"
-      >
-        <template v-for="m in menus" :key="m.type === 'item' ? m.path : m.key">
-          <el-menu-item v-if="m.type === 'item'" :index="m.path">
-            <el-icon><component :is="iconMap[m.icon]" /></el-icon>
-            <template #title>{{ m.title }}</template>
-          </el-menu-item>
-
-          <el-sub-menu v-else-if="m.type === 'group'" :index="m.key">
-            <template #title>
-              <el-icon><component :is="iconMap[m.icon]" /></el-icon>
-              <span>{{ m.title }}</span>
-            </template>
-            <template v-for="c in m.children" :key="c.path">
-              <el-sub-menu v-if="c.children?.length" :index="c.path">
-                <template #title>
-                  <el-icon><component :is="iconMap[c.icon]" /></el-icon>
-                  <span>{{ c.title }}</span>
-                </template>
-                <el-menu-item v-for="gc in c.children" :key="gc.path" :index="gc.path">
-                  <el-icon><component :is="iconMap[gc.icon]" /></el-icon>
-                  <template #title>{{ gc.title }}</template>
-                </el-menu-item>
-              </el-sub-menu>
-              <el-menu-item v-else :index="c.path">
-                <el-icon><component :is="iconMap[c.icon]" /></el-icon>
-                <template #title>{{ c.title }}</template>
-              </el-menu-item>
-            </template>
-          </el-sub-menu>
-
-          <el-sub-menu v-else class="phase2-group" :index="m.key">
-            <template #title>
-              <el-icon><component :is="iconMap[m.icon]" /></el-icon>
-              <span>{{ m.title }}</span>
-            </template>
-            <el-menu-item
-              v-for="c in m.children"
-              :key="c.title"
-              :index="`phase2:${c.title}`"
-              disabled
-            >
-              <el-icon><component :is="iconMap[c.icon]" /></el-icon>
-              <template #title>
-                <el-tooltip content="属于二期开发范围" placement="right" :disabled="collapsed">
-                  <span>{{ c.title }}（二期）</span>
-                </el-tooltip>
-              </template>
-            </el-menu-item>
-          </el-sub-menu>
-        </template>
-      </el-menu>
+      <NavMenu
+        :menus="menus"
+        :collapsed="collapsed"
+        :opened-menus="openedMenus"
+        :menu-render-key="menuRenderKey"
+      />
       <div class="aside-footer">
         <el-tooltip :content="collapsed ? '展开菜单' : '折叠菜单'" placement="right">
           <el-button class="collapse-btn" text @click="toggleCollapse">
@@ -78,23 +28,27 @@
         </el-tooltip>
       </div>
     </el-aside>
-    <el-container>
+
+    <el-container class="layout-main-col">
       <el-header class="header">
         <div class="header-left">
-          <el-button class="collapse-header-btn" text @click="toggleCollapse">
+          <el-button v-if="!isMobile" class="collapse-header-btn" text @click="toggleCollapse">
             <el-icon :size="18">
               <Expand v-if="collapsed" />
               <Fold v-else />
             </el-icon>
           </el-button>
-          <el-breadcrumb separator="/">
-            <el-breadcrumb-item>管理端</el-breadcrumb-item>
-            <el-breadcrumb-item>{{ ($route.meta.title as string) ?? '首页' }}</el-breadcrumb-item>
-          </el-breadcrumb>
+          <div class="header-titles">
+            <el-breadcrumb v-if="!isMobile" separator="/">
+              <el-breadcrumb-item>管理端</el-breadcrumb-item>
+              <el-breadcrumb-item>{{ pageTitle }}</el-breadcrumb-item>
+            </el-breadcrumb>
+            <div v-else class="mobile-page-title">{{ pageTitle }}</div>
+          </div>
           <el-select
             v-if="projectStore.options.length"
             :model-value="projectStore.currentProjectId"
-            placeholder="切换物业项目（全站统一）"
+            :placeholder="isMobile ? '项目' : '切换物业项目（全站统一）'"
             filterable
             class="project-switcher"
             @change="onProjectChange"
@@ -112,7 +66,7 @@
             v-if="inbox.canView.value"
             v-model:visible="inboxPopoverVisible"
             placement="bottom-end"
-            :width="360"
+            :width="inboxPopWidth"
             trigger="click"
             :teleported="true"
             @show="onInboxPopoverShow"
@@ -154,91 +108,103 @@
               <div v-if="!inbox.canUseDesktopNotification" class="inbox-hint">配置 HTTPS 域名后可启用桌面通知</div>
             </div>
           </el-popover>
-          <el-tooltip :content="theme.isDark ? '切换日间主题' : '切换夜间主题'" placement="bottom">
+          <el-tooltip v-if="!isMobile" :content="theme.isDark ? '切换日间主题' : '切换夜间主题'" placement="bottom">
             <el-button class="theme-btn" circle @click="theme.toggle()">
               {{ theme.isDark ? '日' : '夜' }}
             </el-button>
           </el-tooltip>
-          <span class="user-name">{{ auth.userInfo?.realName }}</span>
-          <el-button link type="danger" @click="handleLogout">退出登录</el-button>
+          <span v-if="!isMobile" class="user-name">{{ auth.userInfo?.realName }}</span>
+          <el-button v-if="!isMobile" link type="danger" @click="handleLogout">退出登录</el-button>
+          <!-- 移动端：右上角菜单，点开抽屉，选完收起 -->
+          <el-button
+            v-if="isMobile"
+            class="mobile-menu-btn"
+            circle
+            type="primary"
+            plain
+            aria-label="打开菜单"
+            @click="mobileMenuOpen = true"
+          >
+            <el-icon :size="20"><Menu /></el-icon>
+          </el-button>
         </div>
       </el-header>
       <el-main class="main">
         <router-view />
       </el-main>
     </el-container>
+
+    <el-drawer
+      v-model="mobileMenuOpen"
+      direction="rtl"
+      size="85%"
+      :with-header="false"
+      class="mobile-nav-drawer"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="mobile-drawer-inner">
+        <div class="mobile-drawer-hd">
+          <div class="mobile-drawer-brand">
+            <span class="logo-mark">卓</span>
+            <div class="mobile-drawer-titles">
+              <div class="name">{{ companyName }}</div>
+              <div class="sub">{{ auth.userInfo?.realName ?? '管理员' }}</div>
+            </div>
+          </div>
+          <el-button text class="mobile-drawer-close" aria-label="关闭菜单" @click="mobileMenuOpen = false">
+            <el-icon :size="20"><Close /></el-icon>
+          </el-button>
+        </div>
+        <NavMenu
+          class="mobile-drawer-menu"
+          :menus="menus"
+          :collapsed="false"
+          :opened-menus="openedMenus"
+          :menu-render-key="`m:${openedMenus.join('|')}`"
+          @navigate="onMobileNavigate"
+        />
+        <div class="mobile-drawer-ft">
+          <el-button class="theme-btn" circle @click="theme.toggle()">
+            {{ theme.isDark ? '日' : '夜' }}
+          </el-button>
+          <el-button type="danger" plain class="logout-btn" @click="handleLogout">退出登录</el-button>
+        </div>
+      </div>
+    </el-drawer>
   </el-container>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import {
-  Avatar,
-  Bell,
-  CircleCheck,
-  Coin,
-  Collection,
-  DataAnalysis,
-  Document,
-  Expand,
-  Fold,
-  Folder,
-  HomeFilled,
-  Key,
-  List,
-  Lock,
-  Monitor,
-  OfficeBuilding,
-  Present,
-  Setting,
-  Tickets,
-  Tools,
-  User,
-  Wallet,
-} from '@element-plus/icons-vue';
+import { Bell, Close, Expand, Fold, Menu } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/stores/auth';
 import { useProjectStore } from '@/stores/project';
 import { useThemeStore } from '@/stores/theme';
-import { buildMenus, findOpenMenuKeys, type MenuIconName } from '@/router';
+import { buildMenus, findOpenMenuKeys } from '@/router';
 import { useAdminInbox, type InboxItem } from '@/composables/useAdminInbox';
+import { useMediaQuery } from '@/composables/useMediaQuery';
 import { http } from '@/api/request';
+import NavMenu from '@/views/layout/NavMenu.vue';
 
 const COLLAPSE_KEY = 'pms_aside_collapsed';
+const MOBILE_MQ = '(max-width: 768px)';
 
 const auth = useAuthStore();
 const projectStore = useProjectStore();
 const theme = useThemeStore();
 const router = useRouter();
 const route = useRoute();
+const isMobile = useMediaQuery(MOBILE_MQ);
+const mobileMenuOpen = ref(false);
+
 const menus = computed(() => buildMenus(auth.userInfo?.permissions ?? []));
 const openedMenus = computed(() => findOpenMenuKeys(route.path, menus.value));
-/** 随当前分组重挂载，保证 default-openeds 生效 */
 const menuRenderKey = computed(() => `${collapsed.value ? 'c' : 'e'}:${openedMenus.value.join('|')}`);
 const companyName = computed(() => auth.userInfo?.companyName ?? '物业管理系统');
-
-const iconMap: Record<MenuIconName, unknown> = {
-  HomeFilled,
-  OfficeBuilding,
-  User,
-  Key,
-  Wallet,
-  Coin,
-  Tickets,
-  CircleCheck,
-  DataAnalysis,
-  Lock,
-  Setting,
-  List,
-  Avatar,
-  Present,
-  Bell,
-  Monitor,
-  Document,
-  Folder,
-  Collection,
-  Tools,
-};
+const pageTitle = computed(() => (route.meta.title as string) ?? '首页');
+const inboxPopWidth = computed(() => (isMobile.value ? Math.min(360, window.innerWidth - 24) : 360));
 
 const inbox = useAdminInbox();
 const inboxPopoverVisible = ref(false);
@@ -250,6 +216,7 @@ function onInboxPopoverShow() {
 
 function goNotifications() {
   inboxPopoverVisible.value = false;
+  mobileMenuOpen.value = false;
   void router.push('/notifications');
 }
 
@@ -275,8 +242,23 @@ watch(collapsed, (v) => {
   localStorage.setItem(COLLAPSE_KEY, v ? '1' : '0');
 });
 
+watch(
+  () => route.fullPath,
+  () => {
+    if (isMobile.value) mobileMenuOpen.value = false;
+  },
+);
+
+watch(isMobile, (mobile) => {
+  if (!mobile) mobileMenuOpen.value = false;
+});
+
 function toggleCollapse() {
   collapsed.value = !collapsed.value;
+}
+
+function onMobileNavigate() {
+  mobileMenuOpen.value = false;
 }
 
 function onProjectChange(id: number | null) {
@@ -284,18 +266,19 @@ function onProjectChange(id: number | null) {
 }
 
 function handleLogout() {
+  mobileMenuOpen.value = false;
   auth.logout();
   router.push('/login');
 }
 
 onMounted(() => {
-  // 全站业务页依赖顶部当前项目，登录后一律加载可选项目
   void projectStore.loadOptions();
 });
 </script>
 
 <style scoped>
-.layout { height: 100vh; background: var(--pms-bg); }
+.layout { height: 100vh; height: 100dvh; background: var(--pms-bg); }
+.layout-main-col { min-width: 0; flex: 1; }
 .aside {
   display: flex;
   flex-direction: column;
@@ -335,15 +318,9 @@ onMounted(() => {
   background: var(--el-color-primary);
   color: #fff;
   font-size: 16px;
+  flex-shrink: 0;
 }
-.menu {
-  border-right: none;
-  flex: 1;
-  overflow-x: hidden;
-  overflow-y: auto;
-  width: 100% !important;
-}
-.aside.collapsed .menu {
+.aside.collapsed :deep(.menu) {
   width: 64px !important;
 }
 .aside-footer {
@@ -359,21 +336,50 @@ onMounted(() => {
   color: var(--pms-text-secondary);
 }
 .header {
+  --el-header-height: 56px;
+  height: 56px;
+  padding: 0 12px 0 8px;
   border-bottom: 1px solid var(--pms-border);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   background: var(--pms-surface);
 }
-.header-left { display: flex; align-items: center; gap: 12px; }
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.header-titles { flex-shrink: 0; max-width: 40%; }
+.mobile-page-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--pms-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 42vw;
+}
 .collapse-header-btn {
   color: var(--pms-text-secondary);
   padding: 4px;
+  flex-shrink: 0;
 }
-.project-switcher { width: 420px; min-width: 320px; max-width: min(520px, 42vw); }
-.user-area { display: flex; align-items: center; gap: 12px; }
+.project-switcher { width: 420px; min-width: 200px; max-width: min(520px, 42vw); }
+.user-area {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
 .user-name { color: var(--pms-text-secondary); }
 .theme-btn { font-weight: 600; }
+.mobile-menu-btn {
+  margin-left: 2px;
+}
 .bell-wrap {
   display: inline-flex;
   align-items: center;
@@ -397,12 +403,8 @@ onMounted(() => {
   border-color: var(--el-color-danger);
 }
 @keyframes bell-glow {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(230, 162, 60, 0.35);
-  }
-  50% {
-    box-shadow: 0 0 0 8px rgba(230, 162, 60, 0);
-  }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(230, 162, 60, 0.35); }
+  50% { box-shadow: 0 0 0 8px rgba(230, 162, 60, 0); }
 }
 @keyframes bell-flash {
   0%, 100% {
@@ -454,9 +456,89 @@ onMounted(() => {
   font-size: 12px;
   color: var(--pms-text-muted);
 }
-.main { background: var(--pms-main-bg); }
-.phase2-group :deep(.el-menu-item.is-disabled) {
-  opacity: 0.65;
-  cursor: not-allowed;
+.main {
+  background: var(--pms-main-bg);
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* —— 移动端：全屏内容 —— */
+.is-mobile .header {
+  padding: 0 10px 0 12px;
+}
+.is-mobile .project-switcher {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  flex: 1;
+}
+.is-mobile .main {
+  padding: 10px;
+}
+
+.mobile-drawer-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.mobile-drawer-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 12px 12px;
+  border-bottom: 1px solid var(--pms-border);
+  flex-shrink: 0;
+}
+.mobile-drawer-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.mobile-drawer-titles { min-width: 0; }
+.mobile-drawer-titles .name {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--pms-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mobile-drawer-titles .sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--pms-text-secondary);
+}
+.mobile-drawer-close { color: var(--pms-text-secondary); }
+.mobile-drawer-menu {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  border-right: none !important;
+}
+.mobile-drawer-ft {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-top: 1px solid var(--pms-border);
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+.mobile-drawer-ft .logout-btn { flex: 1; }
+</style>
+
+<style>
+/* drawer 挂到 body，需非 scoped */
+.mobile-nav-drawer.el-drawer {
+  background: var(--pms-surface);
+}
+.mobile-nav-drawer .el-drawer__body {
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
 }
 </style>

@@ -68,6 +68,19 @@
       </el-form-item>
     </el-form>
 
+    <el-card v-if="showChart && chartReady" shadow="never" class="chart-card">
+      <template #header>
+        <div class="chart-card-hd">
+          <span>{{ chartTitle }}</span>
+          <el-radio-group v-if="kind === 'arrears'" v-model="chartMode" size="small">
+            <el-radio-button value="amount">按金额</el-radio-button>
+            <el-radio-button value="months">按月数</el-radio-button>
+          </el-radio-group>
+        </div>
+      </template>
+      <div ref="chartRef" class="stat-chart" />
+    </el-card>
+
     <el-table
       v-if="exportRows.length"
       :data="exportRows"
@@ -90,13 +103,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
+import * as echarts from 'echarts/core';
+import { BarChart, PieChart } from 'echarts/charts';
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import * as XLSX from 'xlsx';
 import { DISCOUNT_TYPE_LABELS, FEE_ITEM_LABELS, FeeItemCode, type DiscountType } from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
+import { useThemeStore } from '@/stores/theme';
 import { formatDateTime } from '@/utils/format';
+
+echarts.use([BarChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
 type StatKind = 'monthly' | 'yearly' | 'category' | 'arrears' | 'receivable' | 'received' | 'discount' | 'deposit';
 
@@ -136,6 +156,20 @@ const arrearsBuilding = ref('');
 const arrearsRoomNo = ref('');
 const arrearsBuildingOptions = ref<string[]>([]);
 const loaded = ref(false);
+const chartRef = ref<HTMLDivElement>();
+const chartMode = ref<'amount' | 'months'>('amount');
+const theme = useThemeStore();
+let chartInst: echarts.ECharts | null = null;
+
+const showChart = computed(() => ['yearly', 'category', 'arrears', 'monthly'].includes(kind.value));
+const chartTitle = computed(() => {
+  if (kind.value === 'yearly') return '年度各月实收 / 应收';
+  if (kind.value === 'category') return '费用构成（实收）';
+  if (kind.value === 'arrears') return '欠费 TOP 12';
+  if (kind.value === 'monthly') return '本期应收 / 实收 / 优惠';
+  return '图表';
+});
+const chartReady = computed(() => exportRows.value.length > 0);
 
 /** 系统内置收费项 + 其他收费类目，供分类统计筛选 */
 const builtinFeeOptions = Object.entries(FEE_ITEM_LABELS).map(([value, label]) => ({ value: label, label }));
@@ -221,7 +255,198 @@ function isSummaryRow(row: Record<string, string | number>) {
 }
 
 function tableRowClassName({ row }: { row: Record<string, string | number> }) {
-  return isSummaryRow(row) ? 'stat-summary-row' : '';
+  if (isSummaryRow(row)) return 'stat-summary-row';
+  if (kind.value !== 'arrears') return '';
+  const months = Number(row['欠费月数']) || 0;
+  const amt = Number(row['欠费金额（元）']) || 0;
+  if (months >= 6 || amt >= 5000) return 'stat-arrears-danger';
+  if (months >= 3 || amt >= 1000) return 'stat-arrears-warn';
+  return '';
+}
+
+function chartColors() {
+  const dark = theme.isDark;
+  return {
+    text: dark ? '#c9d1d9' : '#606266',
+    split: dark ? '#30363d' : '#ebeef5',
+    axis: dark ? '#8b949e' : '#909399',
+  };
+}
+
+function renderStatChart() {
+  if (!showChart.value || !chartRef.value || !exportRows.value.length) {
+    chartInst?.clear();
+    return;
+  }
+  if (!chartInst) chartInst = echarts.init(chartRef.value);
+  const colors = chartColors();
+  const rows = exportRows.value.filter((r) => !isSummaryRow(r));
+
+  if (kind.value === 'yearly') {
+    const months = rows.filter((r) => String(r['期间']).match(/^\d{4}-\d{2}$/));
+    chartInst.setOption(
+      {
+        color: ['#409eff', '#67c23a'],
+        tooltip: { trigger: 'axis', valueFormatter: (v: number) => `¥${Math.round(Number(v) || 0)}` },
+        legend: { data: ['实收', '应收'], textStyle: { color: colors.text } },
+        grid: { left: 48, right: 16, top: 36, bottom: 28 },
+        xAxis: {
+          type: 'category',
+          data: months.map((r) => `${Number(String(r['期间']).slice(5))}月`),
+          axisLabel: { color: colors.axis },
+        },
+        yAxis: {
+          type: 'value',
+          axisLabel: {
+            color: colors.axis,
+            formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v)),
+          },
+          splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
+        },
+        series: [
+          {
+            name: '实收',
+            type: 'bar',
+            data: months.map((r) => Number(r['实收（元）']) || 0),
+            barMaxWidth: 22,
+            itemStyle: { borderRadius: [4, 4, 0, 0] },
+          },
+          {
+            name: '应收',
+            type: 'bar',
+            data: months.map((r) => Number(r['应收（元）']) || 0),
+            barMaxWidth: 22,
+            itemStyle: { borderRadius: [4, 4, 0, 0] },
+          },
+        ],
+      },
+      true,
+    );
+  } else if (kind.value === 'category') {
+    const data = rows
+      .map((r) => ({
+        name: String(r['费用子项'] || r['收费大类'] || '—'),
+        value: Number(r['实收（元）']) || 0,
+      }))
+      .filter((d) => d.value > 0 && !d.name.startsWith('【'))
+      .slice(0, 12);
+    chartInst.setOption(
+      {
+        color: ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#b37feb', '#36cfc9'],
+        tooltip: { trigger: 'item', formatter: '{b}<br/>¥{c}（{d}%）' },
+        legend: { type: 'scroll', bottom: 0, textStyle: { color: colors.text } },
+        series: [
+          {
+            type: 'pie',
+            radius: ['42%', '68%'],
+            center: ['50%', '44%'],
+            data,
+            label: { color: colors.text },
+          },
+        ],
+      },
+      true,
+    );
+  } else if (kind.value === 'arrears') {
+    const sorted = [...rows]
+      .sort((a, b) => {
+        const ka = chartMode.value === 'months' ? '欠费月数' : '欠费金额（元）';
+        return (Number(b[ka]) || 0) - (Number(a[ka]) || 0);
+      })
+      .slice(0, 12);
+    const labels = sorted.map((r) => `${r['房号'] || ''}`.trim() || String(r['业主'] || '—')).reverse();
+    const values = sorted
+      .map((r) =>
+        chartMode.value === 'months' ? Number(r['欠费月数']) || 0 : Number(r['欠费金额（元）']) || 0,
+      )
+      .reverse();
+    chartInst.setOption(
+      {
+        color: [chartMode.value === 'months' ? '#e6a23c' : '#f56c6c'],
+        tooltip: {
+          trigger: 'axis',
+          valueFormatter: (v: number) =>
+            chartMode.value === 'months' ? `${Math.round(Number(v) || 0)} 月` : `¥${Math.round(Number(v) || 0)}`,
+        },
+        grid: { left: 88, right: 48, top: 12, bottom: 20 },
+        xAxis: {
+          type: 'value',
+          axisLabel: { color: colors.axis },
+          splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
+        },
+        yAxis: {
+          type: 'category',
+          data: labels,
+          axisLabel: { color: colors.axis, width: 72, overflow: 'truncate' },
+        },
+        series: [
+          {
+            type: 'bar',
+            data: values,
+            barMaxWidth: 16,
+            itemStyle: { borderRadius: [0, 4, 4, 0] },
+            label: {
+              show: true,
+              position: 'right',
+              color: colors.text,
+              formatter: (p: { value?: number }) =>
+                chartMode.value === 'months'
+                  ? `${Math.round(Number(p.value) || 0)}月`
+                  : `¥${Math.round(Number(p.value) || 0)}`,
+            },
+          },
+        ],
+      },
+      true,
+    );
+  } else if (kind.value === 'monthly') {
+    const row = exportRows.value[0];
+    if (!row) return;
+    chartInst.setOption(
+      {
+        color: ['#409eff', '#67c23a', '#e6a23c'],
+        tooltip: { trigger: 'axis', valueFormatter: (v: number) => `¥${Math.round(Number(v) || 0)}` },
+        grid: { left: 48, right: 16, top: 24, bottom: 28 },
+        xAxis: {
+          type: 'category',
+          data: ['应收', '实收', '优惠'],
+          axisLabel: { color: colors.axis },
+        },
+        yAxis: {
+          type: 'value',
+          axisLabel: {
+            color: colors.axis,
+            formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v)),
+          },
+          splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
+        },
+        series: [
+          {
+            type: 'bar',
+            data: [
+              Number(row['应收（元）']) || 0,
+              Number(row['实收（元）']) || 0,
+              Number(row['优惠（元）']) || 0,
+            ],
+            barMaxWidth: 48,
+            itemStyle: { borderRadius: [6, 6, 0, 0] },
+            label: {
+              show: true,
+              position: 'top',
+              color: colors.text,
+              formatter: (p: { value?: number }) => `¥${Math.round(Number(p.value) || 0)}`,
+            },
+          },
+        ],
+      },
+      true,
+    );
+  }
+  chartInst.resize();
+}
+
+function onChartResize() {
+  chartInst?.resize();
 }
 
 function sumNumberField(rows: Record<string, string | number>[], key: string) {
@@ -552,6 +777,8 @@ async function load() {
     allArrearsRows.value = [];
     exportRows.value = rows;
   }
+  await nextTick();
+  renderStatChart();
 }
 
 function exportXlsx() {
@@ -577,6 +804,15 @@ function exportXlsx() {
   ElMessage.success('已导出 Excel');
 }
 
+watch([exportRows, chartMode, () => theme.isDark], async () => {
+  await nextTick();
+  renderStatChart();
+});
+
+watch(kind, () => {
+  chartInst?.clear();
+});
+
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.loadOptions();
   try {
@@ -591,12 +827,39 @@ onMounted(async () => {
     feeItemOptions.value = [...builtinFeeOptions];
   }
   await load();
+  window.addEventListener('resize', onChartResize);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('resize', onChartResize);
+  chartInst?.dispose();
+  chartInst = null;
 });
 </script>
 
 <style scoped>
+.chart-card {
+  margin: 12px 0 16px;
+}
+.chart-card-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stat-chart {
+  height: 300px;
+  width: 100%;
+}
 :deep(.stat-summary-row) {
   font-weight: 600;
   background: var(--el-fill-color-light);
+}
+:deep(.stat-arrears-danger) {
+  --el-table-tr-bg-color: var(--el-color-danger-light-9);
+}
+:deep(.stat-arrears-warn) {
+  --el-table-tr-bg-color: var(--el-color-warning-light-9);
 }
 </style>

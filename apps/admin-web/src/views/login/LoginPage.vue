@@ -71,6 +71,7 @@ async function handleLogin() {
 }
 .login-card {
   width: 380px;
+  max-width: calc(100vw - 32px);
   text-align: center;
   background: var(--pms-surface);
 }

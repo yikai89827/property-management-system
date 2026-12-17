@@ -2,53 +2,57 @@
   <div class="home" v-loading="loading">
     <div class="welcome">
       <div>
-        <h2 class="welcome-title">工作台</h2>
+        <h2 class="welcome-title">{{ showBossCharts ? '经营概览' : '工作台' }}</h2>
         <p class="welcome-sub">
           {{ auth.userInfo?.realName || auth.userInfo?.username }}
           <template v-if="roleNames"> · {{ roleNames }}</template>
           · {{ auth.userInfo?.companyName }}
+          <template v-if="showBossCharts"> · 本月 {{ currentMonthLabel }}</template>
         </p>
       </div>
-      <el-button v-if="showBossCharts" link type="primary" @click="$router.push('/statistics')">
-        更多统计 →
+      <el-button v-if="showBossCharts" type="primary" plain @click="$router.push('/statistics')">
+        完整统计报表
       </el-button>
     </div>
 
     <!-- 财务：按项目日/月收费明细与分类汇总 -->
     <FinanceWorkbench v-if="showFinanceWorkbench" />
 
-    <!-- 老板等管理层：经营数据图表 -->
+    <!-- 老板等管理层：经营数据看板 -->
     <template v-else-if="showBossCharts">
-      <div class="kpi-row">
-        <div class="kpi" v-for="k in kpis" :key="k.label">
-          <div class="kpi-label">{{ k.label }}</div>
+      <div class="kpi-row boss-kpi">
+        <div class="kpi" v-for="k in kpis" :key="k.label" :class="k.cardTone">
+          <div class="kpi-top">
+            <div class="kpi-label">{{ k.label }}</div>
+            <span v-if="k.delta" class="kpi-delta" :class="k.delta.tone">{{ k.delta.text }}</span>
+          </div>
           <div class="kpi-value" :class="k.tone">{{ k.value }}</div>
           <div class="kpi-hint">{{ k.hint }}</div>
         </div>
       </div>
 
       <el-row :gutter="16" class="chart-row">
-        <el-col :xs="24" :md="14">
+        <el-col :xs="24" :lg="14">
           <el-card shadow="never" class="panel">
             <template #header>
               <div class="panel-head">
                 <span>{{ year }} 年实收趋势</span>
-                <el-button link type="primary" @click="$router.push('/statistics')">明细</el-button>
+                <span class="panel-note">柱：实收 · 线：应收</span>
               </div>
             </template>
-            <div v-show="hasTrend" ref="trendRef" class="chart" />
+            <div v-show="hasTrend" ref="trendRef" class="chart chart-lg" />
             <el-empty v-if="!loading && !hasTrend" description="本年暂无收费数据" :image-size="64" />
           </el-card>
         </el-col>
-        <el-col :xs="24" :md="10">
+        <el-col :xs="24" :lg="10">
           <el-card shadow="never" class="panel">
             <template #header>
               <div class="panel-head">
                 <span>本月费用构成</span>
-                <el-button link type="primary" @click="$router.push('/statistics')">分类统计</el-button>
+                <el-button link type="primary" @click="$router.push('/statistics')">分类明细</el-button>
               </div>
             </template>
-            <div v-show="hasCategory" ref="categoryRef" class="chart" />
+            <div v-show="hasCategory" ref="categoryRef" class="chart chart-lg" />
             <el-empty v-if="!loading && !hasCategory" description="本月暂无分类数据" :image-size="64" />
           </el-card>
         </el-col>
@@ -57,17 +61,51 @@
       <el-card shadow="never" class="panel">
         <template #header>
           <div class="panel-head">
-            <span>欠费关注（前 8 户）</span>
-            <el-button link type="primary" @click="$router.push('/statistics')">全部欠费</el-button>
+            <span>各项目本月实收对比</span>
+            <el-button link type="primary" @click="$router.push('/statistics')">按项目查</el-button>
           </div>
         </template>
-        <el-table v-if="arrearsTop.length" :data="arrearsTop" size="small" border>
+        <div v-show="hasProjectCompare" ref="projectRef" class="chart chart-project" />
+        <el-empty v-if="!loading && !hasProjectCompare" description="本月暂无项目收费" :image-size="64" />
+      </el-card>
+
+      <el-card shadow="never" class="panel">
+        <template #header>
+          <div class="panel-head">
+            <span>欠费关注（前 8 户）</span>
+            <div class="legend-tags">
+              <el-tag size="small" type="danger" effect="plain">高风险</el-tag>
+              <el-tag size="small" type="warning" effect="plain">需关注</el-tag>
+              <el-button link type="primary" @click="$router.push('/statistics')">全部欠费</el-button>
+            </div>
+          </div>
+        </template>
+        <el-table
+          v-if="arrearsTop.length"
+          :data="arrearsTop"
+          size="small"
+          border
+          :row-class-name="arrearsRowClass"
+        >
+          <el-table-column label="风险" width="88" align="center">
+            <template #default="{ row }">
+              <el-tag :type="arrearsLevel(row).type" size="small" effect="dark">
+                {{ arrearsLevel(row).label }}
+              </el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="projectName" label="项目" min-width="120" sortable />
           <el-table-column prop="roomNo" label="房号" width="100" sortable />
           <el-table-column prop="customerName" label="业主" width="100" sortable />
-          <el-table-column prop="arrearsMonths" label="欠费月数" width="90" align="right" sortable />
-          <el-table-column prop="arrearsAmount" label="欠费金额" width="120" align="right" sortable>
-            <template #default="{ row }">{{ yuan(row.arrearsAmount) }}</template>
+          <el-table-column prop="arrearsMonths" label="欠费月数" width="100" align="right" sortable>
+            <template #default="{ row }">
+              <span :class="arrearsLevel(row).textClass">{{ row.arrearsMonths }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="arrearsAmount" label="欠费金额" width="130" align="right" sortable>
+            <template #default="{ row }">
+              <span :class="arrearsLevel(row).textClass">{{ yuan(row.arrearsAmount) }}</span>
+            </template>
           </el-table-column>
         </el-table>
         <el-empty v-else description="当前无欠费户" :image-size="64" />
@@ -160,8 +198,10 @@ const FRONTLINE_ROLE_CODES = new Set<string>([BuiltInRoles.CASHIER, BuiltInRoles
 const loading = ref(false);
 const year = String(new Date().getFullYear());
 const monthSummary = ref({ receivableAmount: 0, receivedAmount: 0, discountAmount: 0, orderCount: 0 });
+const prevMonthSummary = ref({ receivableAmount: 0, receivedAmount: 0, discountAmount: 0, orderCount: 0 });
 const yearMonths = ref<{ month: string; summary: { receivedAmount: number; receivableAmount: number } }[]>([]);
 const categoryRows = ref<{ category: string; categoryLabel?: string; receivedAmount: number }[]>([]);
+const projectCompare = ref<{ projectName: string; receivedAmount: number; receivableAmount: number; orderCount: number }[]>([]);
 const arrearsTop = ref<Record<string, any>[]>([]);
 const arrearsTotalAmount = ref(0);
 const arrearsCount = ref(0);
@@ -169,8 +209,10 @@ const pendingConfirmTotal = ref(0);
 
 const trendRef = ref<HTMLDivElement>();
 const categoryRef = ref<HTMLDivElement>();
+const projectRef = ref<HTMLDivElement>();
 let trendChart: echarts.ECharts | null = null;
 let categoryChart: echarts.ECharts | null = null;
+let projectChart: echarts.ECharts | null = null;
 
 const roleNames = computed(() => (auth.userInfo?.roles ?? []).map((r) => r.name).join('、'));
 const canStats = computed(() => auth.hasPermission(PermissionCodes.STATISTIC_MONTHLY_VIEW));
@@ -193,23 +235,87 @@ const showFinanceWorkbench = computed(() => isFinanceRole.value && canStats.valu
 const showBossCharts = computed(() => isManagement.value && canStats.value && !showFinanceWorkbench.value);
 
 function yuan(cents: number) {
-  return `¥${String(Math.round((Number(cents||0))/100))}`;
+  return `¥${String(Math.round(Number(cents || 0) / 100))}`;
 }
 
-const kpis = computed(() => [
-  { label: '本月实收', value: yuan(monthSummary.value.receivedAmount), hint: `${monthSummary.value.orderCount} 笔单据`, tone: 'ok' },
-  { label: '本月应收', value: yuan(monthSummary.value.receivableAmount), hint: '有效收款单口径', tone: '' },
-  { label: '本月优惠', value: yuan(monthSummary.value.discountAmount), hint: '已入账优惠合计', tone: '' },
-  {
-    label: '欠费概况',
-    value: yuan(arrearsTotalAmount.value),
-    hint: `${arrearsCount.value} 户欠费`,
-    tone: arrearsCount.value > 0 ? 'warn' : 'ok',
-  },
-]);
+function yuanPlain(cents: number) {
+  return Math.round(Number(cents || 0) / 100);
+}
+
+const currentMonthLabel = computed(() => {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`;
+});
+
+function momDelta(current: number, prev: number): { text: string; tone: string } {
+  if (prev <= 0 && current <= 0) return { text: '环比持平', tone: 'flat' };
+  if (prev <= 0 && current > 0) return { text: '环比新增', tone: 'up' };
+  const pct = ((current - prev) / prev) * 100;
+  const abs = Math.abs(pct);
+  const text = abs >= 10 ? `环比 ${pct > 0 ? '+' : ''}${pct.toFixed(0)}%` : `环比 ${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+  if (Math.abs(pct) < 0.5) return { text: '环比持平', tone: 'flat' };
+  return { text, tone: pct > 0 ? 'up' : 'down' };
+}
+
+const kpis = computed(() => {
+  const cur = monthSummary.value;
+  const prev = prevMonthSummary.value;
+  return [
+    {
+      label: '本月实收',
+      value: yuan(cur.receivedAmount),
+      hint: `${cur.orderCount} 笔单据 · 上月 ${yuan(prev.receivedAmount)}`,
+      tone: 'ok',
+      cardTone: 'kpi-ok',
+      delta: momDelta(cur.receivedAmount, prev.receivedAmount),
+    },
+    {
+      label: '本月应收',
+      value: yuan(cur.receivableAmount),
+      hint: `有效收款单口径 · 上月 ${yuan(prev.receivableAmount)}`,
+      tone: '',
+      cardTone: '',
+      delta: momDelta(cur.receivableAmount, prev.receivableAmount),
+    },
+    {
+      label: '本月优惠',
+      value: yuan(cur.discountAmount),
+      hint: `已入账优惠 · 上月 ${yuan(prev.discountAmount)}`,
+      tone: '',
+      cardTone: '',
+      delta: momDelta(cur.discountAmount, prev.discountAmount),
+    },
+    {
+      label: '欠费总额',
+      value: yuan(arrearsTotalAmount.value),
+      hint: arrearsCount.value > 0 ? `${arrearsCount.value} 户待催缴` : '当前无欠费户',
+      tone: arrearsCount.value > 0 ? 'warn' : 'ok',
+      cardTone: arrearsCount.value > 0 ? 'kpi-warn' : 'kpi-ok',
+      delta: arrearsCount.value > 0 ? { text: '需关注', tone: 'down' } : { text: '良好', tone: 'up' },
+    },
+  ];
+});
 
 const hasTrend = computed(() => yearMonths.value.some((m) => (m.summary?.receivedAmount ?? 0) > 0));
 const hasCategory = computed(() => categoryRows.value.some((c) => (c.receivedAmount ?? 0) > 0));
+const hasProjectCompare = computed(() => projectCompare.value.some((p) => (p.receivedAmount ?? 0) > 0));
+
+/** 欠费风险：月数≥6 或金额≥5000 元 → 高；月数≥3 或金额≥1000 元 → 关注 */
+function arrearsLevel(row: Record<string, any>) {
+  const months = Number(row.arrearsMonths) || 0;
+  const fen = Number(row.arrearsAmount) || 0;
+  if (months >= 6 || fen >= 500_000) {
+    return { type: 'danger' as const, label: '高风险', textClass: 'amt-danger', rowClass: 'arrears-danger' };
+  }
+  if (months >= 3 || fen >= 100_000) {
+    return { type: 'warning' as const, label: '需关注', textClass: 'amt-warn', rowClass: 'arrears-warn' };
+  }
+  return { type: 'info' as const, label: '一般', textClass: '', rowClass: '' };
+}
+
+function arrearsRowClass({ row }: { row: Record<string, any> }) {
+  return arrearsLevel(row).rowClass;
+}
 
 const todos = computed(() => {
   const list: { title: string; desc: string; path: string; countLabel: string; level: string }[] = [];
@@ -263,11 +369,12 @@ const opsQuick = computed(() =>
   ].filter((q) => auth.hasPermission(q.permission)),
 );
 
-function monthRange() {
+function monthRange(offset = 0) {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const last = new Date(y, now.getMonth() + 1, 0).getDate();
+  const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const last = new Date(y, d.getMonth() + 1, 0).getDate();
   return { startTime: `${y}-${m}-01`, endTime: `${y}-${m}-${String(last).padStart(2, '0')}` };
 }
 
@@ -290,9 +397,12 @@ function renderTrend() {
   const receivable = months.map((m) => (map.get(m)?.receivableAmount ?? 0) / 100);
   trendChart.setOption({
     color: ['#409eff', '#67c23a'],
-    tooltip: { trigger: 'axis' },
+    tooltip: {
+      trigger: 'axis',
+      valueFormatter: (v: number) => `¥${Math.round(Number(v) || 0)}`,
+    },
     legend: { data: ['实收', '应收'], textStyle: { color: colors.text } },
-    grid: { left: 48, right: 16, top: 36, bottom: 28 },
+    grid: { left: 52, right: 16, top: 40, bottom: 28 },
     xAxis: {
       type: 'category',
       data: months.map((m) => `${Number(m.slice(5))}月`),
@@ -302,11 +412,17 @@ function renderTrend() {
     yAxis: {
       type: 'value',
       axisLabel: { color: colors.axis, formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v)) },
-      splitLine: { lineStyle: { color: colors.split } },
+      splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
     },
     series: [
-      { name: '实收', type: 'bar', data: received, barMaxWidth: 18 },
-      { name: '应收', type: 'line', data: receivable, smooth: true },
+      {
+        name: '实收',
+        type: 'bar',
+        data: received,
+        barMaxWidth: 22,
+        itemStyle: { borderRadius: [4, 4, 0, 0] },
+      },
+      { name: '应收', type: 'line', data: receivable, smooth: true, symbolSize: 6, lineStyle: { width: 2.5 } },
     ],
   });
 }
@@ -322,15 +438,66 @@ function renderCategory() {
       value: Math.round(c.receivedAmount / 100),
     }));
   categoryChart.setOption({
-    tooltip: { trigger: 'item', formatter: '{b}: ¥{c} ({d}%)' },
-    legend: { bottom: 0, textStyle: { color: colors.text } },
+    color: ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#b37feb', '#36cfc9'],
+    tooltip: { trigger: 'item', formatter: '{b}<br/>¥{c}（{d}%）' },
+    legend: { type: 'scroll', bottom: 0, textStyle: { color: colors.text } },
     series: [
       {
         type: 'pie',
-        radius: ['42%', '68%'],
-        center: ['50%', '45%'],
+        radius: ['44%', '70%'],
+        center: ['50%', '44%'],
         data: data.length ? data : [{ name: '暂无', value: 0 }],
-        label: { color: colors.text },
+        label: {
+          color: colors.text,
+          formatter: (p: { name?: string; percent?: number }) =>
+            `${p.name ?? ''}\n${(p.percent ?? 0).toFixed(0)}%`,
+        },
+        emphasis: {
+          itemStyle: { shadowBlur: 12, shadowColor: 'rgba(0,0,0,0.15)' },
+        },
+      },
+    ],
+  });
+}
+
+function renderProjectCompare() {
+  if (!projectRef.value) return;
+  if (!projectChart) projectChart = echarts.init(projectRef.value);
+  const colors = chartColors();
+  const rows = [...projectCompare.value].sort((a, b) => b.receivedAmount - a.receivedAmount).slice(0, 12);
+  projectChart.setOption({
+    color: ['#409eff'],
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      valueFormatter: (v: number) => `¥${Math.round(Number(v) || 0)}`,
+    },
+    grid: { left: 108, right: 56, top: 12, bottom: 20 },
+    xAxis: {
+      type: 'value',
+      axisLabel: {
+        color: colors.axis,
+        formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v)),
+      },
+      splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
+    },
+    yAxis: {
+      type: 'category',
+      data: rows.map((r) => r.projectName).reverse(),
+      axisLabel: { color: colors.axis, width: 96, overflow: 'truncate' },
+    },
+    series: [
+      {
+        type: 'bar',
+        data: rows.map((r) => yuanPlain(r.receivedAmount)).reverse(),
+        barMaxWidth: 18,
+        itemStyle: { borderRadius: [0, 4, 4, 0] },
+        label: {
+          show: true,
+          position: 'right',
+          color: colors.text,
+          formatter: (p: { value?: number }) => `¥${Math.round(Number(p.value) || 0)}`,
+        },
       },
     ],
   });
@@ -340,17 +507,40 @@ function renderCharts() {
   if (!showBossCharts.value) return;
   renderTrend();
   renderCategory();
+  renderProjectCompare();
   trendChart?.resize();
   categoryChart?.resize();
+  projectChart?.resize();
 }
 
 async function loadBoss() {
-  const { startTime, endTime } = monthRange();
-  const [monthlyRes, yearlyRes, categoryRes, arrearsRes] = await Promise.allSettled([
-    http.get<never, Record<string, number>>('/statistics/monthly', { params: { startTime, endTime } }),
+  const cur = monthRange(0);
+  const prev = monthRange(-1);
+  const [monthlyRes, prevMonthlyRes, yearlyRes, categoryRes, arrearsRes, financeRes] = await Promise.allSettled([
+    http.get<never, Record<string, number>>('/statistics/monthly', { params: cur }),
+    http.get<never, Record<string, number>>('/statistics/monthly', { params: prev }),
     http.get<never, { months: typeof yearMonths.value }>(`/statistics/yearly`, { params: { year } }),
-    http.get<never, { category: string; receivedAmount: number }[]>('/statistics/category', { params: { startTime, endTime } }),
+    http.get<
+      never,
+      | { category: string; categoryLabel?: string; receivedAmount: number }[]
+      | {
+          groups?: {
+            children?: { category: string; categoryLabel?: string; receivedAmount: number }[];
+          }[];
+        }
+    >('/statistics/category', { params: cur }),
     http.get<never, Record<string, any>[]>('/statistics/arrears'),
+    http.get<
+      never,
+      {
+        byProject: {
+          projectName: string;
+          receivedAmount: number;
+          receivableAmount: number;
+          orderCount: number;
+        }[];
+      }
+    >('/statistics/finance-overview', { params: { ...cur, grain: 'month' } }),
   ]);
   if (monthlyRes.status === 'fulfilled') {
     const monthly = monthlyRes.value;
@@ -361,11 +551,38 @@ async function loadBoss() {
       orderCount: monthly.orderCount ?? 0,
     };
   }
+  if (prevMonthlyRes.status === 'fulfilled') {
+    const monthly = prevMonthlyRes.value;
+    prevMonthSummary.value = {
+      receivableAmount: monthly.receivableAmount ?? 0,
+      receivedAmount: monthly.receivedAmount ?? 0,
+      discountAmount: monthly.discountAmount ?? 0,
+      orderCount: monthly.orderCount ?? 0,
+    };
+  }
   if (yearlyRes.status === 'fulfilled') {
     yearMonths.value = yearlyRes.value.months ?? [];
   }
   if (categoryRes.status === 'fulfilled') {
-    categoryRows.value = categoryRes.value ?? [];
+    const raw = categoryRes.value;
+    if (Array.isArray(raw)) {
+      categoryRows.value = raw;
+    } else {
+      const flat: { category: string; categoryLabel?: string; receivedAmount: number }[] = [];
+      for (const g of raw.groups ?? []) {
+        for (const c of g.children ?? []) {
+          flat.push({
+            category: c.category,
+            categoryLabel: c.categoryLabel,
+            receivedAmount: c.receivedAmount ?? 0,
+          });
+        }
+      }
+      categoryRows.value = flat;
+    }
+  }
+  if (financeRes.status === 'fulfilled') {
+    projectCompare.value = financeRes.value.byProject ?? [];
   }
   if (arrearsRes.status === 'fulfilled') {
     const list = Array.isArray(arrearsRes.value) ? arrearsRes.value : [];
@@ -409,6 +626,7 @@ async function load() {
 function onResize() {
   trendChart?.resize();
   categoryChart?.resize();
+  projectChart?.resize();
 }
 
 watch(
@@ -428,8 +646,10 @@ onUnmounted(() => {
   window.removeEventListener('resize', onResize);
   trendChart?.dispose();
   categoryChart?.dispose();
+  projectChart?.dispose();
   trendChart = null;
   categoryChart = null;
+  projectChart = null;
 });
 </script>
 
@@ -447,8 +667,8 @@ onUnmounted(() => {
 }
 .welcome-title {
   margin: 0 0 4px;
-  font-size: 20px;
-  font-weight: 600;
+  font-size: 22px;
+  font-weight: 700;
   color: var(--el-text-color-primary);
 }
 .welcome-sub {
@@ -464,29 +684,70 @@ onUnmounted(() => {
 @media (max-width: 960px) {
   .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.kpi {
-  padding: 14px 16px;
+@media (max-width: 480px) {
+  .kpi-row { grid-template-columns: 1fr; }
+}
+.boss-kpi .kpi {
+  padding: 18px 18px 16px;
+  border-radius: 12px;
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
-  background: var(--el-bg-color);
+  background: linear-gradient(180deg, var(--el-bg-color) 0%, var(--el-fill-color-blank) 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.boss-kpi .kpi-ok {
+  border-color: var(--el-color-success-light-5);
+  background: linear-gradient(160deg, var(--el-color-success-light-9) 0%, var(--el-bg-color) 55%);
+}
+.boss-kpi .kpi-warn {
+  border-color: var(--el-color-warning-light-5);
+  background: linear-gradient(160deg, var(--el-color-warning-light-9) 0%, var(--el-bg-color) 55%);
+}
+.kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .kpi-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.kpi-delta {
+  flex-shrink: 0;
   font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-secondary);
+}
+.kpi-delta.up {
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+}
+.kpi-delta.down {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
+.kpi-delta.flat {
   color: var(--el-text-color-secondary);
 }
 .kpi-value {
-  margin-top: 6px;
-  font-size: 22px;
-  font-weight: 700;
+  margin-top: 10px;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   color: var(--el-text-color-primary);
   font-variant-numeric: tabular-nums;
+  line-height: 1.15;
 }
 .kpi-value.ok { color: var(--el-color-success); }
-.kpi-value.warn { color: var(--el-color-warning); }
+.kpi-value.warn { color: var(--el-color-warning-dark-2); }
 .kpi-hint {
-  margin-top: 4px;
+  margin-top: 8px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+  line-height: 1.4;
 }
 .chart-row { margin-top: 0; }
 .panel { margin-top: 0; }
@@ -495,10 +756,32 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+.panel-note {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  font-weight: 400;
+}
+.legend-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .chart {
   height: 280px;
   width: 100%;
+}
+.chart-lg { height: 300px; }
+.chart-project { height: 260px; }
+.amt-danger { color: var(--el-color-danger); font-weight: 700; }
+.amt-warn { color: var(--el-color-warning-dark-2); font-weight: 600; }
+:deep(.arrears-danger) {
+  --el-table-tr-bg-color: var(--el-color-danger-light-9);
+}
+:deep(.arrears-warn) {
+  --el-table-tr-bg-color: var(--el-color-warning-light-9);
 }
 .todo-list {
   display: flex;
