@@ -126,7 +126,7 @@
           <el-alert
             :type="detail.depositDeductAllowed ? 'success' : 'info'"
             :closable="false"
-            :title="detail.depositDeductAllowed ? '已有有效装修报备：允许押金抵扣' : '未装修报备：不可押金抵扣'"
+            :title="detail.depositDeductAllowed ? '已有装修日期：允许押金抵扣' : '无装修日期：不可押金抵扣'"
             style="margin-bottom: 12px"
           />
           <el-form v-if="canDecorate" inline>
@@ -226,7 +226,7 @@
         type="info"
         :closable="false"
         style="margin-bottom: 12px"
-        title="修改会写入变更历史。装修时间请在下方「装修报备」登记，报备后才可押金抵扣；报备后房屋状态为「已装修」不可回退。"
+        title="修改会写入变更历史。装修时间请在下方「装修报备」登记，有装修日期即可押金抵扣；报备后房屋状态为「已装修」不可回退。"
       />
       <el-form :model="editForm" label-width="110px">
         <el-form-item label="姓名" required>

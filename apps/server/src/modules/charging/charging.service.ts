@@ -110,19 +110,18 @@ export class ChargingService {
     }
   }
 
-  /** 押金抵扣：须装修报备，且不超过押金余额（交房当场收取时可把本笔押金计入可用） */
-  private async assertDepositDeductAllowed(
-    companyId: number,
+  /** 押金抵扣：有装修日期即可，且不超过押金余额（交房当场收取时可把本笔押金计入可用） */
+  private assertDepositDeductAllowed(
+    _companyId: number,
     customer: CustomerEntity,
     depositDeduct?: number,
     extraAvailableFen = 0,
   ) {
     if (!depositDeduct || depositDeduct <= 0) return;
-    const ok = await this.customerService.hasActiveDecorateFiling(companyId, customer.id);
-    if (!ok) {
+    if (!String(customer.decorateDate ?? '').trim()) {
       throw new BusinessException(
         ErrorCodes.VALIDATION_FAILED,
-        '未进行装修报备不可押金抵扣；请先在客户档案中登记装修报备',
+        '无装修日期不可押金抵扣；请先登记装修报备或补录装修日期',
       );
     }
     const balance = (customer.depositBalanceFen ?? 0) + extraAvailableFen;
@@ -222,7 +221,7 @@ export class ChargingService {
       if (depositDeduct > receivable - discountAmount) {
         throw new BusinessException(ErrorCodes.DEDUCT_EXCEED_LIMIT, '抵扣金额超出可抵扣上限');
       }
-      await this.assertDepositDeductAllowed(companyId, customer, depositDeduct, depositCollected);
+      this.assertDepositDeductAllowed(companyId, customer, depositDeduct, depositCollected);
       const received = receivable - discountAmount - depositDeduct;
       if (received < 0) {
         throw new BusinessException(ErrorCodes.RECEIVED_NEGATIVE);
@@ -408,7 +407,7 @@ export class ChargingService {
         startMonth: input.startMonth,
         months: input.months,
       });
-      await this.assertDepositDeductAllowed(companyId, customer, input.depositDeduct);
+      this.assertDepositDeductAllowed(companyId, customer, input.depositDeduct);
 
       // 允许预缴：月数 1～120，仅校验与已缴/预占月段不重叠（可缴到明年）
       const ledgers = await manager.find(PropertyFeeLedgerEntity, { where: { companyId, customerId: customer.id } });

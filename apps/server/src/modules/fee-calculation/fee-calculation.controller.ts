@@ -96,7 +96,7 @@ export class FeeCalculationController {
       startMonth: feeStartMonth,
       months: Math.max(1, arrearsMonths || 1),
     });
-    const depositDeductAllowed = await this.customerService.hasActiveDecorateFiling(this.companyId(), customer.id);
+    const depositDeductAllowed = !!String(customer.decorateDate ?? '').trim();
     return {
       customer: {
         ...this.customerService.toSummary(customer),
@@ -175,7 +175,7 @@ export class FeeCalculationController {
       startMonth: feeStartMonth,
       months,
     });
-    const depositDeductAllowed = await this.customerService.hasActiveDecorateFiling(this.companyId(), customer.id);
+    const depositDeductAllowed = !!String(customer.decorateDate ?? '').trim();
 
     return {
       customer: {

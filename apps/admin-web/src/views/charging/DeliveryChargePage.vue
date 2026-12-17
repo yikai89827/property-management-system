@@ -30,7 +30,7 @@
         </el-descriptions-item>
         <el-descriptions-item label="押金抵扣">
           <el-tag :type="previewData.customer.depositDeductAllowed ? 'success' : 'info'">
-            {{ previewData.customer.depositDeductAllowed ? '已报备，可抵扣' : '未报备，不可抵扣' }}
+            {{ previewData.customer.depositDeductAllowed ? '有装修日期，可抵扣' : '无装修日期，不可抵扣' }}
           </el-tag>
         </el-descriptions-item>
       </el-descriptions>
@@ -92,7 +92,7 @@
             :disabled="!previewData.customer.depositDeductAllowed"
           />
           <div v-if="!previewData.customer.depositDeductAllowed" class="period-hint">
-            须先在客户档案完成装修报备后才可抵扣
+            须有装修日期（装修报备）后才可抵扣
           </div>
         </el-form-item>
         <el-form-item label="收款方式" required>
@@ -295,7 +295,7 @@ async function submit() {
     }
   }
   if (form.deductYuan > 0 && !previewData.value?.customer?.depositDeductAllowed) {
-    ElMessage.warning('未进行装修报备不可押金抵扣；请先在客户档案中登记装修报备');
+    ElMessage.warning('无装修日期不可押金抵扣；请先登记装修报备或补录装修日期');
     return;
   }
   charging.value = true;

@@ -700,7 +700,8 @@ export class CustomerService {
       decorateFilings,
       activeDecorateFiling: activeFiling ?? null,
       vacantEligible: isVacantDiscountEligible(customer.houseStatus),
-      depositDeductAllowed: !!activeFiling,
+      // 有装修日期即视为已报备，允许押金抵扣（空置优惠仍按 decorateDate / 房屋状态原规则）
+      depositDeductAllowed: !!String(customer.decorateDate ?? '').trim(),
     };
   }
 
@@ -1058,7 +1059,7 @@ export class CustomerService {
     return this.decorateRepo.save(filing);
   }
 
-  /** 是否存在有效装修报备（押金抵扣前提） */
+  /** 是否存在有效装修报备记录（状态机等用；押金抵扣改看 decorateDate） */
   async hasActiveDecorateFiling(companyId: number, customerId: number): Promise<boolean> {
     const n = await this.decorateRepo.count({ where: { companyId, customerId, status: 'active' } });
     return n > 0;
