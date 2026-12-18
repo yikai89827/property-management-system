@@ -167,12 +167,17 @@ export interface CustomerUpdateRequest {
   name?: string;
   phone?: string;
   idCard?: string;
+  roomNo?: string;
   houseArea?: number;
   immovableArea?: number;
   contractDate?: string;
   feeStartDate?: string;
   decorateDate?: string;
+  deliveryDate?: string;
   houseStatus?: HouseStatus;
+  depositBalanceYuan?: number;
+  residentType?: string;
+  propertyType?: string;
   ext?: Record<string, unknown>;
 }
 export interface CustomerDetailView extends CustomerSummary {

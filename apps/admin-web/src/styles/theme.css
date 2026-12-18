@@ -65,10 +65,18 @@ html.dark .el-card {
     margin-bottom: 8px;
   }
 
-  /* 弹窗尽量占满可视区，触控好点 */
+  /* 弹窗尽量占满可视区，触控好点；内容过长时可滚动，避免底部字段被裁切 */
   .el-dialog {
     --el-dialog-width: min(96vw, 640px) !important;
-    margin-top: 8vh !important;
+    margin-top: 4vh !important;
+    display: flex;
+    flex-direction: column;
+    max-height: 92vh;
+  }
+  .el-dialog__body {
+    overflow-y: auto;
+    max-height: calc(92vh - 120px);
+    -webkit-overflow-scrolling: touch;
   }
   .el-dialog.is-fullscreen,
   .el-overlay-dialog .el-dialog {

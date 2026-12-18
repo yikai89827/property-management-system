@@ -95,6 +95,9 @@ class UpdateCustomerDto {
   @IsOptional() name?: string;
   @IsOptional() phone?: string;
   @IsOptional() idCard?: string;
+  @IsOptional()
+  @IsString()
+  roomNo?: string;
   @IsOptional() houseArea?: number;
   @IsOptional() @IsNumber() immovableArea?: number;
   @IsOptional() contractDate?: string;

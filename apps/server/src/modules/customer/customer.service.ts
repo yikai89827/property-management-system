@@ -1191,6 +1191,7 @@ export class CustomerService {
       idCard: this.maskIdCardSafe(customer.idCardEncrypted),
       residentType: customer.residentType,
       propertyType: normalizePropertyType(customer.propertyType),
+      roomNo: customer.roomNo,
       houseArea: customer.houseArea / 100,
       immovableArea: customer.immovableArea != null ? customer.immovableArea / 100 : null,
       contractDate: customer.contractDate,
@@ -1202,15 +1203,45 @@ export class CustomerService {
     };
     let requestedStatus: HouseStatus | undefined;
     for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
       if (key === 'houseStatus') {
         if (value != null && String(value).trim() !== '') {
           requestedStatus = normalizeHouseStatus(String(value));
         }
         continue;
       }
-      if (key === 'ext') continue;
+      if (key === 'ext' || key === 'roomNo') continue;
       const handler = allowedFields[key];
       if (handler) handler(value);
+    }
+    if (patch.roomNo != null && String(patch.roomNo).trim() !== '') {
+      const roomNo = this.sanitizeRoomNo(String(patch.roomNo));
+      if (!roomNo) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '房号不能为空');
+      }
+      if (roomNo !== customer.roomNo) {
+        const exists = await this.customerRepo.findOne({
+          where: { companyId, projectId: customer.projectId, roomNo },
+        });
+        if (exists && exists.id !== customer.id && !exists.deletedAt) {
+          throw new BusinessException(ErrorCodes.ROOM_NO_DUP);
+        }
+        const sameProject = await this.customerRepo.find({
+          where: { companyId, projectId: customer.projectId },
+        });
+        const dupNorm = sameProject.find(
+          (c) =>
+            !c.deletedAt &&
+            c.id !== customer.id &&
+            c.roomNo !== roomNo &&
+            normalizeRoomNo(c.roomNo) === normalizeRoomNo(roomNo),
+        );
+        if (dupNorm) {
+          throw new BusinessException(ErrorCodes.ROOM_NO_DUP, `房号与已有档案「${dupNorm.roomNo}」重复`);
+        }
+        trackable['roomNo'] = roomNo;
+        customer.roomNo = roomNo;
+      }
     }
 
     const beforeStatus = customer.houseStatus as HouseStatus;
@@ -1260,6 +1291,7 @@ export class CustomerService {
       idCard: this.maskIdCardSafe(customer.idCardEncrypted),
       residentType: customer.residentType,
       propertyType: normalizePropertyType(customer.propertyType),
+      roomNo: customer.roomNo,
       houseArea: customer.houseArea / 100,
       immovableArea: customer.immovableArea != null ? customer.immovableArea / 100 : null,
       contractDate: customer.contractDate,

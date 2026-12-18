@@ -147,6 +147,7 @@ export const CUSTOMER_FIELD_LABELS: Record<string, string> = {
   feeStartDate: '物业费起始',
   decorateDate: '装修报备时间',
   deliveryDate: '交房时间',
+  depositBalanceYuan: '装修押金余额',
   projectId: '所属项目',
   profileConfirmed: '档案确认',
   profileUnlock: '档案解锁',

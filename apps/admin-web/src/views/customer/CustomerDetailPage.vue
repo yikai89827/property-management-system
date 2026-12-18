@@ -228,14 +228,21 @@
       </el-col>
     </el-row>
 
-    <el-dialog v-model="editVisible" title="编辑客户资料" width="560" destroy-on-close>
+    <el-dialog
+      v-model="editVisible"
+      title="编辑客户资料"
+      width="860"
+      destroy-on-close
+      append-to-body
+      class="edit-profile-dialog"
+    >
       <el-alert
         type="info"
         :closable="false"
         style="margin-bottom: 12px"
         title="修改会写入变更历史。装修时间请在下方「装修报备」登记，有装修日期即可押金抵扣；报备后房屋状态为「已装修」不可回退。"
       />
-      <el-form :model="editForm" label-width="110px">
+      <el-form :model="editForm" label-width="128px" class="edit-profile-form">
         <el-form-item label="姓名" required>
           <el-input v-model="editForm.name" maxlength="50" />
         </el-form-item>
@@ -244,6 +251,9 @@
         </el-form-item>
         <el-form-item label="身份证号">
           <el-input v-model="editForm.idCard" maxlength="18" placeholder="可选" />
+        </el-form-item>
+        <el-form-item label="房号" required>
+          <el-input v-model="editForm.roomNo" placeholder="同项目唯一" />
         </el-form-item>
         <el-form-item label="住户类型">
           <el-radio-group v-model="editForm.residentType">
@@ -264,7 +274,6 @@
         <el-form-item label="不动产权证面积" required>
           <el-input-number v-model="editForm.immovableArea" :min="0.01" :precision="2" :step="1" />
           <span style="margin-left: 8px">㎡</span>
-          <div class="status-tip">两面积均需维护；项目配置切换日后，切换前按合同、之后按权证面积计物业费</div>
         </el-form-item>
         <el-form-item label="物业费起始" required>
           <el-date-picker v-model="editForm.feeStartDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
@@ -283,15 +292,18 @@
           <el-select v-model="editForm.houseStatus" style="width: 100%" @change="onHouseStatusChange">
             <el-option v-for="opt in houseStatusOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
           </el-select>
-          <div class="status-tip">填写交房时间后，未交房会自动改为未装修</div>
         </el-form-item>
         <el-form-item label="合同签约">
           <el-date-picker v-model="editForm.contractDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" clearable />
+        </el-form-item>
+        <el-form-item label="装修报备时间">
+          <el-input :model-value="detail.decorateDate || '未报备'" disabled />
         </el-form-item>
         <el-form-item label="装修押金余额">
           <el-input-number v-model="editForm.depositBalanceYuan" :min="0" :precision="0" :step="100" />
           <span style="margin-left: 8px">元</span>
         </el-form-item>
+        <p class="status-tip edit-profile-tip">两面积均需维护；项目配置切换日后，切换前按合同、之后按权证面积计物业费。填写交房时间后，未交房会自动改为未装修。装修时间请在页面下方「装修报备」登记。</p>
       </el-form>
       <template #footer>
         <el-button @click="editVisible = false">取消</el-button>
@@ -404,6 +416,7 @@ const editForm = reactive({
   name: '',
   phone: '',
   idCard: '',
+  roomNo: '',
   residentType: ResidentType.OWNER as string,
   propertyType: PropertyType.RESIDENTIAL as string,
   houseArea: 0,
@@ -462,6 +475,7 @@ function openEdit() {
   editForm.name = detail.value.name ?? '';
   editForm.phone = detail.value.phone ?? '';
   editForm.idCard = detail.value.idCard ?? '';
+  editForm.roomNo = detail.value.roomNo ?? '';
   editForm.residentType = detail.value.residentType ?? ResidentType.OWNER;
   editForm.propertyType = detail.value.propertyType || PropertyType.RESIDENTIAL;
   editForm.houseArea = Number(((detail.value.houseAreaFen ?? 0) / 100).toFixed(2));
@@ -484,11 +498,12 @@ async function submitEdit() {
   if (
     !editForm.name.trim() ||
     !editForm.phone.trim() ||
+    !editForm.roomNo.trim() ||
     !editForm.feeStartDate ||
     !editForm.houseArea ||
     !editForm.immovableArea
   ) {
-    ElMessage.warning('请填写姓名、手机号、合同面积、不动产权证面积、物业费起始日期');
+    ElMessage.warning('请填写姓名、手机号、房号、合同面积、不动产权证面积、物业费起始日期');
     return;
   }
   if (!/^1[3-9]\d{9}$/.test(editForm.phone)) {
@@ -501,6 +516,7 @@ async function submitEdit() {
       name: editForm.name.trim(),
       phone: editForm.phone.trim(),
       idCard: editForm.idCard.trim() || '',
+      roomNo: editForm.roomNo.trim(),
       residentType: editForm.residentType,
       propertyType: editForm.propertyType,
       houseArea: editForm.houseArea,
@@ -651,5 +667,41 @@ onMounted(load);
   margin: 0 0 8px;
   font-size: 13px;
   color: var(--el-text-color-secondary);
+}
+</style>
+
+<style>
+.edit-profile-dialog.el-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: 92vh;
+  margin-top: 4vh !important;
+}
+.edit-profile-dialog .el-dialog__body {
+  overflow-y: auto;
+  max-height: calc(92vh - 130px);
+}
+.edit-profile-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 12px;
+}
+.edit-profile-form .el-form-item {
+  margin-bottom: 14px;
+}
+.edit-profile-form .el-form-item__label {
+  white-space: nowrap;
+}
+.edit-profile-tip {
+  grid-column: 1 / -1;
+  margin: 0 0 4px 128px;
+}
+@media (max-width: 768px) {
+  .edit-profile-form {
+    grid-template-columns: 1fr;
+  }
+  .edit-profile-tip {
+    margin-left: 0;
+  }
 }
 </style>
