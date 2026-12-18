@@ -335,7 +335,7 @@ export class SeedService implements OnModuleInit {
       }
     }
 
-    // 5. 其他缴费费用类别（服务费/打墙费/水费/电费/车库管理费/租赁费/其他）
+    // 5. 其他缴费费用类别（含二次加压、环卫费等散费）
     for (const cat of FEE_CATEGORY_SEEDS) {
       const exists = await this.feeCategoryRepo.findOne({ where: { companyId: company.id, code: cat.code } });
       if (!exists) {

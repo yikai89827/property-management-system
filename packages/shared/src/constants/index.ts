@@ -202,6 +202,7 @@ export type BuiltInRole = (typeof BuiltInRoles)[keyof typeof BuiltInRoles];
 /**
  * 其他缴费费用类别（侧栏子项顺序）。
  * 历史 ADVERTISING（广告费）不再作为默认菜单，seed 会停用。
+ * SECONDARY_PRESSURE / SANITATION：老项目年度散费（二次加压、环卫费，合计约 176 元/年）。
  */
 export const FEE_CATEGORY_SEEDS = [
   { code: 'SERVICE', name: '服务费' },
@@ -210,6 +211,8 @@ export const FEE_CATEGORY_SEEDS = [
   { code: 'ELECTRICITY', name: '电费' },
   { code: 'GARAGE_MGMT', name: '车库管理费' },
   { code: 'LEASE', name: '租赁费' },
+  { code: 'SECONDARY_PRESSURE', name: '二次加压' },
+  { code: 'SANITATION', name: '环卫费' },
   { code: 'OTHER', name: '其他' },
 ] as const;
 
