@@ -4,6 +4,9 @@
       <div class="card-header">
         <span>客户档案</span>
         <div class="header-actions">
+          <el-button v-if="auth.hasPermission('customer:view')" :loading="exporting" @click="exportCustomers">
+            批量导出
+          </el-button>
           <el-button v-if="auth.hasPermission('customer:create')" @click="downloadTemplate">下载客户导入模板</el-button>
           <el-button v-if="auth.hasPermission('customer:create')" @click="openImport">Excel 导入客户</el-button>
           <el-button v-if="auth.hasPermission('customer:decorate')" @click="openDecorateImport">装修报备批量导入</el-button>
@@ -55,8 +58,13 @@
       <el-table-column prop="idCardMasked" label="身份证号" min-width="140">
         <template #default="{ row }">{{ row.idCardMasked || '—' }}</template>
       </el-table-column>
-      <el-table-column prop="houseAreaFen" label="面积（㎡）" width="100" sortable>
+      <el-table-column prop="houseAreaFen" label="合同面积" width="100" sortable>
         <template #default="{ row }">{{ (row.houseAreaFen / 100).toFixed(2) }}</template>
+      </el-table-column>
+      <el-table-column prop="immovableAreaFen" label="不动产权证面积" width="130" sortable>
+        <template #default="{ row }">
+          {{ row.immovableAreaFen != null ? (row.immovableAreaFen / 100).toFixed(2) : '—' }}
+        </template>
       </el-table-column>
       <el-table-column prop="houseStatus" label="房屋状态" width="100" sortable>
         <template #default="{ row }">{{ statusLabels[row.houseStatus] ?? row.houseStatus }}</template>
@@ -94,7 +102,7 @@
     >
       <el-alert type="info" :closable="false" show-icon class="import-tip-alert">
         <template #title>
-          请先下载模板，按列填写后上传。支持物业费起始日期、「已缴月数」、交房时间与装修押金余额作为期初台账；未填项目时使用当前顶部项目。
+          请先下载模板，按列填写后上传。合同面积与不动产权证面积两列均必填；另支持物业费起始日期、「已缴月数」、交房时间与装修押金余额作为期初台账；未填项目时使用当前顶部项目。
         </template>
       </el-alert>
 
@@ -278,8 +286,11 @@
         <el-form-item label="身份证号">
           <el-input v-model="form.idCard" maxlength="18" placeholder="可选；有则填写" @blur="checkIdCard" />
         </el-form-item>
-        <el-form-item label="房屋面积（㎡）" required>
+        <el-form-item label="合同面积（㎡）" required>
           <el-input-number v-model="form.houseArea" :min="0.01" :precision="2" />
+        </el-form-item>
+        <el-form-item label="不动产权证面积（㎡）" required>
+          <el-input-number v-model="form.immovableArea" :min="0.01" :precision="2" />
         </el-form-item>
         <el-form-item label="物业费起始时间" required>
           <el-date-picker v-model="form.feeStartDate" type="date" value-format="YYYY-MM-DD" />
@@ -391,6 +402,7 @@ const decorateImportResult = ref<{
   failed: { row: number; roomNo?: string; reason: string }[];
 } | null>(null);
 const decorateFileName = ref('');
+const exporting = ref(false);
 
 const TEMPLATE_HEADERS = [
   '项目编号',
@@ -400,7 +412,8 @@ const TEMPLATE_HEADERS = [
   '手机号',
   '身份证号',
   '房屋性质',
-  '房屋面积',
+  '合同面积',
+  '不动产权证面积',
   '物业费起始日期',
   '已缴月数',
   '交房时间',
@@ -418,6 +431,7 @@ const form = reactive({
   roomNo: '',
   idCard: '',
   houseArea: 100,
+  immovableArea: 100 as number,
   feeStartDate: '',
   contractDate: '',
   houseStatus: HouseStatus.UNDELIVERED,
@@ -447,13 +461,65 @@ function onPageSizeChange() {
   void load();
 }
 
+/** 按当前筛选条件导出全部匹配客户（单次最多 5000 行） */
+async function exportCustomers() {
+  if (!auth.hasPermission('customer:view')) {
+    ElMessage.warning('无客户查看权限');
+    return;
+  }
+  exporting.value = true;
+  try {
+    const data = await http.get<never, { list: Record<string, any>[]; total: number }>('/customers', {
+      params: {
+        ...query,
+        projectId: currentProjectId.value ?? undefined,
+        page: 1,
+        pageSize: 5000,
+      },
+    });
+    const rows = data.list ?? [];
+    if (!rows.length) {
+      ElMessage.warning('当前筛选条件下没有可导出的客户');
+      return;
+    }
+    if ((data.total ?? 0) > rows.length) {
+      ElMessage.warning(`匹配共 ${data.total} 条，本次导出前 ${rows.length} 条；请缩小筛选范围后分批导出`);
+    }
+    const sheetRows = rows.map((r) => ({
+      编号: r.id ?? '',
+      项目编号: r.projectId ?? '',
+      项目名称: r.projectName ?? '',
+      房号: r.roomNo ?? '',
+      姓名: r.name ?? '',
+      身份: residentLabels[r.residentType as string] ?? r.residentType ?? '',
+      房屋性质: propertyLabels[r.propertyType as string] ?? r.propertyType ?? '',
+      身份证号: r.idCardMasked || '—',
+      合同面积: r.houseAreaFen != null ? (Number(r.houseAreaFen) / 100).toFixed(2) : '',
+      不动产权证面积:
+        r.immovableAreaFen != null ? (Number(r.immovableAreaFen) / 100).toFixed(2) : '',
+      房屋状态: statusLabels[r.houseStatus as string] ?? r.houseStatus ?? '',
+      交房时间: r.deliveryDate || '未交房',
+      押金余额: Math.round((Number(r.depositBalanceFen) || 0) / 100),
+    }));
+    const sheet = XLSX.utils.json_to_sheet(sheetRows);
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, '客户档案');
+    const stamp = new Date().toISOString().slice(0, 10);
+    const proj = projectName.value && projectName.value !== '未选择项目' ? projectName.value : '全部项目';
+    XLSX.writeFile(book, `客户档案导出-${proj}-${stamp}.xlsx`);
+    ElMessage.success(`已导出 ${sheetRows.length} 条客户`);
+  } finally {
+    exporting.value = false;
+  }
+}
+
 function openCreate() {
   if (!requireProjectId()) return;
   Object.assign(form, {
     residentType: ResidentType.OWNER,
     propertyType: PropertyType.RESIDENTIAL,
     name: '', phone: '', roomNo: '', idCard: '',
-    houseArea: 100, feeStartDate: '', contractDate: '',
+    houseArea: 100, immovableArea: 100, feeStartDate: '', contractDate: '',
     houseStatus: HouseStatus.UNDELIVERED,
     confirmAfterCreate: true,
   });
@@ -472,6 +538,7 @@ function downloadTemplate() {
       '',
       '住房',
       98.5,
+      100.2,
       '2023-01-01',
       24,
       '2022-12-20',
@@ -490,6 +557,7 @@ function downloadTemplate() {
       '',
       '门面一楼',
       60,
+      60,
       '2018-06-01',
       24,
       '2018-05-15',
@@ -504,14 +572,15 @@ function downloadTemplate() {
   sheet['!cols'] = TEMPLATE_HEADERS.map((h) => ({ wch: Math.max(12, h.length + 2) }));
   const guide = XLSX.utils.aoa_to_sheet([
     ['填写说明'],
-    ['1. 必填：房号、姓名、手机号、房屋面积、物业费起始日期（身份证号可选）'],
-    ['2. 项目：可填「项目编号」或「项目名称」；都空则使用导入弹窗中的默认项目'],
-    ['3. 房屋性质：住房 / 门面一楼（面积×2）/ 门面二楼（面积×0.7）；也可填「一楼」「二楼」'],
-    ['4. 物业费起始日期：建议 YYYY-MM-DD（按日历日，不会因时区偏到前一天）；也可填 YYYY-MM'],
-    ['5. 已缴月数：期初已缴清的月份数（从起始月起连续已缴），用于系统启用前的历史缴费'],
-    ['6. 交房时间：期初已交房客户请填写；填写后房屋状态不会再显示为「未交房」'],
-    ['7. 装修押金余额：单位元，填写尚未抵扣的剩余装修押金，允许填 0（存量已清零）；与交房收取的押金统一在「押金统计」查询'],
-    ['8. 房屋状态：未交房 / 未装修 / 已装修；装修时间请在档案「装修报备」中登记，有装修日期即可押金抵扣'],
+    ['1. 必填：房号、姓名、手机号、合同面积、不动产权证面积、物业费起始日期（身份证可选；合同面积也可用「房屋面积」列名）'],
+    ['2. 合同面积 + 不动产权证面积：两列都要填；项目配置面积口径切换日后，切换前按合同、切换后按权证面积计物业费'],
+    ['3. 项目：可填「项目编号」或「项目名称」；都空则使用导入弹窗中的默认项目'],
+    ['4. 房屋性质：住房 / 门面一楼（面积×2）/ 门面二楼（面积×0.7）；也可填「一楼」「二楼」'],
+    ['5. 物业费起始日期：建议 YYYY-MM-DD（按日历日，不会因时区偏到前一天）；也可填 YYYY-MM'],
+    ['6. 已缴月数：期初已缴清的月份数（从起始月起连续已缴），用于系统启用前的历史缴费'],
+    ['7. 交房时间：期初已交房客户请填写；填写后房屋状态不会再显示为「未交房」'],
+    ['8. 装修押金余额：单位元，填写尚未抵扣的剩余装修押金，允许填 0（存量已清零）；与交房收取的押金统一在「押金统计」查询'],
+    ['9. 房屋状态：未交房 / 未装修 / 已装修；装修时间请在档案「装修报备」中登记，有装修日期即可押金抵扣'],
     ['9. 住户类型：业主 / 租户'],
     ['10. 请删除示例行后再导入正式数据；单次建议不超过 2000 行'],
   ]);
@@ -769,8 +838,8 @@ function checkIdCard() {
 async function submit() {
   const pid = requireProjectId();
   if (!pid) return;
-  if (!form.name || !form.phone || !form.roomNo || !form.houseArea || !form.feeStartDate) {
-    ElMessage.warning('请填写全部必填项（手机号为主识别标识）');
+  if (!form.name || !form.phone || !form.roomNo || !form.houseArea || !form.immovableArea || !form.feeStartDate) {
+    ElMessage.warning('请填写全部必填项（含合同面积与不动产权证面积）');
     return;
   }
   if (!/^1[3-9]\d{9}$/.test(form.phone)) {

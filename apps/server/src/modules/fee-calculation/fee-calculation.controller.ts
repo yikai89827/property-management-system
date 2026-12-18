@@ -2,12 +2,14 @@ import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsNumber, IsOptional, IsString } from 'class-validator';
 import {
+  billingAreaBasisFrom,
   ErrorCodes,
   HOUSE_STATUS_LABELS,
   LedgerStatus,
   parseVacantDiscountPolicy,
   vacantDiscountPeriodHint,
   PermissionCodes,
+  resolveBillingAreaFen,
 } from '@pms/shared';
 import { ConfigService } from '@nestjs/config';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
@@ -17,6 +19,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { PropertyFeeLedgerEntity } from '../../database/entities/charging-entities';
+import { ProjectEntity } from '../../database/entities/org-entities';
 import { CustomerService } from '../customer/customer.service';
 import { FeeCalculationService } from './fee-calculation.service';
 
@@ -52,6 +55,7 @@ export class FeeCalculationController {
     private readonly customerService: CustomerService,
     private readonly configService: ConfigService,
     @InjectRepository(PropertyFeeLedgerEntity) private readonly ledgerRepo: Repository<PropertyFeeLedgerEntity>,
+    @InjectRepository(ProjectEntity) private readonly projectRepo: Repository<ProjectEntity>,
   ) {}
 
   private companyId(): number {
@@ -82,8 +86,10 @@ export class FeeCalculationController {
       throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '物业费截止月不能早于起始月');
     }
     const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers, feeEndMonth);
+    const project = await this.projectRepo.findOne({ where: { id: projectId, companyId: this.companyId() } });
+    const areaBasis = billingAreaBasisFrom(customer, project);
     const feeItems = this.feeCalculationService.calcDeliveryFees(
-      customer.houseArea,
+      areaBasis,
       arrearsMonths,
       ctx,
       customer.feeStartDate,
@@ -149,8 +155,10 @@ export class FeeCalculationController {
     const months = dto.months ?? (remainingMonths > 0 ? Math.min(remainingMonths, 12) : 12);
     const feeEndMonth = FeeCalculationService.addMonths(feeStartMonth, months - 1);
     const unitPrice = ctx.unitPrice;
+    const project = await this.projectRepo.findOne({ where: { id: projectId, companyId: this.companyId() } });
+    const areaBasis = billingAreaBasisFrom(customer, project);
     const propertyItem = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-      customer.houseArea,
+      areaBasis,
       feeStartMonth,
       months,
       customer.feeStartDate,
@@ -160,7 +168,7 @@ export class FeeCalculationController {
     const arrearsAmount =
       remainingMonths > 0
         ? this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-            customer.houseArea,
+            areaBasis,
             unpaidStart,
             remainingMonths,
             customer.feeStartDate,
@@ -205,7 +213,13 @@ export class FeeCalculationController {
         remainingMonths,
         arrearsMonths: remainingMonths,
         arrearsAmount,
-        houseAreaSnapshot: customer.houseArea,
+        houseAreaSnapshot: resolveBillingAreaFen(
+          areaBasis,
+          FeeCalculationService.lastDayOfMonth(feeEndMonth),
+        ),
+        contractAreaFen: customer.houseArea,
+        immovableAreaFen: customer.immovableArea ?? null,
+        areaCutoffDate: project?.areaCutoffDate ?? null,
         unitPriceSnapshot: unitPrice,
         months,
         receivableAmount: propertyItem.amount,
@@ -240,10 +254,14 @@ export class FeeCalculationController {
       customer.propertyType,
     );
     const unpaidStart = this.feeCalculationService.earliestUnpaidMonth(customer.feeStartDate, ledgers, asOfMonth);
+    const project = await this.projectRepo.findOne({
+      where: { id: customer.projectId, companyId: this.companyId() },
+    });
+    const areaBasis = billingAreaBasisFrom(customer, project);
     const arrearsAmount =
       remainingMonths > 0
         ? this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-            customer.houseArea,
+            areaBasis,
             unpaidStart,
             remainingMonths,
             customer.feeStartDate,
@@ -261,6 +279,9 @@ export class FeeCalculationController {
       arrearsMonths: remainingMonths,
       arrearsAmount,
       unitPrice: ctx.unitPrice,
+      contractAreaFen: customer.houseArea,
+      immovableAreaFen: customer.immovableArea ?? null,
+      areaCutoffDate: project?.areaCutoffDate ?? null,
       propertyType: customer.propertyType ?? 'RESIDENTIAL',
       paidLedgers: ledgers
         .filter((l) => l.status === LedgerStatus.EFFECTIVE || l.status === LedgerStatus.PENDING)

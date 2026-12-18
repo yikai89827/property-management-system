@@ -13,6 +13,9 @@
       <el-table-column prop="landArea" label="占地面积（㎡）" width="120" sortable>
         <template #default="{ row }">{{ Number(row.landArea).toFixed(2) }}</template>
       </el-table-column>
+      <el-table-column prop="areaCutoffDate" label="面积口径切换日" width="140" sortable>
+        <template #default="{ row }">{{ row.areaCutoffDate || '—' }}</template>
+      </el-table-column>
       <el-table-column prop="propertyFeeUnitPrice" label="住房单价" width="150" sortable>
         <template #default="{ row }">
           <div class="fee-cell">
@@ -90,6 +93,17 @@
         </el-form-item>
         <el-form-item label="占地面积" required>
           <el-input-number v-model="form.landArea" :min="0.01" :precision="2" />
+        </el-form-item>
+        <el-form-item label="面积口径切换日">
+          <el-date-picker
+            v-model="form.areaCutoffDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            clearable
+            placeholder="不填则始终按合同面积"
+            style="width: 100%"
+          />
+          <div class="field-tip">有值时：切换日之前按合同面积计物业费，含该日及之后按不动产权证面积。仅对本项目生效。</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -178,7 +192,7 @@ const pageSize = ref(DEFAULT_PAGE_SIZE);
 const loading = ref(false);
 const dialogVisible = ref(false);
 const editing = ref<number | null>(null);
-const form = reactive({ name: '', landArea: 100, address: '' });
+const form = reactive({ name: '', landArea: 100, address: '', areaCutoffDate: '' as string | null });
 const qrVisible = ref(false);
 const qrCanvas = ref<HTMLCanvasElement>();
 const qrUrl = ref('');
@@ -252,6 +266,7 @@ function openCreate() {
   form.name = '';
   form.landArea = 100;
   form.address = '';
+  form.areaCutoffDate = null;
   dialogVisible.value = true;
 }
 
@@ -260,6 +275,7 @@ function openEdit(row: Record<string, any>) {
   form.name = row.name as string;
   form.landArea = Number(row.landArea);
   form.address = (row.address as string) || '';
+  form.areaCutoffDate = (row.areaCutoffDate as string) || null;
   dialogVisible.value = true;
 }
 
@@ -399,4 +415,5 @@ onMounted(load);
 .qr-wrap { text-align: center; min-height: 320px; }
 .qr-label { margin: 8px 0 4px; font-size: 13px; color: var(--el-text-color-regular); }
 .qr-url { font-size: 12px; color: #909399; word-break: break-all; }
+.field-tip { margin-top: 6px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.4; }
 </style>

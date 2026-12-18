@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import {
   AdminInboxType,
+  billingAreaBasisFrom,
   ErrorCodes,
   formatYuanInt,
   LedgerStatus,
@@ -11,6 +12,7 @@ import {
   ChargeType,
   FeeItemCode,
   RECEIPT_FIXED_REMARK,
+  resolveBillingAreaFen,
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { JwtService } from '@nestjs/jwt';
@@ -312,10 +314,11 @@ export class OwnerService {
       ledgers,
       feeEndMonth,
     );
+    const areaBasis = billingAreaBasisFrom(customer, project);
     const arrearsAmount =
       remainingMonths > 0
         ? this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-            customer.houseArea,
+            areaBasis,
             unpaidStart,
             remainingMonths,
             customer.feeStartDate,
@@ -340,6 +343,12 @@ export class OwnerService {
       roomNo: customer.roomNo,
       projectName: project?.name ?? '',
       houseAreaFen: customer.houseArea,
+      immovableAreaFen: customer.immovableArea ?? null,
+      areaCutoffDate: project?.areaCutoffDate ?? null,
+      billingAreaFen: resolveBillingAreaFen(
+        areaBasis,
+        FeeCalculationService.lastDayOfMonth(feeEndMonth),
+      ),
       feeStartMonth,
       /** 续费起缴月：最早未缴月（勿与物业费起始月混淆） */
       earliestUnpaidMonth: unpaidStart,
@@ -435,14 +444,20 @@ export class OwnerService {
       }
 
       const endMonth = FeeCalculationService.addMonths(startMonth, input.months - 1);
-      const receivable = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-        customer.houseArea,
+      const project = await manager.findOne(ProjectEntity, { where: { id: customer.projectId } });
+      const areaBasis = billingAreaBasisFrom(customer, project);
+      const billingAreaFen = resolveBillingAreaFen(
+        areaBasis,
+        FeeCalculationService.lastDayOfMonth(endMonth),
+      );
+      const calcItem = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
+        areaBasis,
         startMonth,
         input.months,
         customer.feeStartDate,
         ctx,
-      ).amount;
-      const project = await manager.findOne(ProjectEntity, { where: { id: customer.projectId } });
+      );
+      const receivable = calcItem.amount;
       const orderNo = await this.sequenceService.nextOrderNo(
         manager,
         companyId,
@@ -464,6 +479,9 @@ export class OwnerService {
             roomNo: customer.roomNo,
             customerName: customer.name,
             houseAreaFen: customer.houseArea,
+            immovableAreaFen: customer.immovableArea ?? null,
+            areaCutoffDate: project?.areaCutoffDate ?? null,
+            billingAreaFen,
           }),
           receivableAmount: receivable,
           receivedAmount: receivable,
@@ -477,6 +495,10 @@ export class OwnerService {
             feeStartMonth: startMonth,
             feeEndMonth: endMonth,
             months: input.months,
+            houseAreaFen: customer.houseArea,
+            immovableAreaFen: customer.immovableArea ?? null,
+            areaCutoffDate: project?.areaCutoffDate ?? null,
+            billingAreaFen,
           }),
           status: ReceiptStatus.PENDING,
           payeeName: '待物业确认',
@@ -490,7 +512,7 @@ export class OwnerService {
           companyId,
           orderId,
           feeItemCode: FeeItemCode.PROPERTY_FEE,
-          calcBasisSnapshot: `${(customer.houseArea / 100).toFixed(2)}㎡ × ${ctx.unitPrice}分/㎡/月 × ${input.months}个月（${startMonth} 至 ${endMonth}）`,
+          calcBasisSnapshot: calcItem.calcBasis,
           amount: receivable,
         }),
       );
@@ -505,7 +527,7 @@ export class OwnerService {
           endMonth,
           months: input.months,
           unitPriceSnapshot: ctx.unitPrice,
-          areaSnapshot: customer.houseArea,
+          areaSnapshot: billingAreaFen,
           status: LedgerStatus.PENDING,
         }),
       );

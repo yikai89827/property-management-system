@@ -20,6 +20,11 @@ class CreateProjectDto {
   @IsString()
   @MaxLength(200)
   address?: string;
+
+  /** 物业费面积口径切换日 YYYY-MM-DD；之前合同、之后不动产；空=不启用 */
+  @IsOptional()
+  @IsString()
+  areaCutoffDate?: string | null;
 }
 
 class UpdateProjectDto {
@@ -40,6 +45,10 @@ class UpdateProjectDto {
   @IsOptional()
   @IsString()
   status?: string;
+
+  @IsOptional()
+  @IsString()
+  areaCutoffDate?: string | null;
 }
 
 class UpdateProjectFeeDto {
@@ -74,7 +83,13 @@ export class ProjectController {
   @Audit('PROJECT_CREATE')
   @Post()
   create(@Body() dto: CreateProjectDto) {
-    return this.projectService.create(TenantContext.getCompanyId()!, dto.name, dto.landArea, dto.address);
+    return this.projectService.create(
+      TenantContext.getCompanyId()!,
+      dto.name,
+      dto.landArea,
+      dto.address,
+      dto.areaCutoffDate,
+    );
   }
 
   @RequirePermissions(PermissionCodes.PROJECT_VIEW)

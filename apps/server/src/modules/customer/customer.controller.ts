@@ -30,6 +30,9 @@ class CreateCustomerDto {
   @IsNumber()
   houseArea!: number;
 
+  @IsNumber()
+  immovableArea!: number;
+
   @IsOptional()
   @IsString()
   contractDate?: string;
@@ -93,6 +96,7 @@ class UpdateCustomerDto {
   @IsOptional() phone?: string;
   @IsOptional() idCard?: string;
   @IsOptional() houseArea?: number;
+  @IsOptional() @IsNumber() immovableArea?: number;
   @IsOptional() contractDate?: string;
   @IsOptional() feeStartDate?: string;
   @IsOptional() decorateDate?: string;

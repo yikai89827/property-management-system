@@ -50,7 +50,12 @@
         <el-descriptions-item label="欠费金额">
           <span class="amount">{{ Math.round((billingInfo.arrearsAmount ?? 0) / 100) }} 元</span>
         </el-descriptions-item>
-        <el-descriptions-item label="房屋面积">{{ (billingInfo.houseAreaSnapshot / 100).toFixed(2) }}㎡</el-descriptions-item>
+        <el-descriptions-item label="计费面积">{{ (billingInfo.houseAreaSnapshot / 100).toFixed(2) }}㎡</el-descriptions-item>
+        <el-descriptions-item v-if="billingInfo.areaCutoffDate" label="面积口径">
+          合同 {{ ((billingInfo.contractAreaFen ?? billingInfo.houseAreaSnapshot) / 100).toFixed(2) }}㎡
+          / 权证 {{ billingInfo.immovableAreaFen != null ? (billingInfo.immovableAreaFen / 100).toFixed(2) : '—' }}㎡
+          （切换日 {{ billingInfo.areaCutoffDate }}）
+        </el-descriptions-item>
         <el-descriptions-item label="单价">{{ (billingInfo.unitPriceSnapshot / 100).toFixed(2) }} 元/㎡/月</el-descriptions-item>
         <el-descriptions-item label="本次应交">
           <span class="amount">{{ Math.round(billingInfo.receivableAmount / 100) }} 元</span>

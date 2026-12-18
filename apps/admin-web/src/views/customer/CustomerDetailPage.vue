@@ -32,7 +32,14 @@
             <el-descriptions-item label="房号">{{ detail.roomNo }}</el-descriptions-item>
             <el-descriptions-item label="电话">{{ detail.phoneMasked }}</el-descriptions-item>
             <el-descriptions-item label="身份证号">{{ detail.idCardMasked || '—' }}</el-descriptions-item>
-            <el-descriptions-item label="房屋面积">{{ (detail.houseAreaFen / 100).toFixed(2) }} ㎡</el-descriptions-item>
+            <el-descriptions-item label="合同面积">{{ (detail.houseAreaFen / 100).toFixed(2) }} ㎡</el-descriptions-item>
+            <el-descriptions-item label="不动产权证面积">
+              {{
+                detail.immovableAreaFen != null
+                  ? `${(detail.immovableAreaFen / 100).toFixed(2)} ㎡`
+                  : '—'
+              }}
+            </el-descriptions-item>
             <el-descriptions-item label="房屋状态">{{ statusLabels[detail.houseStatus] ?? detail.houseStatus }}</el-descriptions-item>
             <el-descriptions-item label="物业费起始">{{ detail.feeStartDate }}</el-descriptions-item>
             <el-descriptions-item label="装修报备时间">{{ detail.decorateDate ?? '未报备' }}</el-descriptions-item>
@@ -250,9 +257,14 @@
             <el-option :value="PropertyType.COMMERCIAL_L2" :label="propertyLabels[PropertyType.COMMERCIAL_L2]" />
           </el-select>
         </el-form-item>
-        <el-form-item label="房屋面积" required>
+        <el-form-item label="合同面积" required>
           <el-input-number v-model="editForm.houseArea" :min="0.01" :precision="2" :step="1" />
           <span style="margin-left: 8px">㎡</span>
+        </el-form-item>
+        <el-form-item label="不动产权证面积" required>
+          <el-input-number v-model="editForm.immovableArea" :min="0.01" :precision="2" :step="1" />
+          <span style="margin-left: 8px">㎡</span>
+          <div class="status-tip">两面积均需维护；项目配置切换日后，切换前按合同、之后按权证面积计物业费</div>
         </el-form-item>
         <el-form-item label="物业费起始" required>
           <el-date-picker v-model="editForm.feeStartDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
@@ -395,6 +407,7 @@ const editForm = reactive({
   residentType: ResidentType.OWNER as string,
   propertyType: PropertyType.RESIDENTIAL as string,
   houseArea: 0,
+  immovableArea: 0 as number,
   feeStartDate: '',
   deliveryDate: '' as string | undefined,
   houseStatus: HouseStatus.UNDELIVERED as string,
@@ -452,6 +465,10 @@ function openEdit() {
   editForm.residentType = detail.value.residentType ?? ResidentType.OWNER;
   editForm.propertyType = detail.value.propertyType || PropertyType.RESIDENTIAL;
   editForm.houseArea = Number(((detail.value.houseAreaFen ?? 0) / 100).toFixed(2));
+  editForm.immovableArea =
+    detail.value.immovableAreaFen != null
+      ? Number((detail.value.immovableAreaFen / 100).toFixed(2))
+      : Number(((detail.value.houseAreaFen ?? 0) / 100).toFixed(2));
   editForm.feeStartDate = detail.value.feeStartDate ?? '';
   editForm.deliveryDate = detail.value.deliveryDate || undefined;
   editForm.houseStatus = normalizeHouseStatus(detail.value.houseStatus);
@@ -464,8 +481,14 @@ function openEdit() {
 }
 
 async function submitEdit() {
-  if (!editForm.name.trim() || !editForm.phone.trim() || !editForm.feeStartDate || !editForm.houseArea) {
-    ElMessage.warning('请填写姓名、手机号、房屋面积、物业费起始日期');
+  if (
+    !editForm.name.trim() ||
+    !editForm.phone.trim() ||
+    !editForm.feeStartDate ||
+    !editForm.houseArea ||
+    !editForm.immovableArea
+  ) {
+    ElMessage.warning('请填写姓名、手机号、合同面积、不动产权证面积、物业费起始日期');
     return;
   }
   if (!/^1[3-9]\d{9}$/.test(editForm.phone)) {
@@ -481,6 +504,7 @@ async function submitEdit() {
       residentType: editForm.residentType,
       propertyType: editForm.propertyType,
       houseArea: editForm.houseArea,
+      immovableArea: editForm.immovableArea,
       feeStartDate: editForm.feeStartDate,
       deliveryDate: editForm.deliveryDate || '',
       houseStatus: editForm.houseStatus,

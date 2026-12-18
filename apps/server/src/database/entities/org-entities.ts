@@ -47,6 +47,13 @@ export class ProjectEntity {
   @Column({ name: 'address', length: 200, nullable: true })
   address?: string;
 
+  /**
+   * 物业费面积口径切换日（YYYY-MM-DD，可选）。
+   * 有值时：该日之前按合同面积计物业费，含该日及之后按不动产权证面积计；未配置则始终用合同面积。
+   */
+  @Column({ name: 'area_cutoff_date', nullable: true })
+  areaCutoffDate?: string;
+
   @Column({ name: 'status', default: CommonStatus.ACTIVE })
   status!: string;
 
@@ -143,9 +150,16 @@ export class CustomerEntity {
   @Column({ name: 'id_card_blind_index', nullable: true })
   idCardBlindIndex?: string;
 
-  /** 房屋面积，单位 0.01㎡（百分位整数，杜绝浮点） */
+  /** 合同面积（房屋面积），单位 0.01㎡（百分位整数，杜绝浮点） */
   @Column({ name: 'house_area' })
   houseArea!: number;
+
+  /**
+   * 不动产权证面积，单位 0.01㎡；项目配置了面积口径切换日后，切换日及之后物业费用此面积。
+   * 为空时回落合同面积。
+   */
+  @Column({ name: 'immovable_area', nullable: true })
+  immovableArea?: number;
 
   @Column({ name: 'contract_date', nullable: true })
   contractDate?: string;

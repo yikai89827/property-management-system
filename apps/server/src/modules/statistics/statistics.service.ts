@@ -1,7 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { ChargeType, CHARGE_TYPE_LABELS, ErrorCodes, FEE_ITEM_LABELS, FeeItemCode, PropertyType, ReceiptStatus } from '@pms/shared';
+import {
+  BillingAreaBasis,
+  billingAreaBasisFrom,
+  ChargeType,
+  CHARGE_TYPE_LABELS,
+  ErrorCodes,
+  FEE_ITEM_LABELS,
+  FeeItemCode,
+  PropertyType,
+  ReceiptStatus,
+} from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { TenantService } from '../../common/tenant/tenant.service';
 import {
@@ -484,6 +494,7 @@ export class StatisticsService {
       projectName: string;
       roomNo: string;
       customerName: string;
+      houseStatus: string;
       feeStartDate: string;
       feeEndMonth: string;
       totalBillableMonths: number;
@@ -508,8 +519,11 @@ export class StatisticsService {
           ? customerLedgers[customerLedgers.length - 1].unitPriceSnapshot
           : 120;
       const unpaidStart = this.earliestUnpaidMonth(c.feeStartDate, customerLedgers, asOfMonth);
+      const areaBasis = billingAreaBasisFrom(c, {
+        areaCutoffDate: projects.find((p) => p.id === c.projectId)?.areaCutoffDate,
+      });
       const arrearsAmount = this.calcArrearsAmount(
-        c.houseArea,
+        areaBasis,
         c.feeStartDate,
         unpaidStart,
         arrearsMonths,
@@ -520,6 +534,7 @@ export class StatisticsService {
         projectName: projectMap.get(c.projectId) ?? '',
         roomNo: c.roomNo,
         customerName: c.name,
+        houseStatus: c.houseStatus,
         feeStartDate: c.feeStartDate,
         feeEndMonth: asOfMonth,
         totalBillableMonths: totalBillable,
@@ -694,9 +709,9 @@ export class StatisticsService {
     return ay * 12 + am - (by * 12 + bm);
   }
 
-  /** 欠费金额：与缴费引擎同一口径，整段合计后只四舍五入到分一次 */
+  /** 欠费金额：与缴费引擎同一口径，整段合计后只四舍五入到分一次（支持双面积） */
   private calcArrearsAmount(
-    areaFen: number,
+    areaFenOrBasis: number | BillingAreaBasis,
     feeStartDate: string,
     unpaidStartMonth: string,
     arrearsMonths: number,
@@ -704,7 +719,7 @@ export class StatisticsService {
   ): number {
     if (arrearsMonths <= 0) return 0;
     return this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-      areaFen,
+      areaFenOrBasis,
       unpaidStartMonth,
       arrearsMonths,
       feeStartDate,

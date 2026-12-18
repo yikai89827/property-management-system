@@ -45,6 +45,7 @@ const PROTECTED_PROFILE_FIELDS = new Set([
   'idCard',
   'roomNo',
   'houseArea',
+  'immovableArea',
   'feeStartDate',
   'contractDate',
   'decorateDate',
@@ -169,6 +170,8 @@ export class CustomerService {
     roomNo: string;
     idCard?: string;
     houseArea: number;
+    /** 不动产权证面积（㎡），与合同面积一并维护，便于项目切换日切换口径 */
+    immovableArea: number;
     contractDate?: string;
     feeStartDate: string;
     decorateDate?: string;
@@ -183,8 +186,18 @@ export class CustomerService {
     ext?: Record<string, unknown>;
   }) {
     const companyId = this.tenantService.requireCompanyId();
-    if (!input.name || !input.phone || !input.roomNo || !input.houseArea || !input.feeStartDate) {
-      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '姓名/手机号/房号/房屋面积/物业费起始时间为必填项（身份证可选）');
+    if (
+      !input.name ||
+      !input.phone ||
+      !input.roomNo ||
+      !input.houseArea ||
+      input.immovableArea == null ||
+      !input.feeStartDate
+    ) {
+      throw new BusinessException(
+        ErrorCodes.VALIDATION_FAILED,
+        '姓名/手机号/房号/合同面积/不动产权证面积/物业费起始时间为必填项（身份证可选）',
+      );
     }
     const project = await this.projectRepo.findOne({ where: { id: input.projectId, companyId } });
     if (!project) {
@@ -193,7 +206,11 @@ export class CustomerService {
 
     const houseAreaFen = yuanToFen(input.houseArea);
     if (houseAreaFen <= 0 || !Number.isFinite(input.houseArea)) {
-      throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID, '房屋面积必须大于 0');
+      throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID, '合同面积必须大于 0');
+    }
+    const immovableAreaFen = yuanToFen(Number(input.immovableArea));
+    if (immovableAreaFen <= 0 || !Number.isFinite(Number(input.immovableArea))) {
+      throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID, '不动产权证面积必须大于 0');
     }
 
     const roomNo = this.sanitizeRoomNo(input.roomNo);
@@ -238,6 +255,7 @@ export class CustomerService {
         idCardEncrypted: person.idCardEncrypted,
         idCardBlindIndex: person.idCardBlindIndex,
         houseArea: houseAreaFen,
+        immovableArea: immovableAreaFen,
         contractDate: input.contractDate,
         feeStartDate: input.feeStartDate,
         decorateDate: input.decorateDate,
@@ -330,6 +348,7 @@ export class CustomerService {
           roomNo: mapped.roomNo,
           idCard: mapped.idCard,
           houseArea: mapped.houseArea,
+          immovableArea: mapped.immovableArea,
           feeStartDate: mapped.feeStartDate,
           contractDate: mapped.contractDate,
           decorateDate: mapped.decorateDate,
@@ -395,7 +414,12 @@ export class CustomerService {
       .trim()
       .toUpperCase();
     const idCard = idCardRaw || undefined;
-    const houseArea = Number(get('房屋面积', '面积', 'houseArea') ?? 0);
+    const houseArea = Number(get('房屋面积', '合同面积', '面积', 'houseArea') ?? 0);
+    const immovableRaw = get('不动产权证面积', '不动产面积', 'immovableArea');
+    const immovableArea =
+      immovableRaw !== undefined && String(immovableRaw).trim() !== ''
+        ? Number(immovableRaw)
+        : undefined;
     const feeStartDate = this.normalizeImportDate(get('物业费起始日期', '物业费起始时间', 'feeStartDate'));
     const paidMonths = Number(get('已缴月数', '期初已缴月数', 'paidMonths') ?? 0);
     const contractDate = this.normalizeImportDate(get('合同日期', '合同签约时间', 'contractDate'), true);
@@ -418,11 +442,14 @@ export class CustomerService {
     const residentType = this.parseResidentType(String(get('住户类型', '身份', 'residentType') ?? '业主'));
     const propertyType = this.parsePropertyType(String(get('房屋性质', '物业类型', 'propertyType') ?? '住房'));
 
-    if (!roomNo || !name || !phone || !houseArea || !feeStartDate) {
-      throw new Error('必填项不完整（房号/姓名/手机号/房屋面积/物业费起始日期；身份证可选）');
+    if (!roomNo || !name || !phone || !houseArea || !immovableArea || !feeStartDate) {
+      throw new Error('必填项不完整（房号/姓名/手机号/合同面积/不动产权证面积/物业费起始日期；身份证可选）');
     }
     if (paidMonths < 0 || !Number.isFinite(paidMonths)) {
       throw new Error('已缴月数须为 ≥0 的整数');
+    }
+    if (!Number.isFinite(immovableArea) || immovableArea <= 0) {
+      throw new Error('不动产权证面积须大于 0');
     }
 
     return {
@@ -433,6 +460,7 @@ export class CustomerService {
       phone,
       idCard,
       houseArea,
+      immovableArea,
       feeStartDate,
       paidMonths: Math.floor(paidMonths),
       contractDate,
@@ -1119,6 +1147,18 @@ export class CustomerService {
         trackable['houseArea'] = area;
         customer.houseArea = areaFen;
       },
+      immovableArea: (v) => {
+        if (v == null || String(v).trim() === '') {
+          throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID, '不动产权证面积必填且必须大于 0');
+        }
+        const area = Number(v);
+        const areaFen = yuanToFen(area);
+        if (areaFen <= 0) {
+          throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID, '不动产权证面积必须大于 0');
+        }
+        trackable['immovableArea'] = area;
+        customer.immovableArea = areaFen;
+      },
       contractDate: (v) => {
         trackable['contractDate'] = v;
         customer.contractDate = String(v);
@@ -1152,6 +1192,7 @@ export class CustomerService {
       residentType: customer.residentType,
       propertyType: normalizePropertyType(customer.propertyType),
       houseArea: customer.houseArea / 100,
+      immovableArea: customer.immovableArea != null ? customer.immovableArea / 100 : null,
       contractDate: customer.contractDate,
       feeStartDate: customer.feeStartDate,
       decorateDate: customer.decorateDate,
@@ -1220,6 +1261,7 @@ export class CustomerService {
       residentType: customer.residentType,
       propertyType: normalizePropertyType(customer.propertyType),
       houseArea: customer.houseArea / 100,
+      immovableArea: customer.immovableArea != null ? customer.immovableArea / 100 : null,
       contractDate: customer.contractDate,
       feeStartDate: customer.feeStartDate,
       decorateDate: customer.decorateDate,
@@ -1444,6 +1486,7 @@ export class CustomerService {
       name: c.name,
       roomNo: c.roomNo,
       houseAreaFen: c.houseArea,
+      immovableAreaFen: c.immovableArea ?? null,
       houseStatus: c.houseStatus,
       projectId: c.projectId,
       projectName: projectName ?? '',
@@ -1473,6 +1516,7 @@ export class CustomerService {
       idCard: idCardPlain || null,
       idCardMasked: this.maskIdCardSafe(c.idCardEncrypted),
       houseAreaFen: c.houseArea,
+      immovableAreaFen: c.immovableArea ?? null,
       houseStatus: c.houseStatus,
       contractDate: c.contractDate,
       feeStartDate: c.feeStartDate,

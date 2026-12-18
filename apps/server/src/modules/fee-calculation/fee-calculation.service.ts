@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
+  BILLING_AREA_KIND_LABELS,
+  BillingAreaBasis,
   BillingPeriodMode,
   FeeItemCode,
   FeeParameterCode,
@@ -9,17 +11,22 @@ import {
   HouseStatus,
   PropertyType,
   isCommercialProperty,
+  isDualAreaBilling,
   lineFeeFen,
   normalizePropertyType,
   parseBillingPeriodMode,
   PROPERTY_TYPE_LABELS,
   propertyFeeFullMonthsFen,
   propertyFeeSegmentsFen,
+  resolveBillingAreaFen,
+  resolveBillingAreaKind,
   roundFenToYuan,
 } from '@pms/shared';
 import { FeeParameterService } from '../fee-parameter/fee-parameter.service';
 import { PropertyFeeLedgerEntity } from '../../database/entities/charging-entities';
 import { CompanyEntity, CustomerEntity } from '../../database/entities/org-entities';
+
+export type { BillingAreaBasis };
 
 export interface FeeCalcResult {
   feeItemCode: FeeItemCode;
@@ -223,6 +230,14 @@ export class FeeCalculationService {
     };
   }
 
+  /** 归一化：数字视为纯合同面积；对象为双面积口径 */
+  private toAreaBasis(areaFenOrBasis: number | BillingAreaBasis): BillingAreaBasis {
+    if (typeof areaFenOrBasis === 'number') {
+      return { contractAreaFen: areaFenOrBasis };
+    }
+    return areaFenOrBasis;
+  }
+
   /** 物业费：面积 × 单价 × 月数；千分位整数运算，最终四舍五入到整元 */
   calcPropertyFee(areaFen: number, months: number, ctx: ParameterContext): FeeCalcResult {
     const amount = roundFenToYuan(propertyFeeFullMonthsFen(areaFen, ctx.unitPrice, months));
@@ -254,20 +269,23 @@ export class FeeCalculationService {
   /**
    * 按自然日精确计物业费（起止含当日）。
    * 起始日非 1 号时首月按剩余天数/当月天数折算；截止日非月末时末月按已过天数折算；中间整月全额。
+   * 支持双面积：切换日当天起改用不动产权证面积，同月可拆成两段。
    */
   calcPropertyFeeByDateRange(
-    areaFen: number,
+    areaFenOrBasis: number | BillingAreaBasis,
     startDate: string,
     endDate: string,
     ctx: ParameterContext,
   ): FeeCalcResult {
+    const basis = this.toAreaBasis(areaFenOrBasis);
     const start = FeeCalculationService.parseYmd(startDate);
     const end = FeeCalculationService.parseYmd(endDate);
     if (!start || !end || end < start) {
-      return this.calcPropertyFee(areaFen, 0, ctx);
+      return this.calcPropertyFee(basis.contractAreaFen, 0, ctx);
     }
-    const segments: { days: number; dim: number }[] = [];
-    const parts: string[] = [];
+
+    type Seg = { areaFen: number; days: number; dim: number; kind: string; label: string };
+    const segs: Seg[] = [];
     let cursorY = start.y;
     let cursorM = start.m;
     while (cursorY < end.y || (cursorY === end.y && cursorM <= end.m)) {
@@ -278,40 +296,85 @@ export class FeeCalculationService {
       let toDay = dim;
       if (isFirst) fromDay = start.d;
       if (isLast) toDay = end.d;
-      const days = Math.max(0, toDay - fromDay + 1);
-      if (days > 0) {
-        segments.push({ days, dim });
-        const label = `${cursorY}-${String(cursorM).padStart(2, '0')}`;
-        parts.push(days === dim ? `${label}整月` : `${label} ${fromDay}~${toDay}日(${days}/${dim})`);
+      const ym = `${cursorY}-${String(cursorM).padStart(2, '0')}`;
+      const pushRange = (d0: number, d1: number) => {
+        const days = Math.max(0, d1 - d0 + 1);
+        if (days <= 0) return;
+        const asOf = `${ym}-${String(d0).padStart(2, '0')}`;
+        const areaFen = resolveBillingAreaFen(basis, asOf);
+        const kind = BILLING_AREA_KIND_LABELS[resolveBillingAreaKind(basis, asOf)];
+        segs.push({
+          areaFen,
+          days,
+          dim,
+          kind,
+          label: days === dim ? `${ym}整月(${kind})` : `${ym} ${d0}~${d1}日(${days}/${dim},${kind})`,
+        });
+      };
+
+      const cut = basis.areaCutoffDate?.slice(0, 10);
+      const cutParsed = cut ? FeeCalculationService.parseYmd(cut) : null;
+      const cutInThisMonth =
+        !!cutParsed &&
+        cutParsed.y === cursorY &&
+        cutParsed.m === cursorM &&
+        cutParsed.d > fromDay &&
+        cutParsed.d <= toDay &&
+        isDualAreaBilling(basis);
+
+      if (cutInThisMonth && cutParsed) {
+        pushRange(fromDay, cutParsed.d - 1);
+        pushRange(cutParsed.d, toDay);
+      } else {
+        pushRange(fromDay, toDay);
       }
+
       cursorM += 1;
       if (cursorM > 12) {
         cursorM = 1;
         cursorY += 1;
       }
     }
-    const amount = roundFenToYuan(propertyFeeSegmentsFen(areaFen, ctx.unitPrice, segments));
+
+    // 按面积分组后各算各的，再合计（中间不提前舍入到元）
+    const byArea = new Map<number, { days: number; dim: number }[]>();
+    for (const s of segs) {
+      const list = byArea.get(s.areaFen) ?? [];
+      list.push({ days: s.days, dim: s.dim });
+      byArea.set(s.areaFen, list);
+    }
+    let fenSum = 0;
+    for (const [areaFen, list] of byArea) {
+      fenSum += propertyFeeSegmentsFen(areaFen, ctx.unitPrice, list);
+    }
+    const amount = roundFenToYuan(fenSum);
     const typeLabel = PROPERTY_TYPE_LABELS[ctx.propertyType] ?? '住房';
-    const monthHint = parts.length <= 4 ? parts.join('；') : `${parts[0]} … 共${parts.length}段`;
+    const parts = segs.map((s) => s.label);
+    const monthHint = parts.length <= 6 ? parts.join('；') : `${parts[0]} … 共${parts.length}段`;
+    const areaHint = isDualAreaBilling(basis)
+      ? `合同${(basis.contractAreaFen / 100).toFixed(2)}㎡/权证${((Number(basis.immovableAreaFen) || 0) / 100).toFixed(2)}㎡，切换日${basis.areaCutoffDate}`
+      : `${(basis.contractAreaFen / 100).toFixed(2)}㎡`;
     return {
       feeItemCode: FeeItemCode.PROPERTY_FEE,
       amount,
-      calcBasis: `${(areaFen / 100).toFixed(2)}㎡ × ${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月（${typeLabel}）按天：${startDate}~${endDate}；${monthHint} = ${formatYuanInt(amount)}元`,
+      calcBasis: `${areaHint} × ${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月（${typeLabel}）按天：${startDate}~${endDate}；${monthHint} = ${formatYuanInt(amount)}元`,
       parameterSnapshot: this.snapshot(ctx),
     };
   }
 
   /**
    * 续费/欠费：从某起缴月起缴 N 个整月；若覆盖物业费起始月且起始日非 1 号，首月按天折算。
+   * 支持双面积口径（跨切换日自动按天拆段）。
    */
   calcPropertyFeeMonthsWithProration(
-    areaFen: number,
+    areaFenOrBasis: number | BillingAreaBasis,
     startMonth: string,
     months: number,
     feeStartDate: string,
     ctx: ParameterContext,
   ): FeeCalcResult {
-    if (months <= 0) return this.calcPropertyFee(areaFen, 0, ctx);
+    const basis = this.toAreaBasis(areaFenOrBasis);
+    if (months <= 0) return this.calcPropertyFee(basis.contractAreaFen, 0, ctx);
     const endMonth = FeeCalculationService.addMonths(startMonth, months - 1);
     const feeStartMonth = FeeCalculationService.monthOf(feeStartDate);
     const startDay = Number(feeStartDate.slice(8, 10)) || 1;
@@ -321,10 +384,12 @@ export class FeeCalculationService {
         : `${startMonth}-01`;
     const [ey, em] = endMonth.split('-').map(Number);
     const rangeEnd = `${endMonth}-${String(FeeCalculationService.daysInMonth(ey, em)).padStart(2, '0')}`;
-    if (startMonth === feeStartMonth && startDay > 1) {
-      return this.calcPropertyFeeByDateRange(areaFen, rangeStart, rangeEnd, ctx);
+    const needDayPath =
+      isDualAreaBilling(basis) || (startMonth === feeStartMonth && startDay > 1);
+    if (needDayPath) {
+      return this.calcPropertyFeeByDateRange(basis, rangeStart, rangeEnd, ctx);
     }
-    return this.calcPropertyFee(areaFen, months, ctx);
+    return this.calcPropertyFee(basis.contractAreaFen, months, ctx);
   }
 
   static parseYmd(date: string): { y: number; m: number; d: number } | null {
@@ -340,27 +405,32 @@ export class FeeCalculationService {
     return `${month}-${String(d).padStart(2, '0')}`;
   }
 
-  /** 交房四项费用：物业费按起始日~截止月末按天精确 */
+  /**
+   * 交房四项费用：物业费按起始日~截止月末按天精确（可双面积）；
+   * 装修管理费/垃圾清运仍按合同面积。
+   */
   calcDeliveryFees(
-    areaFen: number,
+    areaFenOrBasis: number | BillingAreaBasis,
     arrearsMonths: number,
     ctx: ParameterContext,
     feeStartDate?: string,
   ): FeeCalcResult[] {
+    const basis = this.toAreaBasis(areaFenOrBasis);
+    const contractArea = basis.contractAreaFen;
     const property =
       feeStartDate && arrearsMonths > 0
         ? this.calcPropertyFeeMonthsWithProration(
-            areaFen,
+            basis,
             FeeCalculationService.monthOf(feeStartDate),
             arrearsMonths,
             feeStartDate,
             ctx,
           )
-        : this.calcPropertyFee(areaFen, arrearsMonths, ctx);
+        : this.calcPropertyFee(contractArea, arrearsMonths, ctx);
     return [
       this.calcDepositDeposit(ctx),
-      this.calcDecorationMgmt(areaFen, ctx),
-      this.calcGarbageTransport(areaFen, ctx),
+      this.calcDecorationMgmt(contractArea, ctx),
+      this.calcGarbageTransport(contractArea, ctx),
       property,
     ];
   }

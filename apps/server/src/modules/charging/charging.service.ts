@@ -21,7 +21,9 @@ import {
   RECEIPT_DELIVERY_PROPERTY_REMARK,
   RECEIPT_FIXED_REMARK,
   VacantDiscountPolicy,
+  billingAreaBasisFrom,
   formatYuanInt,
+  resolveBillingAreaFen,
   yuanToFen,
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
@@ -202,8 +204,13 @@ export class ChargingService {
         startMonth: feeStartMonth,
         months: Math.max(1, arrearsMonths || 1),
       });
+      const areaBasis = billingAreaBasisFrom(customer, project);
+      const billingAreaFen = resolveBillingAreaFen(
+        areaBasis,
+        FeeCalculationService.lastDayOfMonth(feeEndMonth),
+      );
       const items = this.feeCalculationService.calcDeliveryFees(
-        customer.houseArea,
+        areaBasis,
         arrearsMonths,
         ctx,
         customer.feeStartDate,
@@ -256,6 +263,9 @@ export class ChargingService {
             roomNo: customer.roomNo,
             customerName: customer.name,
             houseAreaFen: customer.houseArea,
+            immovableAreaFen: customer.immovableArea ?? null,
+            areaCutoffDate: project.areaCutoffDate ?? null,
+            billingAreaFen,
             houseStatus: customer.houseStatus,
             arrearsMonths,
           }),
@@ -276,6 +286,9 @@ export class ChargingService {
             asOfFeeEndMonth: feeEndMonth,
             months: arrearsMonths,
             houseAreaFen: customer.houseArea,
+            immovableAreaFen: customer.immovableArea ?? null,
+            areaCutoffDate: project.areaCutoffDate ?? null,
+            billingAreaFen,
             unitPriceFen: ctx.unitPrice,
             paymentMethodCode: input.paymentMethodCode,
             payee: payeeName,
@@ -314,7 +327,7 @@ export class ChargingService {
             endMonth: paidEndMonth,
             months: arrearsMonths,
             unitPriceSnapshot: ctx.unitPrice,
-            areaSnapshot: customer.houseArea,
+            areaSnapshot: billingAreaFen,
             status: directPost ? LedgerStatus.EFFECTIVE : LedgerStatus.PENDING,
           }),
         );
@@ -435,8 +448,13 @@ export class ChargingService {
       }
 
       const endMonth = FeeCalculationService.addMonths(input.startMonth, input.months - 1);
+      const areaBasis = billingAreaBasisFrom(customer, project);
+      const billingAreaFen = resolveBillingAreaFen(
+        areaBasis,
+        FeeCalculationService.lastDayOfMonth(endMonth),
+      );
       const calcItem = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-        customer.houseArea,
+        areaBasis,
         input.startMonth,
         input.months,
         customer.feeStartDate,
@@ -477,6 +495,9 @@ export class ChargingService {
             roomNo: customer.roomNo,
             customerName: customer.name,
             houseAreaFen: customer.houseArea,
+            immovableAreaFen: customer.immovableArea ?? null,
+            areaCutoffDate: project.areaCutoffDate ?? null,
+            billingAreaFen,
             houseStatus: customer.houseStatus,
           }),
           discountType: input.discountType,
@@ -498,6 +519,9 @@ export class ChargingService {
             paidMonths,
             remainingMonthsAfter: remainingMonths - input.months,
             houseAreaFen: customer.houseArea,
+            immovableAreaFen: customer.immovableArea ?? null,
+            areaCutoffDate: project.areaCutoffDate ?? null,
+            billingAreaFen,
             unitPriceFen: ctx.unitPrice,
             receivableAmount: receivable,
             discountType: input.discountType,
@@ -537,7 +561,7 @@ export class ChargingService {
           endMonth,
           months: input.months,
           unitPriceSnapshot: ctx.unitPrice,
-          areaSnapshot: customer.houseArea,
+          areaSnapshot: billingAreaFen,
           status: directPost ? LedgerStatus.EFFECTIVE : LedgerStatus.PENDING,
         }),
       );
@@ -594,7 +618,7 @@ export class ChargingService {
           totalBillableMonths,
           paidMonths,
           remainingMonths,
-          houseAreaSnapshot: customer.houseArea,
+          houseAreaSnapshot: billingAreaFen,
           unitPriceSnapshot: ctx.unitPrice,
         },
       };

@@ -31,7 +31,10 @@ export interface CustomerSummary {
   id: number;
   name: string;
   roomNo: string;
+  /** 合同面积（0.01㎡） */
   houseAreaFen: number;
+  /** 不动产权证面积（0.01㎡），可选 */
+  immovableAreaFen?: number | null;
   houseStatus: HouseStatus;
 }
 
@@ -149,7 +152,10 @@ export interface CustomerCreateRequest {
   phone: string;
   roomNo: string;
   idCard: string;
+  /** 合同面积（㎡） */
   houseArea: number;
+  /** 不动产权证面积（㎡），与合同面积一并维护 */
+  immovableArea: number;
   contractDate?: string;
   feeStartDate: string;
   decorateDate?: string;
@@ -162,6 +168,7 @@ export interface CustomerUpdateRequest {
   phone?: string;
   idCard?: string;
   houseArea?: number;
+  immovableArea?: number;
   contractDate?: string;
   feeStartDate?: string;
   decorateDate?: string;
@@ -191,11 +198,15 @@ export interface CustomerQuery extends PageRequest {
 export interface ProjectCreateRequest {
   name: string;
   landArea: number;
+  /** 物业费面积口径切换日 YYYY-MM-DD；之前合同、之后不动产 */
+  areaCutoffDate?: string | null;
 }
 export interface ProjectView {
   id: number;
   name: string;
   landArea: number;
+  /** 物业费面积口径切换日；空表示不启用双面积 */
+  areaCutoffDate?: string | null;
   createdAt: string;
 }
 

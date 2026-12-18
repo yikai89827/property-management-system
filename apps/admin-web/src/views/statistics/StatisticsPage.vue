@@ -28,6 +28,22 @@
       <el-form-item label="统计截止月" v-if="kind === 'arrears'">
         <el-date-picker v-model="asOfMonth" type="month" value-format="YYYY-MM" :clearable="false" />
       </el-form-item>
+      <el-form-item v-if="kind === 'arrears'" label="房屋状态">
+        <el-select
+          v-model="arrearsHouseStatus"
+          clearable
+          placeholder="全部状态"
+          style="width: 120px"
+          @change="applyArrearsFilter"
+        >
+          <el-option
+            v-for="o in arrearsHouseStatusOptions"
+            :key="o.value"
+            :label="o.label"
+            :value="o.value"
+          />
+        </el-select>
+      </el-form-item>
       <el-form-item v-if="kind === 'arrears'" label="楼栋">
         <el-select
           v-model="arrearsBuilding"
@@ -110,7 +126,15 @@ import { BarChart, PieChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import * as XLSX from 'xlsx';
-import { DISCOUNT_TYPE_LABELS, FEE_ITEM_LABELS, FeeItemCode, type DiscountType } from '@pms/shared';
+import {
+  DISCOUNT_TYPE_LABELS,
+  FEE_ITEM_LABELS,
+  FeeItemCode,
+  HOUSE_STATUS_LABELS,
+  HouseStatus,
+  normalizeHouseStatus,
+  type DiscountType,
+} from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
 import { useThemeStore } from '@/stores/theme';
@@ -154,7 +178,13 @@ const feeItemFilter = ref('');
 const feeItemOptions = ref<{ value: string; label: string }[]>([]);
 const arrearsBuilding = ref('');
 const arrearsRoomNo = ref('');
+const arrearsHouseStatus = ref('');
 const arrearsBuildingOptions = ref<string[]>([]);
+const arrearsHouseStatusOptions = [
+  { value: HouseStatus.UNDELIVERED, label: HOUSE_STATUS_LABELS[HouseStatus.UNDELIVERED] },
+  { value: HouseStatus.UNDECORATED, label: HOUSE_STATUS_LABELS[HouseStatus.UNDECORATED] },
+  { value: HouseStatus.DECORATED, label: HOUSE_STATUS_LABELS[HouseStatus.DECORATED] },
+];
 const loaded = ref(false);
 const chartRef = ref<HTMLDivElement>();
 const chartMode = ref<'amount' | 'months'>('amount');
@@ -201,6 +231,7 @@ const columnMap: Record<StatKind, ColumnDef[]> = {
     { key: '楼栋', label: '楼栋', minWidth: 80 },
     { key: '房号', label: '房号', minWidth: 100 },
     { key: '业主', label: '业主', minWidth: 100 },
+    { key: '房屋状态', label: '房屋状态', minWidth: 100 },
     { key: '物业费起始', label: '物业费起始', minWidth: 120 },
     { key: '统计截止月', label: '统计截止月', minWidth: 110 },
     { key: '应计月数', label: '应计月数', align: 'right', minWidth: 90 },
@@ -574,11 +605,14 @@ function normalizeRows(res: Record<string, any> | Record<string, any>[]): Record
   if (kind.value === 'arrears') {
     return list.map((r) => {
       const roomNo = String(r.roomNo ?? '');
+      const status = normalizeHouseStatus(r.houseStatus);
       return {
         项目: r.projectName ?? '',
         楼栋: extractBuilding(roomNo),
         房号: roomNo,
         业主: r.customerName ?? '',
+        房屋状态: HOUSE_STATUS_LABELS[status] ?? String(r.houseStatus ?? '—'),
+        _houseStatus: status,
         物业费起始: r.feeStartDate ?? '',
         统计截止月: r.feeEndMonth ?? r.asOfMonth ?? asOfMonth.value,
         应计月数: r.totalBillableMonths ?? 0,
@@ -720,6 +754,7 @@ function buildArrearsSummary(rows: Record<string, string | number>[]) {
     楼栋: '—',
     房号: `共 ${rows.length} 户`,
     业主: '—',
+    房屋状态: '—',
     物业费起始: '—',
     统计截止月: asOfMonth.value || '—',
     应计月数: sumNumberField(rows, '应计月数'),
@@ -733,7 +768,11 @@ function applyArrearsFilter() {
   if (kind.value !== 'arrears') return;
   const building = arrearsBuilding.value.trim();
   const room = arrearsRoomNo.value.trim().toLowerCase();
+  const status = arrearsHouseStatus.value;
   let rows = allArrearsRows.value;
+  if (status) {
+    rows = rows.filter((r) => String(r._houseStatus ?? '') === status);
+  }
   if (building) {
     rows = rows.filter((r) => String(r['楼栋'] ?? '') === building);
   }
@@ -747,6 +786,7 @@ function onKindChange() {
   feeItemFilter.value = '';
   arrearsBuilding.value = '';
   arrearsRoomNo.value = '';
+  arrearsHouseStatus.value = '';
   void load();
 }
 

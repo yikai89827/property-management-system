@@ -20,16 +20,52 @@
 
     <!-- 老板等管理层：经营数据看板 -->
     <template v-else-if="showBossCharts">
+      <div class="compare-toolbar">
+        <span class="compare-toolbar-label">差异口径</span>
+        <el-radio-group v-model="compareMode" size="small">
+          <el-radio-button value="mom">月环比（较上月）</el-radio-button>
+          <el-radio-button value="yoy">年同比（较去年同月）</el-radio-button>
+        </el-radio-group>
+        <span class="compare-toolbar-hint">{{ compareHint }}</span>
+      </div>
+
       <div class="kpi-row boss-kpi">
         <div class="kpi" v-for="k in kpis" :key="k.label" :class="k.cardTone">
           <div class="kpi-top">
             <div class="kpi-label">{{ k.label }}</div>
-            <span v-if="k.delta" class="kpi-delta" :class="k.delta.tone">{{ k.delta.text }}</span>
+            <span v-if="k.delta" class="kpi-delta" :class="k.delta.tone">{{ k.delta.pctText }}</span>
           </div>
           <div class="kpi-value" :class="k.tone">{{ k.value }}</div>
+          <div v-if="k.delta" class="kpi-diff" :class="k.delta.tone">
+            <span class="kpi-diff-label">{{ k.delta.vsLabel }}</span>
+            <strong>{{ k.delta.diffText }}</strong>
+            <span class="kpi-diff-base">基准 {{ k.delta.baseText }}</span>
+          </div>
           <div class="kpi-hint">{{ k.hint }}</div>
         </div>
       </div>
+
+      <el-card shadow="never" class="panel">
+        <template #header>
+          <div class="panel-head">
+            <span>{{ compareMode === 'mom' ? '月环比差异图' : '年同比实收对比' }}</span>
+            <div class="panel-head-right">
+              <el-radio-group v-model="compareChartType" size="small">
+                <el-radio-button value="bar">柱状图</el-radio-button>
+                <el-radio-button value="line">折线图</el-radio-button>
+              </el-radio-group>
+            </div>
+          </div>
+        </template>
+        <div v-show="hasCompareChart" ref="compareRef" class="chart chart-compare" />
+        <el-empty v-if="!loading && !hasCompareChart" description="暂无对比数据" :image-size="64" />
+        <div v-if="compareMode === 'mom' && hasCompareChart" class="compare-foot">
+          本月相对上月：实收差额 {{ momReceivedDiffText }}，应收差额 {{ momReceivableDiffText }}
+        </div>
+        <div v-else-if="compareMode === 'yoy' && hasCompareChart" class="compare-foot">
+          本年各月实收 vs 去年同月；本月同比差额 {{ yoyReceivedDiffText }}
+        </div>
+      </el-card>
 
       <el-row :gutter="16" class="chart-row">
         <el-col :xs="24" :lg="14">
@@ -197,22 +233,30 @@ const FRONTLINE_ROLE_CODES = new Set<string>([BuiltInRoles.CASHIER, BuiltInRoles
 
 const loading = ref(false);
 const year = String(new Date().getFullYear());
-const monthSummary = ref({ receivableAmount: 0, receivedAmount: 0, discountAmount: 0, orderCount: 0 });
-const prevMonthSummary = ref({ receivableAmount: 0, receivedAmount: 0, discountAmount: 0, orderCount: 0 });
+const emptySummary = () => ({ receivableAmount: 0, receivedAmount: 0, discountAmount: 0, orderCount: 0 });
+const monthSummary = ref(emptySummary());
+const prevMonthSummary = ref(emptySummary());
+const yoyMonthSummary = ref(emptySummary()); // 去年同月
 const yearMonths = ref<{ month: string; summary: { receivedAmount: number; receivableAmount: number } }[]>([]);
+const lastYearMonths = ref<{ month: string; summary: { receivedAmount: number; receivableAmount: number } }[]>([]);
 const categoryRows = ref<{ category: string; categoryLabel?: string; receivedAmount: number }[]>([]);
 const projectCompare = ref<{ projectName: string; receivedAmount: number; receivableAmount: number; orderCount: number }[]>([]);
 const arrearsTop = ref<Record<string, any>[]>([]);
 const arrearsTotalAmount = ref(0);
 const arrearsCount = ref(0);
 const pendingConfirmTotal = ref(0);
+/** 月环比 | 年同比 */
+const compareMode = ref<'mom' | 'yoy'>('mom');
+const compareChartType = ref<'bar' | 'line'>('bar');
 
 const trendRef = ref<HTMLDivElement>();
 const categoryRef = ref<HTMLDivElement>();
 const projectRef = ref<HTMLDivElement>();
+const compareRef = ref<HTMLDivElement>();
 let trendChart: echarts.ECharts | null = null;
 let categoryChart: echarts.ECharts | null = null;
 let projectChart: echarts.ECharts | null = null;
+let compareChart: echarts.ECharts | null = null;
 
 const roleNames = computed(() => (auth.userInfo?.roles ?? []).map((r) => r.name).join('、'));
 const canStats = computed(() => auth.hasPermission(PermissionCodes.STATISTIC_MONTHLY_VIEW));
@@ -247,43 +291,91 @@ const currentMonthLabel = computed(() => {
   return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`;
 });
 
-function momDelta(current: number, prev: number): { text: string; tone: string } {
-  if (prev <= 0 && current <= 0) return { text: '环比持平', tone: 'flat' };
-  if (prev <= 0 && current > 0) return { text: '环比新增', tone: 'up' };
-  const pct = ((current - prev) / prev) * 100;
-  const abs = Math.abs(pct);
-  const text = abs >= 10 ? `环比 ${pct > 0 ? '+' : ''}${pct.toFixed(0)}%` : `环比 ${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
-  if (Math.abs(pct) < 0.5) return { text: '环比持平', tone: 'flat' };
-  return { text, tone: pct > 0 ? 'up' : 'down' };
+const prevMonthLabel = computed(() => {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+});
+
+const yoyMonthLabel = computed(() => {
+  const d = new Date();
+  return `${d.getFullYear() - 1}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+});
+
+const compareHint = computed(() =>
+  compareMode.value === 'mom'
+    ? `对比基准：上月 ${prevMonthLabel.value}`
+    : `对比基准：去年同月 ${yoyMonthLabel.value}`,
+);
+
+type DiffInfo = {
+  pctText: string;
+  diffText: string;
+  baseText: string;
+  vsLabel: string;
+  tone: string;
+};
+
+function signedYuan(fen: number) {
+  const y = yuanPlain(fen);
+  if (y > 0) return `+¥${y}`;
+  if (y < 0) return `-¥${Math.abs(y)}`;
+  return '¥0';
+}
+
+/** 计算差额与涨跌幅，明确标出较基准差异 */
+function buildDiff(current: number, base: number, vsLabel: string): DiffInfo {
+  const diff = current - base;
+  const baseText = yuan(base);
+  if (base <= 0 && current <= 0) {
+    return { pctText: '持平', diffText: '¥0', baseText, vsLabel, tone: 'flat' };
+  }
+  if (base <= 0 && current > 0) {
+    return { pctText: '新增', diffText: signedYuan(diff), baseText, vsLabel, tone: 'up' };
+  }
+  const pct = ((current - base) / base) * 100;
+  if (Math.abs(pct) < 0.5 && Math.abs(diff) < 50) {
+    return { pctText: '持平 0%', diffText: '¥0', baseText, vsLabel, tone: 'flat' };
+  }
+  const pctText = `${pct > 0 ? '+' : ''}${Math.abs(pct) >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%`;
+  return {
+    pctText,
+    diffText: signedYuan(diff),
+    baseText,
+    vsLabel,
+    tone: diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat',
+  };
 }
 
 const kpis = computed(() => {
   const cur = monthSummary.value;
-  const prev = prevMonthSummary.value;
+  const base = compareMode.value === 'mom' ? prevMonthSummary.value : yoyMonthSummary.value;
+  const vsLabel = compareMode.value === 'mom' ? '较上月' : '较去年同月';
   return [
     {
       label: '本月实收',
       value: yuan(cur.receivedAmount),
-      hint: `${cur.orderCount} 笔单据 · 上月 ${yuan(prev.receivedAmount)}`,
+      hint: `${cur.orderCount} 笔单据`,
       tone: 'ok',
       cardTone: 'kpi-ok',
-      delta: momDelta(cur.receivedAmount, prev.receivedAmount),
+      delta: buildDiff(cur.receivedAmount, base.receivedAmount, vsLabel),
     },
     {
       label: '本月应收',
       value: yuan(cur.receivableAmount),
-      hint: `有效收款单口径 · 上月 ${yuan(prev.receivableAmount)}`,
+      hint: '有效收款单口径',
       tone: '',
       cardTone: '',
-      delta: momDelta(cur.receivableAmount, prev.receivableAmount),
+      delta: buildDiff(cur.receivableAmount, base.receivableAmount, vsLabel),
     },
     {
       label: '本月优惠',
       value: yuan(cur.discountAmount),
-      hint: `已入账优惠 · 上月 ${yuan(prev.discountAmount)}`,
+      hint: '已入账优惠合计',
       tone: '',
       cardTone: '',
-      delta: momDelta(cur.discountAmount, prev.discountAmount),
+      delta: buildDiff(cur.discountAmount, base.discountAmount, vsLabel),
     },
     {
       label: '欠费总额',
@@ -291,14 +383,40 @@ const kpis = computed(() => {
       hint: arrearsCount.value > 0 ? `${arrearsCount.value} 户待催缴` : '当前无欠费户',
       tone: arrearsCount.value > 0 ? 'warn' : 'ok',
       cardTone: arrearsCount.value > 0 ? 'kpi-warn' : 'kpi-ok',
-      delta: arrearsCount.value > 0 ? { text: '需关注', tone: 'down' } : { text: '良好', tone: 'up' },
+      delta: arrearsCount.value > 0
+        ? { pctText: '需催缴', diffText: '—', baseText: '—', vsLabel: '状态', tone: 'down' }
+        : { pctText: '良好', diffText: '—', baseText: '—', vsLabel: '状态', tone: 'up' },
     },
   ];
 });
 
+const momReceivedDiffText = computed(() =>
+  signedYuan(monthSummary.value.receivedAmount - prevMonthSummary.value.receivedAmount),
+);
+const momReceivableDiffText = computed(() =>
+  signedYuan(monthSummary.value.receivableAmount - prevMonthSummary.value.receivableAmount),
+);
+const yoyReceivedDiffText = computed(() =>
+  signedYuan(monthSummary.value.receivedAmount - yoyMonthSummary.value.receivedAmount),
+);
+
 const hasTrend = computed(() => yearMonths.value.some((m) => (m.summary?.receivedAmount ?? 0) > 0));
 const hasCategory = computed(() => categoryRows.value.some((c) => (c.receivedAmount ?? 0) > 0));
 const hasProjectCompare = computed(() => projectCompare.value.some((p) => (p.receivedAmount ?? 0) > 0));
+const hasCompareChart = computed(() => {
+  if (compareMode.value === 'mom') {
+    return (
+      monthSummary.value.receivedAmount > 0 ||
+      monthSummary.value.receivableAmount > 0 ||
+      prevMonthSummary.value.receivedAmount > 0 ||
+      prevMonthSummary.value.receivableAmount > 0
+    );
+  }
+  return (
+    yearMonths.value.some((m) => (m.summary?.receivedAmount ?? 0) > 0) ||
+    lastYearMonths.value.some((m) => (m.summary?.receivedAmount ?? 0) > 0)
+  );
+});
 
 /** 欠费风险：月数≥6 或金额≥5000 元 → 高；月数≥3 或金额≥1000 元 → 关注 */
 function arrearsLevel(row: Record<string, any>) {
@@ -503,65 +621,221 @@ function renderProjectCompare() {
   });
 }
 
+function renderCompareChart() {
+  if (!compareRef.value) return;
+  if (!compareChart) compareChart = echarts.init(compareRef.value);
+  const colors = chartColors();
+  const chartType = compareChartType.value;
+
+  if (compareMode.value === 'mom') {
+    const cur = monthSummary.value;
+    const prev = prevMonthSummary.value;
+    const cats = ['实收', '应收', '优惠'];
+    const curData = [
+      yuanPlain(cur.receivedAmount),
+      yuanPlain(cur.receivableAmount),
+      yuanPlain(cur.discountAmount),
+    ];
+    const prevData = [
+      yuanPlain(prev.receivedAmount),
+      yuanPlain(prev.receivableAmount),
+      yuanPlain(prev.discountAmount),
+    ];
+    const diffData = curData.map((v, i) => v - prevData[i]);
+    compareChart.setOption(
+      {
+        color: ['#409eff', '#909399', '#67c23a'],
+        tooltip: {
+          trigger: 'axis',
+          valueFormatter: (v: number) => `¥${Math.round(Number(v) || 0)}`,
+        },
+        legend: {
+          data: [`本月 ${currentMonthLabel.value}`, `上月 ${prevMonthLabel.value}`, '差额'],
+          textStyle: { color: colors.text },
+        },
+        grid: { left: 52, right: 24, top: 48, bottom: 36 },
+        xAxis: {
+          type: 'category',
+          data: cats,
+          axisLabel: { color: colors.axis },
+        },
+        yAxis: {
+          type: 'value',
+          axisLabel: {
+            color: colors.axis,
+            formatter: (v: number) => (Math.abs(v) >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v)),
+          },
+          splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
+        },
+        series: [
+          {
+            name: `本月 ${currentMonthLabel.value}`,
+            type: chartType,
+            data: curData,
+            barMaxWidth: 36,
+            smooth: true,
+            itemStyle: chartType === 'bar' ? { borderRadius: [4, 4, 0, 0] } : undefined,
+          },
+          {
+            name: `上月 ${prevMonthLabel.value}`,
+            type: chartType,
+            data: prevData,
+            barMaxWidth: 36,
+            smooth: true,
+            itemStyle: chartType === 'bar' ? { borderRadius: [4, 4, 0, 0] } : undefined,
+          },
+          {
+            name: '差额',
+            type: 'line',
+            data: diffData,
+            smooth: true,
+            symbolSize: 8,
+            lineStyle: { width: 2.5, type: 'dashed' },
+            label: {
+              show: true,
+              color: colors.text,
+              formatter: (p: { value?: number }) => {
+                const v = Math.round(Number(p.value) || 0);
+                return v > 0 ? `+${v}` : String(v);
+              },
+            },
+          },
+        ],
+      },
+      true,
+    );
+  } else {
+    const months = Array.from({ length: 12 }, (_, i) => i + 1);
+    const thisMap = new Map(yearMonths.value.map((m) => [Number(m.month.slice(5)), m.summary?.receivedAmount ?? 0]));
+    const lastMap = new Map(
+      lastYearMonths.value.map((m) => [Number(m.month.slice(5)), m.summary?.receivedAmount ?? 0]),
+    );
+    const thisData = months.map((m) => yuanPlain(thisMap.get(m) ?? 0));
+    const lastData = months.map((m) => yuanPlain(lastMap.get(m) ?? 0));
+    const lastYear = String(Number(year) - 1);
+    compareChart.setOption(
+      {
+        color: ['#409eff', '#e6a23c'],
+        tooltip: {
+          trigger: 'axis',
+          valueFormatter: (v: number) => `¥${Math.round(Number(v) || 0)}`,
+        },
+        legend: {
+          data: [`${year} 年实收`, `${lastYear} 年实收`],
+          textStyle: { color: colors.text },
+        },
+        grid: { left: 52, right: 16, top: 48, bottom: 28 },
+        xAxis: {
+          type: 'category',
+          data: months.map((m) => `${m}月`),
+          axisLabel: { color: colors.axis },
+        },
+        yAxis: {
+          type: 'value',
+          axisLabel: {
+            color: colors.axis,
+            formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v)),
+          },
+          splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
+        },
+        series: [
+          {
+            name: `${year} 年实收`,
+            type: chartType,
+            data: thisData,
+            smooth: true,
+            barMaxWidth: 18,
+            itemStyle: chartType === 'bar' ? { borderRadius: [4, 4, 0, 0] } : undefined,
+            lineStyle: { width: 2.5 },
+            symbolSize: 6,
+          },
+          {
+            name: `${lastYear} 年实收`,
+            type: chartType,
+            data: lastData,
+            smooth: true,
+            barMaxWidth: 18,
+            itemStyle: chartType === 'bar' ? { borderRadius: [4, 4, 0, 0] } : undefined,
+            lineStyle: { width: 2.5, type: 'dashed' },
+            symbolSize: 6,
+          },
+        ],
+      },
+      true,
+    );
+  }
+  compareChart.resize();
+}
+
 function renderCharts() {
   if (!showBossCharts.value) return;
+  renderCompareChart();
   renderTrend();
   renderCategory();
   renderProjectCompare();
+  compareChart?.resize();
   trendChart?.resize();
   categoryChart?.resize();
   projectChart?.resize();
 }
 
+function pickSummary(monthly: Record<string, number>) {
+  return {
+    receivableAmount: monthly.receivableAmount ?? 0,
+    receivedAmount: monthly.receivedAmount ?? 0,
+    discountAmount: monthly.discountAmount ?? 0,
+    orderCount: monthly.orderCount ?? 0,
+  };
+}
+
 async function loadBoss() {
   const cur = monthRange(0);
   const prev = monthRange(-1);
-  const [monthlyRes, prevMonthlyRes, yearlyRes, categoryRes, arrearsRes, financeRes] = await Promise.allSettled([
-    http.get<never, Record<string, number>>('/statistics/monthly', { params: cur }),
-    http.get<never, Record<string, number>>('/statistics/monthly', { params: prev }),
-    http.get<never, { months: typeof yearMonths.value }>(`/statistics/yearly`, { params: { year } }),
-    http.get<
-      never,
-      | { category: string; categoryLabel?: string; receivedAmount: number }[]
-      | {
-          groups?: {
-            children?: { category: string; categoryLabel?: string; receivedAmount: number }[];
+  const yoy = monthRange(-12);
+  const lastYear = String(Number(year) - 1);
+  const [monthlyRes, prevMonthlyRes, yoyMonthlyRes, yearlyRes, lastYearlyRes, categoryRes, arrearsRes, financeRes] =
+    await Promise.allSettled([
+      http.get<never, Record<string, number>>('/statistics/monthly', { params: cur }),
+      http.get<never, Record<string, number>>('/statistics/monthly', { params: prev }),
+      http.get<never, Record<string, number>>('/statistics/monthly', { params: yoy }),
+      http.get<never, { months: typeof yearMonths.value }>(`/statistics/yearly`, { params: { year } }),
+      http.get<never, { months: typeof lastYearMonths.value }>(`/statistics/yearly`, { params: { year: lastYear } }),
+      http.get<
+        never,
+        | { category: string; categoryLabel?: string; receivedAmount: number }[]
+        | {
+            groups?: {
+              children?: { category: string; categoryLabel?: string; receivedAmount: number }[];
+            }[];
+          }
+      >('/statistics/category', { params: cur }),
+      http.get<never, Record<string, any>[]>('/statistics/arrears'),
+      http.get<
+        never,
+        {
+          byProject: {
+            projectName: string;
+            receivedAmount: number;
+            receivableAmount: number;
+            orderCount: number;
           }[];
         }
-    >('/statistics/category', { params: cur }),
-    http.get<never, Record<string, any>[]>('/statistics/arrears'),
-    http.get<
-      never,
-      {
-        byProject: {
-          projectName: string;
-          receivedAmount: number;
-          receivableAmount: number;
-          orderCount: number;
-        }[];
-      }
-    >('/statistics/finance-overview', { params: { ...cur, grain: 'month' } }),
-  ]);
+      >('/statistics/finance-overview', { params: { ...cur, grain: 'month' } }),
+    ]);
   if (monthlyRes.status === 'fulfilled') {
-    const monthly = monthlyRes.value;
-    monthSummary.value = {
-      receivableAmount: monthly.receivableAmount ?? 0,
-      receivedAmount: monthly.receivedAmount ?? 0,
-      discountAmount: monthly.discountAmount ?? 0,
-      orderCount: monthly.orderCount ?? 0,
-    };
+    monthSummary.value = pickSummary(monthlyRes.value);
   }
   if (prevMonthlyRes.status === 'fulfilled') {
-    const monthly = prevMonthlyRes.value;
-    prevMonthSummary.value = {
-      receivableAmount: monthly.receivableAmount ?? 0,
-      receivedAmount: monthly.receivedAmount ?? 0,
-      discountAmount: monthly.discountAmount ?? 0,
-      orderCount: monthly.orderCount ?? 0,
-    };
+    prevMonthSummary.value = pickSummary(prevMonthlyRes.value);
+  }
+  if (yoyMonthlyRes.status === 'fulfilled') {
+    yoyMonthSummary.value = pickSummary(yoyMonthlyRes.value);
   }
   if (yearlyRes.status === 'fulfilled') {
     yearMonths.value = yearlyRes.value.months ?? [];
+  }
+  if (lastYearlyRes.status === 'fulfilled') {
+    lastYearMonths.value = lastYearlyRes.value.months ?? [];
   }
   if (categoryRes.status === 'fulfilled') {
     const raw = categoryRes.value;
@@ -624,6 +898,7 @@ async function load() {
 }
 
 function onResize() {
+  compareChart?.resize();
   trendChart?.resize();
   categoryChart?.resize();
   projectChart?.resize();
@@ -637,6 +912,12 @@ watch(
   },
 );
 
+watch([compareMode, compareChartType], async () => {
+  if (!showBossCharts.value) return;
+  await nextTick();
+  renderCompareChart();
+});
+
 onMounted(async () => {
   await load();
   window.addEventListener('resize', onResize);
@@ -644,9 +925,11 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', onResize);
+  compareChart?.dispose();
   trendChart?.dispose();
   categoryChart?.dispose();
   projectChart?.dispose();
+  compareChart = null;
   trendChart = null;
   categoryChart = null;
   projectChart = null;
@@ -674,6 +957,25 @@ onUnmounted(() => {
 .welcome-sub {
   margin: 0;
   font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.compare-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color);
+}
+.compare-toolbar-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.compare-toolbar-hint {
+  font-size: 12px;
   color: var(--el-text-color-secondary);
 }
 .kpi-row {
@@ -743,8 +1045,32 @@ onUnmounted(() => {
 }
 .kpi-value.ok { color: var(--el-color-success); }
 .kpi-value.warn { color: var(--el-color-warning-dark-2); }
+.kpi-diff {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.kpi-diff-label {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.kpi-diff strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-diff.up strong { color: var(--el-color-success); }
+.kpi-diff.down strong { color: var(--el-color-danger); }
+.kpi-diff.flat strong { color: var(--el-text-color-regular); }
+.kpi-diff-base {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
 .kpi-hint {
-  margin-top: 8px;
+  margin-top: 6px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
   line-height: 1.4;
@@ -758,11 +1084,24 @@ onUnmounted(() => {
   gap: 8px;
   flex-wrap: wrap;
 }
+.panel-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .panel-note {
   font-size: 12px;
   color: var(--el-text-color-secondary);
   font-weight: 400;
 }
+.compare-foot {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+.chart-compare { height: 320px; }
 .legend-tags {
   display: flex;
   align-items: center;

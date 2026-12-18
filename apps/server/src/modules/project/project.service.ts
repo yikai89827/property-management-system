@@ -17,7 +17,13 @@ export class ProjectService {
   ) {}
 
   /** 项目创建：名称≤50、占地面积>0；同公司重名拒绝（PMS-2001） */
-  async create(companyId: number, name: string, landArea: number, address?: string) {
+  async create(
+    companyId: number,
+    name: string,
+    landArea: number,
+    address?: string,
+    areaCutoffDate?: string | null,
+  ) {
     if (!name || name.length > 50) {
       throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目名称必填且不超过 50 字符');
     }
@@ -35,6 +41,7 @@ export class ProjectService {
           name,
           landArea: Math.round(landArea * 100),
           address: address?.trim() || undefined,
+          areaCutoffDate: this.normalizeCutoff(areaCutoffDate),
           status: CommonStatus.ACTIVE,
         }),
       ),
@@ -104,7 +111,17 @@ export class ProjectService {
   }
 
   /** 项目修改（历史收款单快照不回溯） */
-  async update(companyId: number, id: number, patch: { name?: string; landArea?: number; address?: string; status?: string }) {
+  async update(
+    companyId: number,
+    id: number,
+    patch: {
+      name?: string;
+      landArea?: number;
+      address?: string;
+      status?: string;
+      areaCutoffDate?: string | null;
+    },
+  ) {
     const project = await this.projectRepo.findOne({ where: { id, companyId } });
     if (!project) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目不存在');
     if (patch.name) {
@@ -123,6 +140,9 @@ export class ProjectService {
     }
     if (patch.address !== undefined) {
       project.address = patch.address.trim() || undefined;
+    }
+    if (patch.areaCutoffDate !== undefined) {
+      project.areaCutoffDate = this.normalizeCutoff(patch.areaCutoffDate);
     }
     if (patch.status && Object.values(CommonStatus).includes(patch.status as CommonStatus)) {
       project.status = patch.status;
@@ -147,6 +167,15 @@ export class ProjectService {
     }));
   }
 
+  private normalizeCutoff(value?: string | null): string | undefined {
+    if (value == null || String(value).trim() === '') return undefined;
+    const s = String(value).trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '面积口径切换日格式须为 YYYY-MM-DD');
+    }
+    return s;
+  }
+
   private toView(p: ProjectEntity) {
     return {
       id: p.id,
@@ -154,6 +183,7 @@ export class ProjectService {
       name: p.name,
       address: p.address ?? '',
       landArea: p.landArea / 100,
+      areaCutoffDate: p.areaCutoffDate ?? null,
       status: p.status,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
