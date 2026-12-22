@@ -9,7 +9,9 @@ import {
   parseVacantDiscountPolicy,
   vacantDiscountPeriodHint,
   PermissionCodes,
+  isDualRateBilling,
   resolveBillingAreaFen,
+  resolveBillingUnitPriceFen,
 } from '@pms/shared';
 import { ConfigService } from '@nestjs/config';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
@@ -221,6 +223,9 @@ export class FeeCalculationController {
         immovableAreaFen: customer.immovableArea ?? null,
         areaCutoffDate: project?.areaCutoffDate ?? null,
         unitPriceSnapshot: unitPrice,
+        unitPriceBeforeCutoff: isDualRateBilling(areaBasis, customer.propertyType)
+          ? resolveBillingUnitPriceFen(areaBasis, '0000-01-01', unitPrice, customer.propertyType)
+          : null,
         months,
         receivableAmount: propertyItem.amount,
         calcBasis: propertyItem.calcBasis,
@@ -279,6 +284,9 @@ export class FeeCalculationController {
       arrearsMonths: remainingMonths,
       arrearsAmount,
       unitPrice: ctx.unitPrice,
+      unitPriceBeforeCutoff: isDualRateBilling(areaBasis, customer.propertyType)
+        ? resolveBillingUnitPriceFen(areaBasis, '0000-01-01', ctx.unitPrice, customer.propertyType)
+        : null,
       contractAreaFen: customer.houseArea,
       immovableAreaFen: customer.immovableArea ?? null,
       areaCutoffDate: project?.areaCutoffDate ?? null,

@@ -12,6 +12,7 @@ import {
   PropertyType,
   isCommercialProperty,
   isDualAreaBilling,
+  isDualRateBilling,
   lineFeeFen,
   normalizePropertyType,
   parseBillingPeriodMode,
@@ -20,6 +21,7 @@ import {
   propertyFeeSegmentsFen,
   resolveBillingAreaFen,
   resolveBillingAreaKind,
+  resolveBillingUnitPriceFen,
   roundFenToYuan,
 } from '@pms/shared';
 import { FeeParameterService } from '../fee-parameter/fee-parameter.service';
@@ -266,10 +268,15 @@ export class FeeCalculationService {
     return roundFenToYuan(propertyFeeFullMonthsFen(areaFen, ctx.unitPrice, 1));
   }
 
+  private unitPriceOn(basis: BillingAreaBasis, asOfYmd: string, ctx: ParameterContext): number {
+    return resolveBillingUnitPriceFen(basis, asOfYmd, ctx.unitPrice, ctx.propertyType);
+  }
+
   /**
    * 按自然日精确计物业费（起止含当日）。
    * 起始日非 1 号时首月按剩余天数/当月天数折算；截止日非月末时末月按已过天数折算；中间整月全额。
    * 支持双面积：切换日当天起改用不动产权证面积，同月可拆成两段。
+   * 支持双单价：同一天切换日前可用单独物业费单价。
    */
   calcPropertyFeeByDateRange(
     areaFenOrBasis: number | BillingAreaBasis,
@@ -284,8 +291,16 @@ export class FeeCalculationService {
       return this.calcPropertyFee(basis.contractAreaFen, 0, ctx);
     }
 
-    type Seg = { areaFen: number; days: number; dim: number; kind: string; label: string };
+    type Seg = {
+      areaFen: number;
+      unitPrice: number;
+      days: number;
+      dim: number;
+      kind: string;
+      label: string;
+    };
     const segs: Seg[] = [];
+    const dualRate = isDualRateBilling(basis, ctx.propertyType);
     let cursorY = start.y;
     let cursorM = start.m;
     while (cursorY < end.y || (cursorY === end.y && cursorM <= end.m)) {
@@ -302,25 +317,32 @@ export class FeeCalculationService {
         if (days <= 0) return;
         const asOf = `${ym}-${String(d0).padStart(2, '0')}`;
         const areaFen = resolveBillingAreaFen(basis, asOf);
+        const unitPrice = this.unitPriceOn(basis, asOf, ctx);
         const kind = BILLING_AREA_KIND_LABELS[resolveBillingAreaKind(basis, asOf)];
+        const priceHint = dualRate ? `,${(unitPrice / 100).toFixed(2)}元` : '';
         segs.push({
           areaFen,
+          unitPrice,
           days,
           dim,
           kind,
-          label: days === dim ? `${ym}整月(${kind})` : `${ym} ${d0}~${d1}日(${days}/${dim},${kind})`,
+          label:
+            days === dim
+              ? `${ym}整月(${kind}${priceHint})`
+              : `${ym} ${d0}~${d1}日(${days}/${dim},${kind}${priceHint})`,
         });
       };
 
       const cut = basis.areaCutoffDate?.slice(0, 10);
       const cutParsed = cut ? FeeCalculationService.parseYmd(cut) : null;
+      const needSplitAtCutoff = isDualAreaBilling(basis) || dualRate;
       const cutInThisMonth =
         !!cutParsed &&
         cutParsed.y === cursorY &&
         cutParsed.m === cursorM &&
         cutParsed.d > fromDay &&
         cutParsed.d <= toDay &&
-        isDualAreaBilling(basis);
+        needSplitAtCutoff;
 
       if (cutInThisMonth && cutParsed) {
         pushRange(fromDay, cutParsed.d - 1);
@@ -336,16 +358,17 @@ export class FeeCalculationService {
       }
     }
 
-    // 按面积分组后各算各的，再合计（中间不提前舍入到元）
-    const byArea = new Map<number, { days: number; dim: number }[]>();
+    // 按面积+单价分组后各算各的，再合计（中间不提前舍入到元）
+    const byKey = new Map<string, { areaFen: number; unitPrice: number; list: { days: number; dim: number }[] }>();
     for (const s of segs) {
-      const list = byArea.get(s.areaFen) ?? [];
-      list.push({ days: s.days, dim: s.dim });
-      byArea.set(s.areaFen, list);
+      const key = `${s.areaFen}:${s.unitPrice}`;
+      const group = byKey.get(key) ?? { areaFen: s.areaFen, unitPrice: s.unitPrice, list: [] };
+      group.list.push({ days: s.days, dim: s.dim });
+      byKey.set(key, group);
     }
     let fenSum = 0;
-    for (const [areaFen, list] of byArea) {
-      fenSum += propertyFeeSegmentsFen(areaFen, ctx.unitPrice, list);
+    for (const group of byKey.values()) {
+      fenSum += propertyFeeSegmentsFen(group.areaFen, group.unitPrice, group.list);
     }
     const amount = roundFenToYuan(fenSum);
     const typeLabel = PROPERTY_TYPE_LABELS[ctx.propertyType] ?? '住房';
@@ -354,11 +377,23 @@ export class FeeCalculationService {
     const areaHint = isDualAreaBilling(basis)
       ? `合同${(basis.contractAreaFen / 100).toFixed(2)}㎡/权证${((Number(basis.immovableAreaFen) || 0) / 100).toFixed(2)}㎡，切换日${basis.areaCutoffDate}`
       : `${(basis.contractAreaFen / 100).toFixed(2)}㎡`;
+    const beforePrice = resolveBillingUnitPriceFen(
+      basis,
+      '0000-01-01',
+      ctx.unitPrice,
+      ctx.propertyType,
+    );
+    const priceHint = dualRate
+      ? `切换日前${(beforePrice / 100).toFixed(2)}元/切换日后${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月`
+      : `${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月`;
     return {
       feeItemCode: FeeItemCode.PROPERTY_FEE,
       amount,
-      calcBasis: `${areaHint} × ${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月（${typeLabel}）按天：${startDate}~${endDate}；${monthHint} = ${formatYuanInt(amount)}元`,
-      parameterSnapshot: this.snapshot(ctx),
+      calcBasis: `${areaHint} × ${priceHint}（${typeLabel}）按天：${startDate}~${endDate}；${monthHint} = ${formatYuanInt(amount)}元`,
+      parameterSnapshot: {
+        ...this.snapshot(ctx),
+        UNIT_PRICE_BEFORE_CUTOFF: dualRate ? beforePrice : ctx.unitPrice,
+      },
     };
   }
 
@@ -385,11 +420,14 @@ export class FeeCalculationService {
     const [ey, em] = endMonth.split('-').map(Number);
     const rangeEnd = `${endMonth}-${String(FeeCalculationService.daysInMonth(ey, em)).padStart(2, '0')}`;
     const needDayPath =
-      isDualAreaBilling(basis) || (startMonth === feeStartMonth && startDay > 1);
+      isDualAreaBilling(basis) ||
+      isDualRateBilling(basis, ctx.propertyType) ||
+      (startMonth === feeStartMonth && startDay > 1);
     if (needDayPath) {
       return this.calcPropertyFeeByDateRange(basis, rangeStart, rangeEnd, ctx);
     }
-    return this.calcPropertyFee(basis.contractAreaFen, months, ctx);
+    const unitPrice = this.unitPriceOn(basis, rangeStart, ctx);
+    return this.calcPropertyFee(basis.contractAreaFen, months, { ...ctx, unitPrice });
   }
 
   static parseYmd(date: string): { y: number; m: number; d: number } | null {

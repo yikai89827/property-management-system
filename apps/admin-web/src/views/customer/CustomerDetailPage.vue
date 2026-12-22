@@ -178,7 +178,11 @@
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="适用单价">
-              {{ ((feeStatus.unitPrice ?? 0) / 100).toFixed(2) }} 元/㎡/月
+              <template v-if="feeStatus.unitPriceBeforeCutoff">
+                切换日前 {{ ((feeStatus.unitPriceBeforeCutoff ?? 0) / 100).toFixed(2) }} /
+                切换日后 {{ ((feeStatus.unitPrice ?? 0) / 100).toFixed(2) }} 元/㎡/月
+              </template>
+              <template v-else>{{ ((feeStatus.unitPrice ?? 0) / 100).toFixed(2) }} 元/㎡/月</template>
               （{{ propertyLabels[feeStatus.propertyType] ?? '住房' }}）
             </el-descriptions-item>
             <el-descriptions-item label="累计计费月数">{{ feeStatus.totalBillableMonths }}</el-descriptions-item>

@@ -100,6 +100,22 @@ describe('费用计算引擎（住房口径）', () => {
     const mayPart = Math.round((12000 * 17) / 31);
     expect(property.amount).toBe(Math.round((mayPart + 12000) / 100) * 100);
   });
+
+  it('同一切换日可单独使用切换日前单价', () => {
+    const basis = {
+      contractAreaFen: 10000,
+      immovableAreaFen: 10000,
+      areaCutoffDate: '2020-01-01',
+      unitPricesBeforeCutoff: { residential: 80 },
+    };
+    const before = service.calcPropertyFeeMonthsWithProration(basis, '2019-11', 2, '2019-01-01', ctx);
+    expect(before.amount).toBe(16000);
+    const after = service.calcPropertyFeeMonthsWithProration(basis, '2020-01', 2, '2019-01-01', ctx);
+    expect(after.amount).toBe(24000);
+    const cross = service.calcPropertyFeeByDateRange(basis, '2019-12-01', '2020-01-31', ctx);
+    expect(cross.amount).toBe(20000);
+    expect(cross.calcBasis).toContain('切换日前0.80元');
+  });
 });
 
 describe('费用计算引擎（门面口径）', () => {

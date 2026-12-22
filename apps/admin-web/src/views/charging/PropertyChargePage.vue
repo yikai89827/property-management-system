@@ -56,7 +56,13 @@
           / 权证 {{ billingInfo.immovableAreaFen != null ? (billingInfo.immovableAreaFen / 100).toFixed(2) : '—' }}㎡
           （切换日 {{ billingInfo.areaCutoffDate }}）
         </el-descriptions-item>
-        <el-descriptions-item label="单价">{{ (billingInfo.unitPriceSnapshot / 100).toFixed(2) }} 元/㎡/月</el-descriptions-item>
+        <el-descriptions-item label="单价">
+          <template v-if="billingInfo.unitPriceBeforeCutoff">
+            切换日前 {{ (billingInfo.unitPriceBeforeCutoff / 100).toFixed(2) }} /
+            切换日后 {{ (billingInfo.unitPriceSnapshot / 100).toFixed(2) }} 元/㎡/月
+          </template>
+          <template v-else>{{ (billingInfo.unitPriceSnapshot / 100).toFixed(2) }} 元/㎡/月</template>
+        </el-descriptions-item>
         <el-descriptions-item label="本次应交">
           <span class="amount">{{ Math.round(billingInfo.receivableAmount / 100) }} 元</span>
         </el-descriptions-item>

@@ -205,6 +205,10 @@ export interface ProjectCreateRequest {
   landArea: number;
   /** 物业费面积口径切换日 YYYY-MM-DD；之前合同、之后不动产 */
   areaCutoffDate?: string | null;
+  /** 切换日前住房物业费单价（元/㎡/月）；空则沿用现行单价 */
+  propertyFeeUnitPriceBeforeCutoff?: number | null;
+  propertyFeeUnitPriceCommercialBeforeCutoff?: number | null;
+  propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
 }
 export interface ProjectView {
   id: number;
@@ -212,6 +216,9 @@ export interface ProjectView {
   landArea: number;
   /** 物业费面积口径切换日；空表示不启用双面积 */
   areaCutoffDate?: string | null;
+  propertyFeeUnitPriceBeforeCutoff?: number | null;
+  propertyFeeUnitPriceCommercialBeforeCutoff?: number | null;
+  propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
   createdAt: string;
 }
 

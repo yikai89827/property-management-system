@@ -23,6 +23,11 @@ export class ProjectService {
     landArea: number,
     address?: string,
     areaCutoffDate?: string | null,
+    beforeCutoffPrices?: {
+      propertyFeeUnitPriceBeforeCutoff?: number | null;
+      propertyFeeUnitPriceCommercialBeforeCutoff?: number | null;
+      propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
+    },
   ) {
     if (!name || name.length > 50) {
       throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目名称必填且不超过 50 字符');
@@ -42,6 +47,18 @@ export class ProjectService {
           landArea: Math.round(landArea * 100),
           address: address?.trim() || undefined,
           areaCutoffDate: this.normalizeCutoff(areaCutoffDate),
+          propertyFeeUnitPriceBeforeCutoff: this.normalizeUnitPriceYuan(
+            beforeCutoffPrices?.propertyFeeUnitPriceBeforeCutoff,
+            '切换日前住房物业费单价',
+          ),
+          propertyFeeUnitPriceCommercialBeforeCutoff: this.normalizeUnitPriceYuan(
+            beforeCutoffPrices?.propertyFeeUnitPriceCommercialBeforeCutoff,
+            '切换日前门面一楼物业费单价',
+          ),
+          propertyFeeUnitPriceCommercialL2BeforeCutoff: this.normalizeUnitPriceYuan(
+            beforeCutoffPrices?.propertyFeeUnitPriceCommercialL2BeforeCutoff,
+            '切换日前门面二楼物业费单价',
+          ),
           status: CommonStatus.ACTIVE,
         }),
       ),
@@ -120,6 +137,9 @@ export class ProjectService {
       address?: string;
       status?: string;
       areaCutoffDate?: string | null;
+      propertyFeeUnitPriceBeforeCutoff?: number | null;
+      propertyFeeUnitPriceCommercialBeforeCutoff?: number | null;
+      propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
     },
   ) {
     const project = await this.projectRepo.findOne({ where: { id, companyId } });
@@ -144,6 +164,24 @@ export class ProjectService {
     if (patch.areaCutoffDate !== undefined) {
       project.areaCutoffDate = this.normalizeCutoff(patch.areaCutoffDate);
     }
+    if (patch.propertyFeeUnitPriceBeforeCutoff !== undefined) {
+      project.propertyFeeUnitPriceBeforeCutoff = this.normalizeUnitPriceYuan(
+        patch.propertyFeeUnitPriceBeforeCutoff,
+        '切换日前住房物业费单价',
+      );
+    }
+    if (patch.propertyFeeUnitPriceCommercialBeforeCutoff !== undefined) {
+      project.propertyFeeUnitPriceCommercialBeforeCutoff = this.normalizeUnitPriceYuan(
+        patch.propertyFeeUnitPriceCommercialBeforeCutoff,
+        '切换日前门面一楼物业费单价',
+      );
+    }
+    if (patch.propertyFeeUnitPriceCommercialL2BeforeCutoff !== undefined) {
+      project.propertyFeeUnitPriceCommercialL2BeforeCutoff = this.normalizeUnitPriceYuan(
+        patch.propertyFeeUnitPriceCommercialL2BeforeCutoff,
+        '切换日前门面二楼物业费单价',
+      );
+    }
     if (patch.status && Object.values(CommonStatus).includes(patch.status as CommonStatus)) {
       project.status = patch.status;
     }
@@ -167,13 +205,28 @@ export class ProjectService {
     }));
   }
 
-  private normalizeCutoff(value?: string | null): string | undefined {
-    if (value == null || String(value).trim() === '') return undefined;
+  private normalizeCutoff(value?: string | null): string | null {
+    if (value == null || String(value).trim() === '') return null;
     const s = String(value).trim().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
       throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '面积口径切换日格式须为 YYYY-MM-DD');
     }
     return s;
+  }
+
+  /** 前端按元传入；空值表示沿用现行单价。入库为分。 */
+  private normalizeUnitPriceYuan(value: number | null | undefined, label: string): number | null {
+    if (value == null || value === ('' as unknown)) return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, `${label}必须大于 0`);
+    }
+    return Math.round(n * 100);
+  }
+
+  private fenToYuanOrNull(value?: number | null): number | null {
+    if (value == null || !(Number(value) > 0)) return null;
+    return Number(value) / 100;
   }
 
   private toView(p: ProjectEntity) {
@@ -184,6 +237,11 @@ export class ProjectService {
       address: p.address ?? '',
       landArea: p.landArea / 100,
       areaCutoffDate: p.areaCutoffDate ?? null,
+      propertyFeeUnitPriceBeforeCutoff: this.fenToYuanOrNull(p.propertyFeeUnitPriceBeforeCutoff),
+      propertyFeeUnitPriceCommercialBeforeCutoff: this.fenToYuanOrNull(p.propertyFeeUnitPriceCommercialBeforeCutoff),
+      propertyFeeUnitPriceCommercialL2BeforeCutoff: this.fenToYuanOrNull(
+        p.propertyFeeUnitPriceCommercialL2BeforeCutoff,
+      ),
       status: p.status,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,

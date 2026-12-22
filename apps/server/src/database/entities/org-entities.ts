@@ -51,8 +51,20 @@ export class ProjectEntity {
    * 物业费面积口径切换日（YYYY-MM-DD，可选）。
    * 有值时：该日之前按合同面积计物业费，含该日及之后按不动产权证面积计；未配置则始终用合同面积。
    */
-  @Column({ name: 'area_cutoff_date', nullable: true })
-  areaCutoffDate?: string;
+  @Column({ name: 'area_cutoff_date', type: 'varchar', nullable: true })
+  areaCutoffDate?: string | null;
+
+  /** 切换日前住房物业费单价（分/㎡/月）；空则沿用现行单价 */
+  @Column({ name: 'property_fee_unit_price_before_cutoff', type: 'integer', nullable: true })
+  propertyFeeUnitPriceBeforeCutoff?: number | null;
+
+  /** 切换日前门面一楼物业费单价（分/㎡/月）；空则沿用现行单价 */
+  @Column({ name: 'property_fee_unit_price_commercial_before_cutoff', type: 'integer', nullable: true })
+  propertyFeeUnitPriceCommercialBeforeCutoff?: number | null;
+
+  /** 切换日前门面二楼物业费单价（分/㎡/月）；空则沿用现行单价 */
+  @Column({ name: 'property_fee_unit_price_commercial_l2_before_cutoff', type: 'integer', nullable: true })
+  propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
 
   @Column({ name: 'status', default: CommonStatus.ACTIVE })
   status!: string;

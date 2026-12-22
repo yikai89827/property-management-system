@@ -16,6 +16,14 @@
       <el-table-column prop="areaCutoffDate" label="面积口径切换日" width="140" sortable>
         <template #default="{ row }">{{ row.areaCutoffDate || '—' }}</template>
       </el-table-column>
+      <el-table-column label="切换日前单价" width="150">
+        <template #default="{ row }">
+          <span v-if="row.propertyFeeUnitPriceBeforeCutoff">
+            {{ Number(row.propertyFeeUnitPriceBeforeCutoff).toFixed(2) }} 元/㎡
+          </span>
+          <span v-else class="muted">{{ row.areaCutoffDate ? '沿用现行' : '—' }}</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="propertyFeeUnitPrice" label="住房单价" width="150" sortable>
         <template #default="{ row }">
           <div class="fee-cell">
@@ -83,8 +91,8 @@
       @size-change="onPageSizeChange"
     />
 
-    <el-dialog v-model="dialogVisible" :title="editing ? '编辑项目' : '新建项目'" width="520">
-      <el-form :model="form" label-width="90px">
+    <el-dialog v-model="dialogVisible" :title="editing ? '编辑项目' : '新建项目'" width="640">
+      <el-form :model="form" label-width="150px">
         <el-form-item label="项目名称" required>
           <el-input v-model="form.name" maxlength="50" show-word-limit placeholder="如：卓信花园" />
         </el-form-item>
@@ -103,8 +111,48 @@
             placeholder="不填则始终按合同面积"
             style="width: 100%"
           />
-          <div class="field-tip">有值时：切换日之前按合同面积计物业费，含该日及之后按不动产权证面积。仅对本项目生效。</div>
+          <div class="field-tip">
+            有值时：切换日之前按合同面积计物业费，含该日及之后按不动产权证面积。同一天也可单独设定切换日前物业费单价。仅对本项目生效。
+          </div>
         </el-form-item>
+        <template v-if="form.areaCutoffDate">
+          <el-form-item label="日前住房单价">
+            <el-input-number
+              v-model="form.propertyFeeUnitPriceBeforeCutoff"
+              :min="0.01"
+              :precision="2"
+              :value-on-clear="null"
+              clearable
+              placeholder="不填则沿用现行单价"
+            />
+            <span class="unit-suffix">元/㎡/月</span>
+          </el-form-item>
+          <el-form-item label="日前门面一楼单价">
+            <el-input-number
+              v-model="form.propertyFeeUnitPriceCommercialBeforeCutoff"
+              :min="0.01"
+              :precision="2"
+              :value-on-clear="null"
+              clearable
+              placeholder="不填则沿用现行单价"
+            />
+            <span class="unit-suffix">元/㎡/月</span>
+          </el-form-item>
+          <el-form-item label="日前门面二楼单价">
+            <el-input-number
+              v-model="form.propertyFeeUnitPriceCommercialL2BeforeCutoff"
+              :min="0.01"
+              :precision="2"
+              :value-on-clear="null"
+              clearable
+              placeholder="不填则沿用现行单价"
+            />
+            <span class="unit-suffix">元/㎡/月</span>
+          </el-form-item>
+          <div class="field-tip cutoff-price-tip">
+            切换日及之后仍使用「费用设定」中的现行单价。切换日前单价留空时，该性质继续沿用现行单价。
+          </div>
+        </template>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -119,7 +167,7 @@
       destroy-on-close
     >
       <p class="fee-tip">
-        按本项目单独设定；未单独设定的项沿用公司默认。门面一楼面积×2、二楼×0.7；住房装修面积×90×0.02、门面装修面积×0.01×90；垃圾清运面积×2.5。调整仅对新生成缴费单生效。
+        按本项目单独设定；未单独设定的项沿用公司默认。此处为现行单价（配置了切换日时，用于切换日及之后）。切换日前单价请在编辑项目中单独设定。门面一楼面积×2、二楼×0.7；住房装修面积×90×0.02、门面装修面积×0.01×90；垃圾清运面积×2.5。调整仅对新生成缴费单生效。
       </p>
       <el-table :data="feeRows" v-loading="feeLoading" border size="small">
         <el-table-column prop="label" label="参数项" min-width="160" />
@@ -192,7 +240,15 @@ const pageSize = ref(DEFAULT_PAGE_SIZE);
 const loading = ref(false);
 const dialogVisible = ref(false);
 const editing = ref<number | null>(null);
-const form = reactive({ name: '', landArea: 100, address: '', areaCutoffDate: '' as string | null });
+const form = reactive({
+  name: '',
+  landArea: 100,
+  address: '',
+  areaCutoffDate: '' as string | null,
+  propertyFeeUnitPriceBeforeCutoff: null as number | null,
+  propertyFeeUnitPriceCommercialBeforeCutoff: null as number | null,
+  propertyFeeUnitPriceCommercialL2BeforeCutoff: null as number | null,
+});
 const qrVisible = ref(false);
 const qrCanvas = ref<HTMLCanvasElement>();
 const qrUrl = ref('');
@@ -267,6 +323,9 @@ function openCreate() {
   form.landArea = 100;
   form.address = '';
   form.areaCutoffDate = null;
+  form.propertyFeeUnitPriceBeforeCutoff = null;
+  form.propertyFeeUnitPriceCommercialBeforeCutoff = null;
+  form.propertyFeeUnitPriceCommercialL2BeforeCutoff = null;
   dialogVisible.value = true;
 }
 
@@ -276,6 +335,16 @@ function openEdit(row: Record<string, any>) {
   form.landArea = Number(row.landArea);
   form.address = (row.address as string) || '';
   form.areaCutoffDate = (row.areaCutoffDate as string) || null;
+  form.propertyFeeUnitPriceBeforeCutoff =
+    row.propertyFeeUnitPriceBeforeCutoff != null ? Number(row.propertyFeeUnitPriceBeforeCutoff) : null;
+  form.propertyFeeUnitPriceCommercialBeforeCutoff =
+    row.propertyFeeUnitPriceCommercialBeforeCutoff != null
+      ? Number(row.propertyFeeUnitPriceCommercialBeforeCutoff)
+      : null;
+  form.propertyFeeUnitPriceCommercialL2BeforeCutoff =
+    row.propertyFeeUnitPriceCommercialL2BeforeCutoff != null
+      ? Number(row.propertyFeeUnitPriceCommercialL2BeforeCutoff)
+      : null;
   dialogVisible.value = true;
 }
 
@@ -293,12 +362,25 @@ async function submit() {
     ElMessage.warning('占地面积必须大于 0');
     return;
   }
+  const payload = {
+    name: form.name,
+    landArea: form.landArea,
+    address: form.address,
+    areaCutoffDate: form.areaCutoffDate || null,
+    propertyFeeUnitPriceBeforeCutoff: form.areaCutoffDate ? form.propertyFeeUnitPriceBeforeCutoff : null,
+    propertyFeeUnitPriceCommercialBeforeCutoff: form.areaCutoffDate
+      ? form.propertyFeeUnitPriceCommercialBeforeCutoff
+      : null,
+    propertyFeeUnitPriceCommercialL2BeforeCutoff: form.areaCutoffDate
+      ? form.propertyFeeUnitPriceCommercialL2BeforeCutoff
+      : null,
+  };
   try {
     if (editing.value) {
-      await http.patch(`/projects/${editing.value}`, form);
+      await http.patch(`/projects/${editing.value}`, payload);
       ElMessage.success('项目已更新（历史收款单快照保持开单时刻名称）');
     } else {
-      await http.post('/projects', form);
+      await http.post('/projects', payload);
       ElMessage.success('项目创建成功');
     }
     dialogVisible.value = false;
@@ -416,4 +498,6 @@ onMounted(load);
 .qr-label { margin: 8px 0 4px; font-size: 13px; color: var(--el-text-color-regular); }
 .qr-url { font-size: 12px; color: #909399; word-break: break-all; }
 .field-tip { margin-top: 6px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.4; }
+.cutoff-price-tip { margin: 0 0 8px 150px; }
+.unit-suffix { margin-left: 8px; color: var(--el-text-color-secondary); font-size: 13px; }
 </style>

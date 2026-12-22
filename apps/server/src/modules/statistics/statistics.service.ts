@@ -519,9 +519,10 @@ export class StatisticsService {
           ? customerLedgers[customerLedgers.length - 1].unitPriceSnapshot
           : 120;
       const unpaidStart = this.earliestUnpaidMonth(c.feeStartDate, customerLedgers, asOfMonth);
-      const areaBasis = billingAreaBasisFrom(c, {
-        areaCutoffDate: projects.find((p) => p.id === c.projectId)?.areaCutoffDate,
-      });
+      const areaBasis = billingAreaBasisFrom(
+        c,
+        projects.find((p) => p.id === c.projectId),
+      );
       const arrearsAmount = this.calcArrearsAmount(
         areaBasis,
         c.feeStartDate,

@@ -79,6 +79,22 @@ export class SeedService implements OnModuleInit {
       this.logger.warn(`company.session_idle_minutes migrate skipped: ${String(e)}`);
     }
 
+    // 0.15 项目表：切换日前物业费单价
+    try {
+      const projectCols: { name: string }[] = await this.dataSource.query(`PRAGMA table_info('project')`);
+      const addCol = async (name: string) => {
+        if (projectCols.length && !projectCols.some((c) => c.name === name)) {
+          await this.dataSource.query(`ALTER TABLE project ADD COLUMN ${name} integer`);
+          this.logger.log(`project: added ${name}`);
+        }
+      };
+      await addCol('property_fee_unit_price_before_cutoff');
+      await addCol('property_fee_unit_price_commercial_before_cutoff');
+      await addCol('property_fee_unit_price_commercial_l2_before_cutoff');
+    } catch (e) {
+      this.logger.warn(`project.before_cutoff price migrate skipped: ${String(e)}`);
+    }
+
     // 0.2 驳回理由字段
     try {
       const receiptCols: { name: string }[] = await this.dataSource.query(`PRAGMA table_info('receipt_order')`);

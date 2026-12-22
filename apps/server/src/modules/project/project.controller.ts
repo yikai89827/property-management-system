@@ -1,12 +1,18 @@
 import { Body, Controller, Get, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsEnum, IsNumber, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsEnum, IsNumber, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
 import { FeeParameterCode, PermissionCodes } from '@pms/shared';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
 import { TenantContext } from '../../common/tenant/tenant-context';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { Audit } from '../../common/interceptors/audit.decorator';
 import { ProjectService } from './project.service';
+
+function emptyToNull({ value }: { value: unknown }) {
+  if (value === '' || value === undefined || value === null) return null;
+  return value;
+}
 
 class CreateProjectDto {
   @IsString()
@@ -22,9 +28,26 @@ class CreateProjectDto {
   address?: string;
 
   /** 物业费面积口径切换日 YYYY-MM-DD；之前合同、之后不动产；空=不启用 */
-  @IsOptional()
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsString()
   areaCutoffDate?: string | null;
+
+  /** 切换日前住房物业费单价（元/㎡/月）；空=沿用现行单价 */
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsNumber()
+  propertyFeeUnitPriceBeforeCutoff?: number | null;
+
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsNumber()
+  propertyFeeUnitPriceCommercialBeforeCutoff?: number | null;
+
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsNumber()
+  propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
 }
 
 class UpdateProjectDto {
@@ -46,9 +69,25 @@ class UpdateProjectDto {
   @IsString()
   status?: string;
 
-  @IsOptional()
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsString()
   areaCutoffDate?: string | null;
+
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsNumber()
+  propertyFeeUnitPriceBeforeCutoff?: number | null;
+
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsNumber()
+  propertyFeeUnitPriceCommercialBeforeCutoff?: number | null;
+
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsNumber()
+  propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
 }
 
 class UpdateProjectFeeDto {
@@ -89,6 +128,11 @@ export class ProjectController {
       dto.landArea,
       dto.address,
       dto.areaCutoffDate,
+      {
+        propertyFeeUnitPriceBeforeCutoff: dto.propertyFeeUnitPriceBeforeCutoff,
+        propertyFeeUnitPriceCommercialBeforeCutoff: dto.propertyFeeUnitPriceCommercialBeforeCutoff,
+        propertyFeeUnitPriceCommercialL2BeforeCutoff: dto.propertyFeeUnitPriceCommercialL2BeforeCutoff,
+      },
     );
   }
 
