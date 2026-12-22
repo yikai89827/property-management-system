@@ -2,6 +2,35 @@
   <el-card>
     <template #header>系统配置（费用参数 / 字典）</template>
 
+    <h4>软件授权</h4>
+    <p class="hint">
+      把下方主机名和设备标识发给软件供应商申请 License。保存后会写入本机服务器；下次启动自动读取并校验。
+      未填写时为试用版。启动和打开本页时会同步授权类型与有效期；授权服务暂时不可达时，永久授权仍可离线使用。授权文件绑定本机设备，拷贝到其他电脑无效。
+    </p>
+    <el-descriptions :column="1" border size="small" style="max-width: 720px; margin-bottom: 12px">
+      <el-descriptions-item label="当前状态">{{ licenseStatus.message || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="主机名">{{ licenseStatus.hostname || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="设备标识">
+        <span>{{ licenseStatus.machineId || '—' }}</span>
+        <el-button v-if="licenseStatus.machineId" link type="primary" style="margin-left: 8px" @click="copyMachineId">
+          复制
+        </el-button>
+      </el-descriptions-item>
+      <el-descriptions-item label="授权类型">
+        {{ licenseStatus.trial ? '试用版' : licenseStatus.permanent ? '永久授权' : licenseStatus.hasLicense ? '限期授权' : '未授权' }}
+      </el-descriptions-item>
+    </el-descriptions>
+    <el-form inline>
+      <el-form-item label="License">
+        <el-input v-model="licenseKey" placeholder="PMS-XXXX-XXXX-XXXX-XXXX" style="width: 280px" />
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" :loading="licenseSaving" @click="saveLicense">保存并校验</el-button>
+      </el-form-item>
+    </el-form>
+
+    <el-divider />
+
     <h4>登录空闲超时</h4>
     <p class="hint">
       连续多少分钟没有任何业务操作，再次操作时登录失效并退回登录页。
@@ -181,6 +210,62 @@ const categories = ref<Record<string, any>[]>([]);
 const methods = ref<Record<string, any>[]>([]);
 const newCategory = reactive({ code: '', name: '' });
 const newMethod = reactive({ code: '', name: '' });
+const licenseKey = ref('');
+const licenseSaving = ref(false);
+const licenseStatus = reactive({
+  hostname: '',
+  machineId: '',
+  message: '',
+  trial: false,
+  permanent: false,
+  hasLicense: false,
+});
+
+async function loadLicenseStatus() {
+  const status = await http.get<
+    never,
+    {
+      hostname?: string;
+      machineId?: string;
+      message?: string;
+      trial?: boolean;
+      permanent?: boolean;
+      hasLicense?: boolean;
+    }
+  >('/license/status');
+  licenseStatus.hostname = status.hostname ?? '';
+  licenseStatus.machineId = status.machineId ?? '';
+  licenseStatus.message = status.message ?? '';
+  licenseStatus.trial = !!status.trial;
+  licenseStatus.permanent = !!status.permanent;
+  licenseStatus.hasLicense = !!status.hasLicense;
+}
+
+async function copyMachineId() {
+  try {
+    await navigator.clipboard.writeText(licenseStatus.machineId);
+    ElMessage.success('设备标识已复制');
+  } catch {
+    ElMessage.warning('复制失败，请手动选择设备标识');
+  }
+}
+
+async function saveLicense() {
+  if (!licenseKey.value.trim()) {
+    ElMessage.warning('请输入 License');
+    return;
+  }
+  licenseSaving.value = true;
+  try {
+    await http.post('/license/activate', { licenseKey: licenseKey.value.trim() });
+    ElMessage.success('License 已保存并校验成功');
+    window.location.reload();
+  } catch {
+    await loadLicenseStatus();
+  } finally {
+    licenseSaving.value = false;
+  }
+}
 
 function formatParam(code: string, value: number): string {
   const div = displayRules[code] ?? 1;
@@ -297,6 +382,7 @@ async function saveBillingMode(mode: string | number | boolean | undefined) {
 }
 
 onMounted(async () => {
+  await loadLicenseStatus();
   await loadSessionIdle();
   await loadBillingMode();
   await loadParams();

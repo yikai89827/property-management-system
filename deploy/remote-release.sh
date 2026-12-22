@@ -71,6 +71,7 @@ echo "==> 构建"
 export NODE_OPTIONS=--max-old-space-size=1024
 pnpm --filter @pms/shared build
 pnpm --filter @pms/server build
+node scripts/obfuscate-server.mjs
 pnpm --filter @pms/admin-web build
 pnpm --filter @pms/owner-h5 build
 
@@ -106,8 +107,21 @@ JWT_OWNER_TTL=7200
 DEFAULT_COMPANY_NAME=株洲桌信物业管理有限责任公司
 RECEIPT_NO_PREFIX=PM
 H5_BASE_URL=http://www.ykbox.online/h5
+LICENSE_ENFORCE=true
+LICENSE_SERVER_URL=http://8.163.8.22/license
 EOF
   echo "已生成 ${ENV_FILE}"
+fi
+# 阿里云演示站与客户部署一样启用授权校验；保存 License 后按正式版/试用版生效
+if ! grep -q '^LICENSE_ENFORCE=' "${ENV_FILE}" 2>/dev/null; then
+  echo "LICENSE_ENFORCE=true" >> "${ENV_FILE}"
+else
+  sed -i 's|^LICENSE_ENFORCE=.*|LICENSE_ENFORCE=true|' "${ENV_FILE}"
+fi
+if ! grep -q '^LICENSE_SERVER_URL=' "${ENV_FILE}" 2>/dev/null; then
+  echo "LICENSE_SERVER_URL=http://8.163.8.22/license" >> "${ENV_FILE}"
+else
+  sed -i 's|^LICENSE_SERVER_URL=.*|LICENSE_SERVER_URL=http://8.163.8.22/license|' "${ENV_FILE}"
 fi
 
 echo "==> 刷新 Nginx"

@@ -18,6 +18,7 @@
         :menu-render-key="menuRenderKey"
       />
       <div class="aside-footer">
+        <div v-if="trial" class="trial-badge" :title="collapsed ? '试用版' : ''">{{ collapsed ? '试用' : '试用版' }}</div>
         <el-tooltip :content="collapsed ? '展开菜单' : '折叠菜单'" placement="right">
           <el-button class="collapse-btn" text @click="toggleCollapse">
             <el-icon :size="18">
@@ -165,6 +166,7 @@
           @navigate="onMobileNavigate"
         />
         <div class="mobile-drawer-ft">
+          <div v-if="trial" class="trial-badge mobile-trial">试用版</div>
           <el-button class="theme-btn" circle @click="theme.toggle()">
             {{ theme.isDark ? '日' : '夜' }}
           </el-button>
@@ -198,6 +200,7 @@ const router = useRouter();
 const route = useRoute();
 const isMobile = useMediaQuery(MOBILE_MQ);
 const mobileMenuOpen = ref(false);
+const trial = ref(false);
 
 const menus = computed(() => buildMenus(auth.userInfo?.permissions ?? []));
 const openedMenus = computed(() => findOpenMenuKeys(route.path, menus.value));
@@ -273,6 +276,14 @@ function handleLogout() {
 
 onMounted(() => {
   void projectStore.loadOptions();
+  void http
+    .get<never, { trial?: boolean }>('/license/status')
+    .then((status) => {
+      trial.value = !!status.trial;
+    })
+    .catch(() => {
+      trial.value = false;
+    });
 });
 </script>
 
@@ -328,7 +339,20 @@ onMounted(() => {
   border-top: 1px solid var(--pms-border);
   padding: 8px;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.trial-badge {
+  width: 100%;
+  text-align: center;
+  color: #c45656;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+.mobile-trial {
+  margin-bottom: 8px;
 }
 .collapse-btn {
   width: 100%;
@@ -522,11 +546,15 @@ onMounted(() => {
 .mobile-drawer-ft {
   flex-shrink: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 12px;
   border-top: 1px solid var(--pms-border);
   padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+.mobile-drawer-ft .trial-badge {
+  flex: 1 0 100%;
 }
 .mobile-drawer-ft .logout-btn { flex: 1; }
 </style>

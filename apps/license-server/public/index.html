@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PMS License 管理</title>
+  <style>
+    :root { font-family: "Segoe UI", "PingFang SC", sans-serif; color: #1f2a37; background: #f4f6f8; }
+    body { margin: 0; }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    .sub { color: #667085; margin-bottom: 20px; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; font-size: 13px; margin: 10px 0 4px; }
+    input, textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d0d5dd; border-radius: 6px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    button { border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; background: #2563eb; color: #fff; }
+    button.secondary { background: #e5e7eb; color: #111827; }
+    button.danger { background: #dc2626; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid #eee; padding: 8px 6px; text-align: left; vertical-align: top; }
+    .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #ecfdf3; color: #027a48; }
+    .tag.expired, .tag.revoked { background: #fef3f2; color: #b42318; }
+    .muted { color: #667085; }
+    .error { color: #b42318; margin-top: 8px; }
+    .ok { color: #027a48; margin-top: 8px; }
+    .hidden { display: none; }
+    @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>PMS License 管理</h1>
+    <p class="sub">按客户设备标识签发授权。可随时改有效期，或设为永久有效。</p>
+
+    <div id="loginCard" class="card">
+      <label>管理密码</label>
+      <input id="password" type="password" placeholder="部署时生成的管理密码" />
+      <div class="actions">
+        <button id="loginBtn">登录</button>
+      </div>
+      <div id="loginMsg" class="error"></div>
+    </div>
+
+    <div id="app" class="hidden">
+      <div class="card">
+        <strong id="formTitle">签发 License</strong>
+        <div class="row">
+          <div>
+            <label>客户名称</label>
+            <input id="customerName" placeholder="如：株洲卓信物业" />
+          </div>
+          <div>
+            <label>设备标识</label>
+            <input id="machineId" placeholder="客户系统配置中显示的设备标识" />
+          </div>
+        </div>
+        <label>主机名</label>
+        <input id="hostname" placeholder="客户系统配置中显示的主机名，可选" />
+        <div class="row">
+          <div>
+            <label>有效期至</label>
+            <input id="expiresOn" type="date" />
+          </div>
+          <div>
+            <label>授权类型</label>
+            <label><input id="permanent" type="checkbox" style="width:auto" /> 永久有效</label>
+          </div>
+        </div>
+        <label>备注</label>
+        <input id="note" placeholder="可选" />
+        <div class="actions">
+          <button id="createBtn">生成 License</button>
+          <button id="cancelEditBtn" class="secondary hidden">取消</button>
+          <button id="logoutBtn" class="secondary">退出</button>
+        </div>
+        <div id="createMsg"></div>
+      </div>
+
+      <div class="card">
+        <strong>已签发列表</strong>
+        <div class="actions">
+          <button id="reloadBtn" class="secondary">刷新</button>
+        </div>
+        <div style="overflow:auto; margin-top:12px;">
+          <table>
+            <thead>
+              <tr>
+                <th>客户</th>
+                <th>License</th>
+                <th>主机名</th>
+                <th>设备</th>
+                <th>有效期</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="listBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const tokenKey = 'pms_license_admin_token';
+    const $ = (id) => document.getElementById(id);
+    const apiBase = location.pathname.endsWith('/') ? location.pathname : location.pathname.replace(/\/[^/]*$/, '/');
+
+    function token() { return localStorage.getItem(tokenKey) || ''; }
+    function setMsg(el, text, ok) {
+      el.className = ok ? 'ok' : 'error';
+      el.textContent = text || '';
+    }
+
+    async function api(path, options = {}) {
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
+      if (token()) headers.Authorization = 'Bearer ' + token();
+      const res = await fetch(apiBase + path.replace(/^\//, ''), Object.assign({}, options, { headers }));
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        localStorage.removeItem(tokenKey);
+        showLogin();
+      }
+      if (!res.ok || body.ok === false) throw new Error(body.message || body.reason || '请求失败');
+      return body;
+    }
+
+    function showLogin() {
+      $('loginCard').classList.remove('hidden');
+      $('app').classList.add('hidden');
+    }
+    function showApp() {
+      $('loginCard').classList.add('hidden');
+      $('app').classList.remove('hidden');
+    }
+
+    async function login() {
+      setMsg($('loginMsg'), '');
+      try {
+        const body = await api('api/admin/login', {
+          method: 'POST',
+          body: JSON.stringify({ password: $('password').value }),
+        });
+        localStorage.setItem(tokenKey, body.token);
+        showApp();
+        await loadList();
+      } catch (err) {
+        setMsg($('loginMsg'), err.message);
+      }
+    }
+
+    let editingId = '';
+    let licenseList = [];
+
+    function resetForm() {
+      editingId = '';
+      $('formTitle').textContent = '签发 License';
+      $('createBtn').textContent = '生成 License';
+      $('cancelEditBtn').classList.add('hidden');
+      $('customerName').value = '';
+      $('machineId').value = '';
+      $('machineId').readOnly = false;
+      $('hostname').value = '';
+      $('expiresOn').value = '';
+      $('expiresOn').disabled = false;
+      $('permanent').checked = false;
+      $('note').value = '';
+    }
+
+    function fillForm(item) {
+      editingId = item.id;
+      $('formTitle').textContent = '更新 License';
+      $('createBtn').textContent = '更新';
+      $('cancelEditBtn').classList.remove('hidden');
+      $('customerName').value = item.customerName || '';
+      $('machineId').value = item.machineId || '';
+      $('machineId').readOnly = true;
+      $('hostname').value = item.hostname || '';
+      $('permanent').checked = !!item.permanent;
+      $('expiresOn').disabled = !!item.permanent;
+      $('expiresOn').value = item.permanent ? '' : (item.expiresOn || '');
+      $('note').value = item.note || '';
+      setMsg($('createMsg'), '已回填 ' + item.key + '，修改后点「更新」', true);
+      $('customerName').focus();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    async function createLicense() {
+      setMsg($('createMsg'), '');
+      try {
+        if (editingId) {
+          const permanent = $('permanent').checked;
+          const payload = {
+            customerName: $('customerName').value,
+            hostname: $('hostname').value,
+            note: $('note').value,
+            permanent,
+          };
+          if (!permanent) payload.expiresOn = $('expiresOn').value;
+          const body = await api('api/admin/licenses/' + editingId, {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
+          });
+          setMsg($('createMsg'), '已更新：' + body.license.key, true);
+          resetForm();
+        } else {
+          const body = await api('api/admin/licenses', {
+            method: 'POST',
+            body: JSON.stringify({
+              customerName: $('customerName').value,
+              machineId: $('machineId').value,
+              hostname: $('hostname').value,
+              expiresOn: $('expiresOn').value,
+              permanent: $('permanent').checked,
+              note: $('note').value,
+            }),
+          });
+          setMsg($('createMsg'), '已生成：' + body.license.key, true);
+        }
+        await loadList();
+      } catch (err) {
+        setMsg($('createMsg'), err.message);
+      }
+    }
+
+    function statusText(item) {
+      if (item.status === 'revoked') return '已吊销';
+      if (item.status === 'expired') return '已过期';
+      return '有效';
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function loadList() {
+      const body = await api('api/admin/licenses');
+      licenseList = body.list || [];
+      const tbody = $('listBody');
+      tbody.innerHTML = '';
+      for (const item of licenseList) {
+        const tr = document.createElement('tr');
+        const expiry = item.permanent ? '永久有效' : (item.expiresOn || '—');
+        tr.innerHTML = `
+          <td>${escapeHtml(item.customerName)}<div class="muted">${escapeHtml(item.note || '')}</div></td>
+          <td><code>${escapeHtml(item.key)}</code></td>
+          <td>${escapeHtml(item.hostname || '—')}</td>
+          <td>${escapeHtml(item.machineId)}</td>
+          <td>${expiry}<div class="muted">${item.lastVerifiedAt ? '最近校验 ' + item.lastVerifiedAt.slice(0, 19).replace('T', ' ') : '尚未校验'}</div></td>
+          <td><span class="tag ${item.status}">${statusText(item)}</span></td>
+          <td>
+            <button class="secondary" data-act="date" data-id="${item.id}">改有效期</button>
+            <button class="secondary" data-act="perm" data-id="${item.id}">设为永久</button>
+            <button class="danger" data-act="revoke" data-id="${item.id}">${item.revoked ? '恢复' : '吊销'}</button>
+          </td>`;
+        tbody.appendChild(tr);
+      }
+    }
+
+    $('listBody').addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button');
+      if (!btn) return;
+      const id = btn.dataset.id;
+      try {
+        if (btn.dataset.act === 'date') {
+          const item = licenseList.find((row) => row.id === id);
+          if (!item) throw new Error('License 不存在');
+          fillForm(item);
+          return;
+        } else if (btn.dataset.act === 'perm') {
+          await api('api/admin/licenses/' + id, { method: 'PATCH', body: JSON.stringify({ permanent: true }) });
+        } else if (btn.dataset.act === 'revoke') {
+          const revoked = btn.textContent === '吊销';
+          await api('api/admin/licenses/' + id, { method: 'PATCH', body: JSON.stringify({ revoked }) });
+        }
+        await loadList();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    $('loginBtn').onclick = login;
+    $('createBtn').onclick = createLicense;
+    $('cancelEditBtn').onclick = () => { resetForm(); setMsg($('createMsg'), ''); };
+    $('reloadBtn').onclick = () => loadList().catch((err) => alert(err.message));
+    $('logoutBtn').onclick = () => { localStorage.removeItem(tokenKey); resetForm(); showLogin(); };
+    $('permanent').onchange = () => { $('expiresOn').disabled = $('permanent').checked; };
+    $('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+
+    if (token()) {
+      showApp();
+      loadList().catch(() => showLogin());
+    }
+  </script>
+</body>
+</html>

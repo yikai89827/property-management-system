@@ -2,6 +2,7 @@
   <div class="receipt-preview">
     <div ref="printAreaRef" class="receipt-print-area">
       <div v-for="copy in copies" :key="copy.key" class="receipt-copy" :class="{ 'copy-second': copy.key === 'finance' }">
+        <div v-if="trial" class="trial-watermark">试用版</div>
         <div class="copy-badge">{{ copy.label }}</div>
         <h2 class="title">收款单</h2>
         <div class="grid">
@@ -63,10 +64,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { DISCOUNT_TYPE_LABELS, FEE_ITEM_LABELS, HOUSE_STATUS_LABELS, normalizeHouseStatus } from '@pms/shared';
 import { amountFenToChineseUpper, formatDateTime } from '@/utils/format';
+import { http } from '@/api/request';
 
 const props = defineProps<{
   order: {
@@ -88,6 +90,15 @@ const props = defineProps<{
 defineEmits(['close']);
 
 const printAreaRef = ref<HTMLElement | null>(null);
+const trial = ref(false);
+onMounted(async () => {
+  try {
+    const status = await http.get<never, { trial?: boolean }>('/license/status');
+    trial.value = !!status.trial;
+  } catch {
+    trial.value = false;
+  }
+});
 const feeItemLabels = FEE_ITEM_LABELS;
 const discountLabels = DISCOUNT_TYPE_LABELS;
 const months = computed(() => props.billingInfo?.months ?? '');
@@ -162,6 +173,11 @@ const PRINT_CSS = `
     color: #606266; font-size: 12px; line-height: 1.6; white-space: pre-wrap;
   }
   .sign-row { display: flex; justify-content: space-between; margin-top: 16px; font-size: 13px; }
+  .trial-watermark {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 72px; font-weight: 800; color: rgba(196, 86, 86, 0.18); transform: rotate(-24deg);
+    pointer-events: none; letter-spacing: 12px; z-index: 2;
+  }
   @media print {
     body { padding: 0; }
     .receipt-copy { max-width: none; margin-bottom: 0; }
@@ -243,6 +259,20 @@ function print() {
   justify-content: space-between;
   margin-top: 16px;
   font-size: 13px;
+}
+.trial-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 72px;
+  font-weight: 800;
+  color: rgba(196, 86, 86, 0.18);
+  transform: rotate(-24deg);
+  pointer-events: none;
+  letter-spacing: 12px;
+  z-index: 2;
 }
 .actions { margin-top: 16px; text-align: right; }
 </style>

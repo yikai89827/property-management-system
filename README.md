@@ -113,6 +113,14 @@ bash deploy/restore-pms.sh /opt/pms/backup/pms-20261210-103000.tar.gz
 
 还原后重启服务即可（表结构由启动/seed 幂等校验）。
 
+## 授权与试用版
+
+- License 服务部署在个人阿里云：双击 `发布License服务.bat`，管理页 `http://8.163.8.22/license/`
+- 客户内网主机用 `deploy/start-customer.bat` 启动：控制台打印设备标识；未保存 License 时为试用版。登录管理端，在「系统配置」填写 License 并保存，服务端写入本机后立即校验。之后每次启动读取本地授权文件，并联网同步授权类型与有效期；授权服务暂时不可达时，永久授权可离线使用。授权文件拷贝到其他电脑无效
+- 试用版会在菜单底部、登录页、收款单打印和业主端显示「试用版」
+- 服务端发布构建会混淆 `apps/server/dist` 与 `packages/shared/dist`
+- 本地开发默认 `LICENSE_ENFORCE=false`，不弹授权、不显示试用版
+
 ## 生产部署注意
 
 - 置 `DB_AUTO_SYNC=false` 并使用迁移脚本建表（开发环境默认自动同步）

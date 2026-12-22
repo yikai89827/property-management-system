@@ -27,6 +27,7 @@ export class TenantMiddleware implements NestMiddleware {
       '/api/v1/auth/refresh',
       '/api/v1/auth/logout',
       '/api/v1/health',
+      '/api/v1/license/status',
       '/api/docs',
       '/api/v1/owner/auth/verify',
       // 业主扫码页公开：小区列表 / 单项目简介（与 Controller @Public() 对齐）

@@ -1,0 +1,50 @@
+import { Body, Controller, Get, Post } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { IsString, MinLength } from 'class-validator';
+import { ErrorCodes, PermissionCodes } from '@pms/shared';
+import { Public } from '../common/guards/owner-scope.guard';
+import { RequirePermissions } from '../common/guards/require-permissions.decorator';
+import { BusinessException } from '../common/exceptions/business.exception';
+import { activateLicense, getStoredLicenseSummary, refreshLicenseState } from './license-bootstrap';
+import { getLicenseState, isTrialEdition } from './license-runtime';
+import { getHostname } from './machine-id';
+
+class ActivateLicenseDto {
+  @IsString()
+  @MinLength(8)
+  licenseKey!: string;
+}
+
+@ApiTags('license')
+@Controller('license')
+export class LicenseController {
+  @Public()
+  @Get('status')
+  async status() {
+    await refreshLicenseState(true);
+    const state = getLicenseState();
+    const stored = getStoredLicenseSummary();
+    return {
+      edition: state.edition,
+      trial: isTrialEdition(),
+      enforced: state.enforced,
+      machineId: state.machineId,
+      hostname: getHostname(),
+      permanent: state.enforced ? state.permanent : !!stored?.permanent,
+      expiresAt: state.enforced ? state.expiresAt : stored?.expiresAt ?? null,
+      message: state.message,
+      hasLicense: !!stored,
+    };
+  }
+
+  @ApiBearerAuth()
+  @RequirePermissions(PermissionCodes.FEE_PARAMETER_MANAGE)
+  @Post('activate')
+  async activate(@Body() dto: ActivateLicenseDto) {
+    const result = await activateLicense(dto.licenseKey);
+    if (!result.ok) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, result.message);
+    }
+    return this.status();
+  }
+}

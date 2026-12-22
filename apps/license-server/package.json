@@ -1,0 +1,10 @@
+{
+  "name": "@pms/license-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PMS License 签发与校验服务",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

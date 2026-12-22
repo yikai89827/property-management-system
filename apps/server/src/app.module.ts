@@ -23,6 +23,7 @@ import { StatisticsModule } from './modules/statistics/statistics.module';
 import { NotificationModule } from './modules/notification/notification.module';
 import { AdminInboxModule } from './modules/admin-inbox/admin-inbox.module';
 import { BackupModule } from './modules/backup/backup.module';
+import { LicenseModule } from './license/license.module';
 import { WorkOrderModule } from './modules/phase2/work-order.module';
 import { HrModule } from './modules/phase2/hr.module';
 import { ValueAddedServiceModule } from './modules/phase2/value-added-service.module';
@@ -46,6 +47,7 @@ import { ValueAddedServiceModule } from './modules/phase2/value-added-service.mo
     NotificationModule,
     AdminInboxModule,
     BackupModule,
+    LicenseModule,
     WorkOrderModule,
     HrModule,
     ValueAddedServiceModule,

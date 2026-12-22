@@ -17,22 +17,34 @@
           登 录
         </el-button>
       </el-form>
+      <p v-if="trial" class="trial-tip">试用版</p>
       <p class="tip">初始账号：admin / admin123</p>
     </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { useAuthStore } from '@/stores/auth';
 import { useThemeStore } from '@/stores/theme';
+import { http } from '@/api/request';
 
 const router = useRouter();
 const auth = useAuthStore();
 const theme = useThemeStore();
 const loading = ref(false);
+const trial = ref(false);
+
+onMounted(async () => {
+  try {
+    const status = await http.get<never, { trial?: boolean }>('/license/status');
+    trial.value = !!status.trial;
+  } catch {
+    trial.value = false;
+  }
+});
 const form = reactive({ username: 'admin', password: 'admin123' });
 
 async function handleLogin() {
@@ -78,4 +90,5 @@ async function handleLogin() {
 .login-card h2 { color: var(--pms-text); margin: 0 0 4px; }
 .sub { color: var(--pms-text-muted); margin-bottom: 20px; }
 .tip { color: var(--pms-text-muted); font-size: 12px; margin-top: 12px; }
+.trial-tip { color: #c45656; font-weight: 700; margin: 0 0 8px; }
 </style>

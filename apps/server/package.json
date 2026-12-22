@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "ts-node -r tsconfig-paths/register src/main.ts",
     "build": "tsc -p tsconfig.build.json",
+    "build:obfuscated": "tsc -p tsconfig.build.json && node ../../scripts/obfuscate-server.mjs",
     "start": "node dist/main.js",
     "test": "jest",
     "lint": "tsc -p tsconfig.json --noEmit"

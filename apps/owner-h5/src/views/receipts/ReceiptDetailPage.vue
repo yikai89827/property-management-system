@@ -2,6 +2,7 @@
   <div>
     <van-nav-bar title="缴费单据详情" left-arrow @click-left="$router.back()" />
     <div v-if="detail" class="receipt">
+      <div v-if="trial" class="trial-watermark">试用版</div>
       <h2 class="title">{{ detail.status === 'void' ? '缴费登记（已驳回）' : '收款单（电子收据）' }}</h2>
       <van-notice-bar
         v-if="detail.status === 'void' && detail.rejectReason"
@@ -44,6 +45,7 @@ import { http } from '@/api/request';
 
 const route = useRoute();
 const detail = ref<Record<string, any> | null>(null);
+const trial = ref(false);
 const typeLabels: Record<string, string> = { DELIVERY: '交房缴费', PROPERTY: '物业费', OTHER: '其他缴费' };
 const statusLabels: Record<string, string> = {
   effective: '已生效',
@@ -54,11 +56,27 @@ const statusLabels: Record<string, string> = {
 
 onMounted(async () => {
   detail.value = await http.get<never, Record<string, any>>(`/owner/receipts/${route.params.orderNo}`);
+  try {
+    const status = await http.get<never, { trial?: boolean }>('/license/status');
+    trial.value = !!status.trial;
+  } catch {
+    trial.value = false;
+  }
 });
 </script>
 
 <style scoped>
-.receipt { padding: 16px; }
+.receipt { padding: 16px; position: relative; overflow: hidden; }
+.trial-watermark {
+  position: absolute;
+  inset: 40px 0 auto;
+  text-align: center;
+  font-size: 48px;
+  font-weight: 800;
+  color: rgba(196, 86, 86, 0.16);
+  transform: rotate(-18deg);
+  pointer-events: none;
+}
 .title { text-align: center; font-size: 18px; }
 .item { padding: 0 16px; }
 .basis { font-size: 12px; color: #969799; }

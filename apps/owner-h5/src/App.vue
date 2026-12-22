@@ -5,14 +5,27 @@
         {{ isDark ? '日间' : '夜间' }}
       </button>
       <router-view />
+      <div v-if="trial" class="trial-footer">试用版</div>
     </div>
   </van-config-provider>
 </template>
 
 <script setup lang="ts">
+import { onMounted, ref } from 'vue';
 import { useTheme } from './theme';
+import { http } from './api/request';
 
 const { mode, isDark, toggle } = useTheme();
+const trial = ref(false);
+
+onMounted(async () => {
+  try {
+    const status = await http.get<never, { trial?: boolean }>('/license/status');
+    trial.value = !!status.trial;
+  } catch {
+    trial.value = false;
+  }
+});
 </script>
 
 <style>
@@ -29,6 +42,19 @@ body,
   position: relative;
 }
 
+.trial-footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2500;
+  text-align: center;
+  padding: 6px 0 8px;
+  color: #c45656;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.92);
+}
 .theme-fab {
   position: fixed;
   top: 10px;

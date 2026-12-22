@@ -9,7 +9,8 @@ http.interceptors.request.use((config) => {
   // 公开接口不带业主令牌，避免过期 JWT 导致「登录已失效」
   const isPublic =
     url.includes('/owner/auth/verify') ||
-    url.includes('/owner/projects');
+    url.includes('/owner/projects') ||
+    url.includes('/license/status');
   if (!isPublic) {
     const token = localStorage.getItem('pms_owner_token');
     if (token) config.headers.Authorization = `Bearer ${token}`;
