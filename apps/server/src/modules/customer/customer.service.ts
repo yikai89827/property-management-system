@@ -57,6 +57,22 @@ const PROTECTED_PROFILE_FIELDS = new Set([
 ]);
 const PROFILE_UNLOCK_TTL_MS = 30 * 60 * 1000;
 
+function normalizeChangeLogText(value: unknown): string {
+  if (value == null) return '';
+  return String(value).trim();
+}
+
+/** 变更留痕只记录真正改过的值；空串/空值视为相同，面积等数字按数值比较 */
+function isSameChangeLogValue(oldValue: unknown, newValue: unknown): boolean {
+  const a = normalizeChangeLogText(oldValue);
+  const b = normalizeChangeLogText(newValue);
+  if (a === b) return true;
+  if (a === '' || b === '') return false;
+  const na = Number(a);
+  const nb = Number(b);
+  return Number.isFinite(na) && Number.isFinite(nb) && na === nb;
+}
+
 @Injectable()
 export class CustomerService {
   private readonly crypto = new CryptoService();
@@ -1103,25 +1119,31 @@ export class CustomerService {
     const trackable: Record<string, unknown> = {};
     const allowedFields: { [k: string]: (v: unknown) => void } = {
       name: (v) => {
-        trackable['name'] = v;
-        customer.name = String(v);
+        const name = String(v);
+        if (name === customer.name) return;
+        trackable['name'] = name;
+        customer.name = name;
       },
       phone: (v) => {
         const phone = String(v);
         if (!isValidPhone(phone)) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '电话须为国内手机号格式');
+        if (phone === this.crypto.decrypt(customer.phoneEncrypted)) return;
         trackable['phone'] = phone;
         customer.phoneEncrypted = this.crypto.encrypt(phone);
         customer.phoneBlindIndex = this.crypto.blindIndex(phone);
       },
       idCard: (v) => {
         const idCard = String(v ?? '').trim().toUpperCase();
+        const current = customer.idCardEncrypted ? this.crypto.decrypt(customer.idCardEncrypted) : '';
         if (!idCard) {
+          if (!current) return;
           trackable['idCard'] = '';
           customer.idCardEncrypted = undefined;
           customer.idCardBlindIndex = undefined;
           return;
         }
         if (!isValidIdCard(idCard)) throw new BusinessException(ErrorCodes.ID_CARD_INVALID);
+        if (idCard === current) return;
         trackable['idCard'] = idCard;
         customer.idCardEncrypted = this.crypto.encrypt(idCard);
         customer.idCardBlindIndex = this.crypto.blindIndex(idCard);
@@ -1131,11 +1153,13 @@ export class CustomerService {
         if (!Object.values(ResidentType).includes(type as ResidentType)) {
           throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '住户类型须为 OWNER 或 TENANT');
         }
+        if (type === (customer.residentType ?? ResidentType.OWNER)) return;
         trackable['residentType'] = type;
         customer.residentType = type;
       },
       propertyType: (v) => {
         const type = normalizePropertyType(String(v));
+        if (type === normalizePropertyType(customer.propertyType)) return;
         trackable['propertyType'] = type;
         customer.propertyType = type;
       },
@@ -1144,6 +1168,7 @@ export class CustomerService {
         // 面积按三位小数 ×1000 再落到百分位存储，避免 *100 浮点误差
         const areaFen = yuanToFen(area);
         if (areaFen <= 0) throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID);
+        if (areaFen === customer.houseArea) return;
         trackable['houseArea'] = area;
         customer.houseArea = areaFen;
       },
@@ -1156,24 +1181,31 @@ export class CustomerService {
         if (areaFen <= 0) {
           throw new BusinessException(ErrorCodes.HOUSE_AREA_INVALID, '不动产权证面积必须大于 0');
         }
+        if (customer.immovableArea != null && areaFen === customer.immovableArea) return;
         trackable['immovableArea'] = area;
         customer.immovableArea = areaFen;
       },
       contractDate: (v) => {
-        trackable['contractDate'] = v;
-        customer.contractDate = String(v);
+        const next = normalizeChangeLogText(v);
+        if (isSameChangeLogValue(customer.contractDate, next)) return;
+        trackable['contractDate'] = next;
+        customer.contractDate = next;
       },
       feeStartDate: (v) => {
-        trackable['feeStartDate'] = v;
-        customer.feeStartDate = String(v);
+        const next = normalizeChangeLogText(v);
+        if (isSameChangeLogValue(customer.feeStartDate, next)) return;
+        trackable['feeStartDate'] = next;
+        customer.feeStartDate = next;
       },
       // 装修时间仅由「装修报备」写入，档案编辑忽略此字段，避免无报备却有装修时间导致业务口径混乱
       decorateDate: () => {
         /* ignored */
       },
       deliveryDate: (v) => {
-        trackable['deliveryDate'] = v;
-        customer.deliveryDate = v ? String(v) : undefined;
+        const next = v ? normalizeChangeLogText(v) : '';
+        if (isSameChangeLogValue(customer.deliveryDate, next)) return;
+        trackable['deliveryDate'] = next;
+        customer.deliveryDate = next || undefined;
       },
       depositBalanceYuan: (v) => {
         const yuan = Number(v);
@@ -1181,6 +1213,7 @@ export class CustomerService {
           throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '装修押金余额须为 ≥0 的数字（元），允许为 0');
         }
         const fen = yuanToFen(yuan);
+        if (fen === (customer.depositBalanceFen ?? 0)) return;
         trackable['depositBalanceYuan'] = yuan;
         customer.depositBalanceFen = fen;
       },
@@ -1302,14 +1335,17 @@ export class CustomerService {
     };
     const changedAt = new Date().toISOString();
     for (const key of Object.keys(trackable)) {
+      const oldValue = String(oldSnapshot[key] ?? '');
+      const newValue = SENSITIVE_FIELDS.has(key) ? String(newSnapshot[key] ?? '') : String(trackable[key] ?? '');
+      if (isSameChangeLogValue(oldValue, newValue)) continue;
       await this.changeLogRepo.save(
         this.changeLogRepo.create({
           companyId,
           customerId: id,
           operatorId: userId,
           fieldName: key,
-          oldValue: String(oldSnapshot[key] ?? ''),
-          newValue: SENSITIVE_FIELDS.has(key) ? String(newSnapshot[key]) : String(trackable[key]),
+          oldValue,
+          newValue,
           changedAt,
         }),
       );
@@ -1380,12 +1416,15 @@ export class CustomerService {
   }
 
   async changeLogs(companyId: number, customerId: number, page = 1, pageSize = 20) {
-    const [list, total] = await this.changeLogRepo.findAndCount({
-      where: { companyId, customerId },
-      order: { changedAt: 'DESC' },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-    });
+    const [list, total] = await this.changeLogRepo
+      .createQueryBuilder('log')
+      .where('log.companyId = :companyId', { companyId })
+      .andWhere('log.customerId = :customerId', { customerId })
+      .andWhere("IFNULL(log.oldValue, '') != IFNULL(log.newValue, '')")
+      .orderBy('log.changedAt', 'DESC')
+      .skip((page - 1) * pageSize)
+      .take(pageSize)
+      .getManyAndCount();
     return { list, total, page, pageSize };
   }
 
