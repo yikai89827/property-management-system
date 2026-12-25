@@ -13,16 +13,11 @@
       <el-table-column prop="landArea" label="占地面积（㎡）" width="120" sortable>
         <template #default="{ row }">{{ Number(row.landArea).toFixed(2) }}</template>
       </el-table-column>
-      <el-table-column prop="areaCutoffDate" label="面积口径切换日" width="140" sortable>
-        <template #default="{ row }">{{ row.areaCutoffDate || '—' }}</template>
+      <el-table-column label="面积口径节点" min-width="180">
+        <template #default="{ row }">{{ formatAreaRules(row) }}</template>
       </el-table-column>
-      <el-table-column label="切换日前单价" width="150">
-        <template #default="{ row }">
-          <span v-if="row.propertyFeeUnitPriceBeforeCutoff">
-            {{ Number(row.propertyFeeUnitPriceBeforeCutoff).toFixed(2) }} 元/㎡
-          </span>
-          <span v-else class="muted">{{ row.areaCutoffDate ? '沿用现行' : '—' }}</span>
-        </template>
+      <el-table-column label="物业费单价节点" min-width="180">
+        <template #default="{ row }">{{ formatPriceRules(row) }}</template>
       </el-table-column>
       <el-table-column prop="propertyFeeUnitPrice" label="住房单价" width="150" sortable>
         <template #default="{ row }">
@@ -91,7 +86,7 @@
       @size-change="onPageSizeChange"
     />
 
-    <el-dialog v-model="dialogVisible" :title="editing ? '编辑项目' : '新建项目'" width="640">
+    <el-dialog v-model="dialogVisible" :title="editing ? '编辑项目' : '新建项目'" width="860">
       <el-form :model="form" label-width="150px">
         <el-form-item label="项目名称" required>
           <el-input v-model="form.name" maxlength="50" show-word-limit placeholder="如：卓信花园" />
@@ -102,57 +97,76 @@
         <el-form-item label="占地面积" required>
           <el-input-number v-model="form.landArea" :min="0.01" :precision="2" />
         </el-form-item>
-        <el-form-item label="面积口径切换日">
-          <el-date-picker
-            v-model="form.areaCutoffDate"
-            type="date"
-            value-format="YYYY-MM-DD"
-            clearable
-            placeholder="不填则始终按合同面积"
-            style="width: 100%"
-          />
-          <div class="field-tip">
-            有值时：切换日之前按合同面积计物业费，含该日及之后按不动产权证面积。同一天也可单独设定切换日前物业费单价。仅对本项目生效。
+        <el-form-item label="面积口径节点">
+          <div class="rule-block">
+            <div class="field-tip">
+              可添加多个生效日。未配置时始终按合同面积；某日之前若无节点，也按合同面积。面积节点与单价节点互不影响。
+            </div>
+            <el-table :data="form.billingAreaRules" border size="small" style="width: 100%; margin-top: 8px">
+              <el-table-column label="生效日" width="180">
+                <template #default="{ row }">
+                  <el-date-picker v-model="row.effectiveFrom" type="date" value-format="YYYY-MM-DD" style="width: 150px" />
+                </template>
+              </el-table-column>
+              <el-table-column label="计费面积" min-width="180">
+                <template #default="{ row }">
+                  <el-select v-model="row.areaKind" style="width: 160px">
+                    <el-option label="合同面积" value="contract" />
+                    <el-option label="不动产权证面积" value="immovable" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="80">
+                <template #default="{ $index }">
+                  <el-button link type="danger" @click="form.billingAreaRules.splice($index, 1)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-button style="margin-top: 8px" @click="form.billingAreaRules.push({ effectiveFrom: '', areaKind: 'immovable' })">
+              添加面积节点
+            </el-button>
           </div>
         </el-form-item>
-        <template v-if="form.areaCutoffDate">
-          <el-form-item label="日前住房单价">
-            <el-input-number
-              v-model="form.propertyFeeUnitPriceBeforeCutoff"
-              :min="0.01"
-              :precision="2"
-              :value-on-clear="null"
-              clearable
-              placeholder="不填则沿用现行单价"
-            />
-            <span class="unit-suffix">元/㎡/月</span>
-          </el-form-item>
-          <el-form-item label="日前门面一楼单价">
-            <el-input-number
-              v-model="form.propertyFeeUnitPriceCommercialBeforeCutoff"
-              :min="0.01"
-              :precision="2"
-              :value-on-clear="null"
-              clearable
-              placeholder="不填则沿用现行单价"
-            />
-            <span class="unit-suffix">元/㎡/月</span>
-          </el-form-item>
-          <el-form-item label="日前门面二楼单价">
-            <el-input-number
-              v-model="form.propertyFeeUnitPriceCommercialL2BeforeCutoff"
-              :min="0.01"
-              :precision="2"
-              :value-on-clear="null"
-              clearable
-              placeholder="不填则沿用现行单价"
-            />
-            <span class="unit-suffix">元/㎡/月</span>
-          </el-form-item>
-          <div class="field-tip cutoff-price-tip">
-            切换日及之后仍使用「费用设定」中的现行单价。切换日前单价留空时，该性质继续沿用现行单价。
+        <el-form-item label="物业费单价节点">
+          <div class="rule-block">
+            <div class="field-tip">
+              可添加多个生效日，与面积节点不必同一天。某性质留空时，沿用更早节点；都未配置时沿用「费用设定」现行单价。
+            </div>
+            <el-table :data="form.billingPriceRules" border size="small" style="width: 100%; margin-top: 8px">
+              <el-table-column label="生效日" width="180">
+                <template #default="{ row }">
+                  <el-date-picker v-model="row.effectiveFrom" type="date" value-format="YYYY-MM-DD" style="width: 150px" />
+                </template>
+              </el-table-column>
+              <el-table-column label="住房" width="130">
+                <template #default="{ row }">
+                  <el-input-number v-model="row.residential" :min="0.01" :precision="2" :value-on-clear="null" controls-position="right" />
+                </template>
+              </el-table-column>
+              <el-table-column label="门面一楼" width="130">
+                <template #default="{ row }">
+                  <el-input-number v-model="row.commercialL1" :min="0.01" :precision="2" :value-on-clear="null" controls-position="right" />
+                </template>
+              </el-table-column>
+              <el-table-column label="门面二楼" width="130">
+                <template #default="{ row }">
+                  <el-input-number v-model="row.commercialL2" :min="0.01" :precision="2" :value-on-clear="null" controls-position="right" />
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="80">
+                <template #default="{ $index }">
+                  <el-button link type="danger" @click="form.billingPriceRules.splice($index, 1)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-button
+              style="margin-top: 8px"
+              @click="form.billingPriceRules.push({ effectiveFrom: '', residential: null, commercialL1: null, commercialL2: null })"
+            >
+              添加单价节点
+            </el-button>
           </div>
-        </template>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -167,7 +181,7 @@
       destroy-on-close
     >
       <p class="fee-tip">
-        按本项目单独设定；未单独设定的项沿用公司默认。此处为现行单价（配置了切换日时，用于切换日及之后）。切换日前单价请在编辑项目中单独设定。门面一楼面积×2、二楼×0.7；住房装修面积×90×0.02、门面装修面积×0.01×90；垃圾清运面积×2.5。调整仅对新生成缴费单生效。
+        按本项目单独设定；未单独设定的项沿用公司默认。此处为现行单价；历史单价请在编辑项目的「物业费单价节点」中按生效日维护。门面一楼面积×2、二楼×0.7；住房装修面积×90×0.02、门面装修面积×0.01×90；垃圾清运面积×2.5。调整仅对新生成缴费单生效。
       </p>
       <el-table :data="feeRows" v-loading="feeLoading" border size="small">
         <el-table-column prop="label" label="参数项" min-width="160" />
@@ -240,14 +254,19 @@ const pageSize = ref(DEFAULT_PAGE_SIZE);
 const loading = ref(false);
 const dialogVisible = ref(false);
 const editing = ref<number | null>(null);
+type AreaRuleForm = { effectiveFrom: string; areaKind: 'contract' | 'immovable' };
+type PriceRuleForm = {
+  effectiveFrom: string;
+  residential: number | null;
+  commercialL1: number | null;
+  commercialL2: number | null;
+};
 const form = reactive({
   name: '',
   landArea: 100,
   address: '',
-  areaCutoffDate: '' as string | null,
-  propertyFeeUnitPriceBeforeCutoff: null as number | null,
-  propertyFeeUnitPriceCommercialBeforeCutoff: null as number | null,
-  propertyFeeUnitPriceCommercialL2BeforeCutoff: null as number | null,
+  billingAreaRules: [] as AreaRuleForm[],
+  billingPriceRules: [] as PriceRuleForm[],
 });
 const qrVisible = ref(false);
 const qrCanvas = ref<HTMLCanvasElement>();
@@ -299,6 +318,43 @@ function formatYuanPerSqm(cents: number | undefined) {
   return `${((Number(cents) || 0) / 100).toFixed(2)} 元/㎡`;
 }
 
+function formatAreaRules(row: Record<string, any>) {
+  const rules = Array.isArray(row.billingAreaRules) ? row.billingAreaRules : [];
+  if (!rules.length) return '始终合同面积';
+  return rules
+    .map((rule: AreaRuleForm) => `${rule.effectiveFrom} ${rule.areaKind === 'immovable' ? '不动产' : '合同'}`)
+    .join('；');
+}
+
+function formatPriceRules(row: Record<string, any>) {
+  const rules = Array.isArray(row.billingPriceRules) ? row.billingPriceRules : [];
+  if (!rules.length) return '沿用现行单价';
+  return rules
+    .map((rule: PriceRuleForm) => {
+      const price = rule.residential != null ? Number(rule.residential).toFixed(2) : '—';
+      return `${rule.effectiveFrom} 住房${price}`;
+    })
+    .join('；');
+}
+
+function cloneAreaRules(row?: Record<string, any>): AreaRuleForm[] {
+  const rules = Array.isArray(row?.billingAreaRules) ? row!.billingAreaRules : [];
+  return rules.map((rule: AreaRuleForm) => ({
+    effectiveFrom: rule.effectiveFrom || '',
+    areaKind: rule.areaKind === 'contract' ? 'contract' : 'immovable',
+  }));
+}
+
+function clonePriceRules(row?: Record<string, any>): PriceRuleForm[] {
+  const rules = Array.isArray(row?.billingPriceRules) ? row!.billingPriceRules : [];
+  return rules.map((rule: PriceRuleForm) => ({
+    effectiveFrom: rule.effectiveFrom || '',
+    residential: rule.residential != null ? Number(rule.residential) : null,
+    commercialL1: rule.commercialL1 != null ? Number(rule.commercialL1) : null,
+    commercialL2: rule.commercialL2 != null ? Number(rule.commercialL2) : null,
+  }));
+}
+
 async function load() {
   loading.value = true;
   try {
@@ -322,10 +378,8 @@ function openCreate() {
   form.name = '';
   form.landArea = 100;
   form.address = '';
-  form.areaCutoffDate = null;
-  form.propertyFeeUnitPriceBeforeCutoff = null;
-  form.propertyFeeUnitPriceCommercialBeforeCutoff = null;
-  form.propertyFeeUnitPriceCommercialL2BeforeCutoff = null;
+  form.billingAreaRules = [];
+  form.billingPriceRules = [];
   dialogVisible.value = true;
 }
 
@@ -334,17 +388,8 @@ function openEdit(row: Record<string, any>) {
   form.name = row.name as string;
   form.landArea = Number(row.landArea);
   form.address = (row.address as string) || '';
-  form.areaCutoffDate = (row.areaCutoffDate as string) || null;
-  form.propertyFeeUnitPriceBeforeCutoff =
-    row.propertyFeeUnitPriceBeforeCutoff != null ? Number(row.propertyFeeUnitPriceBeforeCutoff) : null;
-  form.propertyFeeUnitPriceCommercialBeforeCutoff =
-    row.propertyFeeUnitPriceCommercialBeforeCutoff != null
-      ? Number(row.propertyFeeUnitPriceCommercialBeforeCutoff)
-      : null;
-  form.propertyFeeUnitPriceCommercialL2BeforeCutoff =
-    row.propertyFeeUnitPriceCommercialL2BeforeCutoff != null
-      ? Number(row.propertyFeeUnitPriceCommercialL2BeforeCutoff)
-      : null;
+  form.billingAreaRules = cloneAreaRules(row);
+  form.billingPriceRules = clonePriceRules(row);
   dialogVisible.value = true;
 }
 
@@ -366,14 +411,8 @@ async function submit() {
     name: form.name,
     landArea: form.landArea,
     address: form.address,
-    areaCutoffDate: form.areaCutoffDate || null,
-    propertyFeeUnitPriceBeforeCutoff: form.areaCutoffDate ? form.propertyFeeUnitPriceBeforeCutoff : null,
-    propertyFeeUnitPriceCommercialBeforeCutoff: form.areaCutoffDate
-      ? form.propertyFeeUnitPriceCommercialBeforeCutoff
-      : null,
-    propertyFeeUnitPriceCommercialL2BeforeCutoff: form.areaCutoffDate
-      ? form.propertyFeeUnitPriceCommercialL2BeforeCutoff
-      : null,
+    billingAreaRules: form.billingAreaRules.filter((rule) => rule.effectiveFrom),
+    billingPriceRules: form.billingPriceRules.filter((rule) => rule.effectiveFrom),
   };
   try {
     if (editing.value) {
@@ -498,6 +537,6 @@ onMounted(load);
 .qr-label { margin: 8px 0 4px; font-size: 13px; color: var(--el-text-color-regular); }
 .qr-url { font-size: 12px; color: #909399; word-break: break-all; }
 .field-tip { margin-top: 6px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.4; }
-.cutoff-price-tip { margin: 0 0 8px 150px; }
+.rule-block { width: 100%; }
 .unit-suffix { margin-left: 8px; color: var(--el-text-color-secondary); font-size: 13px; }
 </style>

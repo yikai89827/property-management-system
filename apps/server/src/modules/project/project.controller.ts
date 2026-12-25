@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsEnum, IsNumber, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
+import { IsArray, IsEnum, IsNumber, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
 import { FeeParameterCode, PermissionCodes } from '@pms/shared';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
 import { TenantContext } from '../../common/tenant/tenant-context';
@@ -48,6 +48,14 @@ class CreateProjectDto {
   @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber()
   propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
+
+  @IsOptional()
+  @IsArray()
+  billingAreaRules?: Record<string, unknown>[];
+
+  @IsOptional()
+  @IsArray()
+  billingPriceRules?: Record<string, unknown>[];
 }
 
 class UpdateProjectDto {
@@ -88,6 +96,14 @@ class UpdateProjectDto {
   @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber()
   propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
+
+  @IsOptional()
+  @IsArray()
+  billingAreaRules?: Record<string, unknown>[];
+
+  @IsOptional()
+  @IsArray()
+  billingPriceRules?: Record<string, unknown>[];
 }
 
 class UpdateProjectFeeDto {
@@ -132,6 +148,10 @@ export class ProjectController {
         propertyFeeUnitPriceBeforeCutoff: dto.propertyFeeUnitPriceBeforeCutoff,
         propertyFeeUnitPriceCommercialBeforeCutoff: dto.propertyFeeUnitPriceCommercialBeforeCutoff,
         propertyFeeUnitPriceCommercialL2BeforeCutoff: dto.propertyFeeUnitPriceCommercialL2BeforeCutoff,
+      },
+      {
+        billingAreaRules: dto.billingAreaRules,
+        billingPriceRules: dto.billingPriceRules,
       },
     );
   }

@@ -114,7 +114,43 @@ describe('费用计算引擎（住房口径）', () => {
     expect(after.amount).toBe(24000);
     const cross = service.calcPropertyFeeByDateRange(basis, '2019-12-01', '2020-01-31', ctx);
     expect(cross.amount).toBe(20000);
-    expect(cross.calcBasis).toContain('切换日前0.80元');
+    expect(cross.calcBasis).toContain('0.80元');
+  });
+
+  it('一期面积节点与单价节点可落在不同日期', () => {
+    const basis = {
+      contractAreaFen: 10000,
+      immovableAreaFen: 8000,
+      areaRules: [{ effectiveFrom: '2017-03-01', areaKind: 'immovable' as const }],
+      priceRules: [
+        { effectiveFrom: '2016-01-01', residential: 130 },
+        { effectiveFrom: '2020-03-01', residential: 110 },
+      ],
+    };
+    const start = service.calcPropertyFeeByDateRange(basis, '2017-02-01', '2017-02-28', ctx);
+    expect(start.amount).toBe(13000); // 合同 100㎡ × 1.30
+    const afterArea = service.calcPropertyFeeByDateRange(basis, '2017-03-01', '2017-03-31', ctx);
+    expect(afterArea.amount).toBe(10400); // 权证 80㎡ × 1.30
+    const afterPrice = service.calcPropertyFeeByDateRange(basis, '2020-03-01', '2020-03-31', ctx);
+    expect(afterPrice.amount).toBe(8800); // 权证 80㎡ × 1.10
+  });
+
+  it('二期可先改单价再改面积口径', () => {
+    const basis = {
+      contractAreaFen: 10000,
+      immovableAreaFen: 9000,
+      areaRules: [{ effectiveFrom: '2022-01-01', areaKind: 'immovable' as const }],
+      priceRules: [
+        { effectiveFrom: '2018-01-01', residential: 130 },
+        { effectiveFrom: '2020-08-01', residential: 110 },
+      ],
+    };
+    const first = service.calcPropertyFeeByDateRange(basis, '2018-01-01', '2018-01-31', ctx);
+    expect(first.amount).toBe(13000); // 合同 100 × 1.30
+    const mid = service.calcPropertyFeeByDateRange(basis, '2020-08-01', '2020-08-31', ctx);
+    expect(mid.amount).toBe(11000); // 合同 100 × 1.10
+    const later = service.calcPropertyFeeByDateRange(basis, '2022-01-01', '2022-01-31', ctx);
+    expect(later.amount).toBe(9900); // 权证 90 × 1.10
   });
 });
 

@@ -11,8 +11,10 @@ import {
   HouseStatus,
   PropertyType,
   isCommercialProperty,
+  billingChangeDates,
   isDualAreaBilling,
   isDualRateBilling,
+  needsSegmentedPropertyFee,
   lineFeeFen,
   normalizePropertyType,
   parseBillingPeriodMode,
@@ -333,23 +335,24 @@ export class FeeCalculationService {
         });
       };
 
-      const cut = basis.areaCutoffDate?.slice(0, 10);
-      const cutParsed = cut ? FeeCalculationService.parseYmd(cut) : null;
-      const needSplitAtCutoff = isDualAreaBilling(basis) || dualRate;
-      const cutInThisMonth =
-        !!cutParsed &&
-        cutParsed.y === cursorY &&
-        cutParsed.m === cursorM &&
-        cutParsed.d > fromDay &&
-        cutParsed.d <= toDay &&
-        needSplitAtCutoff;
-
-      if (cutInThisMonth && cutParsed) {
-        pushRange(fromDay, cutParsed.d - 1);
-        pushRange(cutParsed.d, toDay);
-      } else {
-        pushRange(fromDay, toDay);
+      const splitDays = billingChangeDates(basis)
+        .map((cut) => FeeCalculationService.parseYmd(cut))
+        .filter(
+          (cutParsed): cutParsed is { y: number; m: number; d: number } =>
+            !!cutParsed &&
+            cutParsed.y === cursorY &&
+            cutParsed.m === cursorM &&
+            cutParsed.d > fromDay &&
+            cutParsed.d <= toDay,
+        )
+        .map((cutParsed) => cutParsed.d)
+        .sort((a, b) => a - b);
+      let rangeStartDay = fromDay;
+      for (const splitDay of splitDays) {
+        pushRange(rangeStartDay, splitDay - 1);
+        rangeStartDay = splitDay;
       }
+      pushRange(rangeStartDay, toDay);
 
       cursorM += 1;
       if (cursorM > 12) {
@@ -375,17 +378,19 @@ export class FeeCalculationService {
     const parts = segs.map((s) => s.label);
     const monthHint = parts.length <= 6 ? parts.join('；') : `${parts[0]} … 共${parts.length}段`;
     const areaHint = isDualAreaBilling(basis)
-      ? `合同${(basis.contractAreaFen / 100).toFixed(2)}㎡/权证${((Number(basis.immovableAreaFen) || 0) / 100).toFixed(2)}㎡，切换日${basis.areaCutoffDate}`
+      ? `合同${(basis.contractAreaFen / 100).toFixed(2)}㎡/权证${((Number(basis.immovableAreaFen) || 0) / 100).toFixed(2)}㎡`
       : `${(basis.contractAreaFen / 100).toFixed(2)}㎡`;
     const beforePrice = resolveBillingUnitPriceFen(
       basis,
-      '0000-01-01',
+      startDate,
       ctx.unitPrice,
       ctx.propertyType,
     );
-    const priceHint = dualRate
-      ? `切换日前${(beforePrice / 100).toFixed(2)}元/切换日后${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月`
-      : `${(ctx.unitPrice / 100).toFixed(2)}元/㎡/月`;
+    const endPrice = resolveBillingUnitPriceFen(basis, endDate, ctx.unitPrice, ctx.propertyType);
+    const priceHint =
+      beforePrice !== endPrice
+        ? `${(beforePrice / 100).toFixed(2)}~${(endPrice / 100).toFixed(2)}元/㎡/月`
+        : `${(endPrice / 100).toFixed(2)}元/㎡/月`;
     return {
       feeItemCode: FeeItemCode.PROPERTY_FEE,
       amount,
@@ -420,14 +425,14 @@ export class FeeCalculationService {
     const [ey, em] = endMonth.split('-').map(Number);
     const rangeEnd = `${endMonth}-${String(FeeCalculationService.daysInMonth(ey, em)).padStart(2, '0')}`;
     const needDayPath =
-      isDualAreaBilling(basis) ||
-      isDualRateBilling(basis, ctx.propertyType) ||
+      needsSegmentedPropertyFee(basis, ctx.propertyType) ||
       (startMonth === feeStartMonth && startDay > 1);
     if (needDayPath) {
       return this.calcPropertyFeeByDateRange(basis, rangeStart, rangeEnd, ctx);
     }
     const unitPrice = this.unitPriceOn(basis, rangeStart, ctx);
-    return this.calcPropertyFee(basis.contractAreaFen, months, { ...ctx, unitPrice });
+    const areaFen = resolveBillingAreaFen(basis, rangeStart);
+    return this.calcPropertyFee(areaFen, months, { ...ctx, unitPrice });
   }
 
   static parseYmd(date: string): { y: number; m: number; d: number } | null {

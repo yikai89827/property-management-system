@@ -1,7 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { CommonStatus, ErrorCodes, FeeParameterCode } from '@pms/shared';
+import {
+  BillingAreaRule,
+  BillingPriceRule,
+  CommonStatus,
+  ErrorCodes,
+  FeeParameterCode,
+  normalizeAreaRules,
+  normalizePriceRules,
+} from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { CustomerEntity, ProjectEntity } from '../../database/entities/org-entities';
 import { ReceiptOrderEntity } from '../../database/entities/charging-entities';
@@ -27,6 +35,10 @@ export class ProjectService {
       propertyFeeUnitPriceBeforeCutoff?: number | null;
       propertyFeeUnitPriceCommercialBeforeCutoff?: number | null;
       propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
+    },
+    billingRules?: {
+      billingAreaRules?: unknown;
+      billingPriceRules?: unknown;
     },
   ) {
     if (!name || name.length > 50) {
@@ -59,6 +71,8 @@ export class ProjectService {
             beforeCutoffPrices?.propertyFeeUnitPriceCommercialL2BeforeCutoff,
             '切换日前门面二楼物业费单价',
           ),
+          billingAreaRules: this.serializeAreaRules(billingRules?.billingAreaRules),
+          billingPriceRules: this.serializePriceRules(billingRules?.billingPriceRules),
           status: CommonStatus.ACTIVE,
         }),
       ),
@@ -140,6 +154,8 @@ export class ProjectService {
       propertyFeeUnitPriceBeforeCutoff?: number | null;
       propertyFeeUnitPriceCommercialBeforeCutoff?: number | null;
       propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
+      billingAreaRules?: unknown;
+      billingPriceRules?: unknown;
     },
   ) {
     const project = await this.projectRepo.findOne({ where: { id, companyId } });
@@ -181,6 +197,16 @@ export class ProjectService {
         patch.propertyFeeUnitPriceCommercialL2BeforeCutoff,
         '切换日前门面二楼物业费单价',
       );
+    }
+    if (patch.billingAreaRules !== undefined) {
+      project.billingAreaRules = this.serializeAreaRules(patch.billingAreaRules);
+      project.areaCutoffDate = null;
+    }
+    if (patch.billingPriceRules !== undefined) {
+      project.billingPriceRules = this.serializePriceRules(patch.billingPriceRules);
+      project.propertyFeeUnitPriceBeforeCutoff = null;
+      project.propertyFeeUnitPriceCommercialBeforeCutoff = null;
+      project.propertyFeeUnitPriceCommercialL2BeforeCutoff = null;
     }
     if (patch.status && Object.values(CommonStatus).includes(patch.status as CommonStatus)) {
       project.status = patch.status;
@@ -229,6 +255,51 @@ export class ProjectService {
     return Number(value) / 100;
   }
 
+  private serializeAreaRules(raw: unknown): string | null {
+    const rules = normalizeAreaRules(raw);
+    return rules.length ? JSON.stringify(rules) : null;
+  }
+
+  private serializePriceRules(raw: unknown): string | null {
+    const incoming = Array.isArray(raw) ? raw : [];
+    const asFen = incoming.map((item) => {
+      const rec = (item ?? {}) as Record<string, unknown>;
+      return {
+        effectiveFrom: rec.effectiveFrom,
+        residential: this.yuanToFenOrNull(rec.residential, '住房物业费单价'),
+        commercialL1: this.yuanToFenOrNull(rec.commercialL1, '门面一楼物业费单价'),
+        commercialL2: this.yuanToFenOrNull(rec.commercialL2, '门面二楼物业费单价'),
+      };
+    });
+    const rules = normalizePriceRules(asFen);
+    return rules.length ? JSON.stringify(rules) : null;
+  }
+
+  private yuanToFenOrNull(value: unknown, label: string): number | null {
+    if (value == null || value === '') return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, `${label}必须大于 0`);
+    }
+    return Math.round(n * 100);
+  }
+
+  private areaRulesView(p: ProjectEntity): BillingAreaRule[] {
+    const rules = normalizeAreaRules(p.billingAreaRules);
+    if (rules.length) return rules;
+    const cut = p.areaCutoffDate?.slice(0, 10);
+    return cut ? [{ effectiveFrom: cut, areaKind: 'immovable' }] : [];
+  }
+
+  private priceRulesView(p: ProjectEntity): Array<BillingPriceRule & { residentialYuan?: number | null }> {
+    return normalizePriceRules(p.billingPriceRules).map((rule) => ({
+      effectiveFrom: rule.effectiveFrom,
+      residential: this.fenToYuanOrNull(rule.residential),
+      commercialL1: this.fenToYuanOrNull(rule.commercialL1),
+      commercialL2: this.fenToYuanOrNull(rule.commercialL2),
+    }));
+  }
+
   private toView(p: ProjectEntity) {
     return {
       id: p.id,
@@ -242,6 +313,8 @@ export class ProjectService {
       propertyFeeUnitPriceCommercialL2BeforeCutoff: this.fenToYuanOrNull(
         p.propertyFeeUnitPriceCommercialL2BeforeCutoff,
       ),
+      billingAreaRules: this.areaRulesView(p),
+      billingPriceRules: this.priceRulesView(p),
       status: p.status,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,

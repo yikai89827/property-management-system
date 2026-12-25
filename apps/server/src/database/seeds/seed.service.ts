@@ -91,6 +91,14 @@ export class SeedService implements OnModuleInit {
       await addCol('property_fee_unit_price_before_cutoff');
       await addCol('property_fee_unit_price_commercial_before_cutoff');
       await addCol('property_fee_unit_price_commercial_l2_before_cutoff');
+      const addTextCol = async (name: string) => {
+        if (projectCols.length && !projectCols.some((c) => c.name === name)) {
+          await this.dataSource.query(`ALTER TABLE project ADD COLUMN ${name} text`);
+          this.logger.log(`project: added ${name}`);
+        }
+      };
+      await addTextCol('billing_area_rules');
+      await addTextCol('billing_price_rules');
     } catch (e) {
       this.logger.warn(`project.before_cutoff price migrate skipped: ${String(e)}`);
     }

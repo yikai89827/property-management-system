@@ -178,11 +178,7 @@
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="适用单价">
-              <template v-if="feeStatus.unitPriceBeforeCutoff">
-                切换日前 {{ ((feeStatus.unitPriceBeforeCutoff ?? 0) / 100).toFixed(2) }} /
-                切换日后 {{ ((feeStatus.unitPrice ?? 0) / 100).toFixed(2) }} 元/㎡/月
-              </template>
-              <template v-else>{{ ((feeStatus.unitPrice ?? 0) / 100).toFixed(2) }} 元/㎡/月</template>
+              {{ ((feeStatus.unitPrice ?? 0) / 100).toFixed(2) }} 元/㎡/月
               （{{ propertyLabels[feeStatus.propertyType] ?? '住房' }}）
             </el-descriptions-item>
             <el-descriptions-item label="累计计费月数">{{ feeStatus.totalBillableMonths }}</el-descriptions-item>
@@ -307,7 +303,7 @@
           <el-input-number v-model="editForm.depositBalanceYuan" :min="0" :precision="0" :step="100" />
           <span style="margin-left: 8px">元</span>
         </el-form-item>
-        <p class="status-tip edit-profile-tip">两面积均需维护；项目配置切换日后，切换前按合同、之后按权证面积计物业费。填写交房时间后，未交房会自动改为未装修。装修时间请在页面下方「装修报备」登记。</p>
+        <p class="status-tip edit-profile-tip">两面积均需维护；项目可按多个生效日分别切换合同/权证面积，并独立维护物业费单价节点。填写交房时间后，未交房会自动改为未装修。装修时间请在页面下方「装修报备」登记。</p>
       </el-form>
       <template #footer>
         <el-button @click="editVisible = false">取消</el-button>

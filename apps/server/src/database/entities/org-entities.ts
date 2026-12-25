@@ -66,6 +66,14 @@ export class ProjectEntity {
   @Column({ name: 'property_fee_unit_price_commercial_l2_before_cutoff', type: 'integer', nullable: true })
   propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
 
+  /** 面积口径节点 JSON：[{ effectiveFrom, areaKind }]，与单价节点相互独立 */
+  @Column({ name: 'billing_area_rules', type: 'text', nullable: true })
+  billingAreaRules?: string | null;
+
+  /** 物业费单价节点 JSON：[{ effectiveFrom, residential, commercialL1, commercialL2 }]，金额为分 */
+  @Column({ name: 'billing_price_rules', type: 'text', nullable: true })
+  billingPriceRules?: string | null;
+
   @Column({ name: 'status', default: CommonStatus.ACTIVE })
   status!: string;
 
