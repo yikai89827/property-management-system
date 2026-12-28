@@ -58,7 +58,8 @@
     </div>
 
     <div class="actions no-print">
-      <el-button type="primary" @click="print">打印正副联</el-button>
+      <el-button type="primary" :disabled="restricted" @click="print">打印正副联</el-button>
+      <span v-if="restricted" class="restrict-tip">当前授权已停用打印</span>
       <el-button @click="$emit('close')">关闭</el-button>
     </div>
   </div>
@@ -76,6 +77,7 @@ import {
 } from '@pms/shared';
 import { amountFenToChineseUpper, formatDateTime } from '@/utils/format';
 import { http } from '@/api/request';
+import { useLicenseStore } from '@/stores/license';
 
 const props = defineProps<{
   order: {
@@ -97,15 +99,12 @@ const props = defineProps<{
 defineEmits(['close']);
 
 const printAreaRef = ref<HTMLElement | null>(null);
-const trial = ref(false);
+const license = useLicenseStore();
+const trial = computed(() => license.trial);
+const restricted = computed(() => license.restricted);
 const methodLabels = ref<Record<string, string>>({});
 onMounted(async () => {
-  try {
-    const status = await http.get<never, { trial?: boolean }>('/license/status');
-    trial.value = !!status.trial;
-  } catch {
-    trial.value = false;
-  }
+  await license.load();
   try {
     const methods = await http.get<never, { code: string; name: string }[]>('/payment-methods');
     methodLabels.value = Object.fromEntries((methods || []).map((m) => [m.code, m.name]));
@@ -214,6 +213,10 @@ const PRINT_CSS = `
 `;
 
 function print() {
+  if (restricted.value) {
+    ElMessage.warning('当前授权已停用导出和打印');
+    return;
+  }
   const area = printAreaRef.value;
   if (!area) {
     ElMessage.error('未找到可打印内容');
@@ -303,4 +306,5 @@ function print() {
   z-index: 2;
 }
 .actions { margin-top: 16px; text-align: right; }
+.restrict-tip { margin-left: 8px; color: #c45656; font-size: 13px; }
 </style>

@@ -3,10 +3,7 @@
     <template #header>系统配置（费用参数 / 字典）</template>
 
     <h4>软件授权</h4>
-    <p class="hint">
-      把下方主机名和设备标识发给软件供应商申请 License。保存后会写入本机服务器；下次启动自动读取并校验。
-      未填写时为试用版。启动和打开本页时会同步授权类型与有效期；授权服务暂时不可达时，永久授权仍可离线使用。授权文件绑定本机设备，拷贝到其他电脑无效。
-    </p>
+    <p class="hint">把下方主机名和设备标识发给软件供应商申请 License。</p>
     <el-descriptions :column="1" border size="small" style="max-width: 720px; margin-bottom: 12px">
       <el-descriptions-item label="当前状态">{{ licenseStatus.message || '—' }}</el-descriptions-item>
       <el-descriptions-item label="主机名">{{ licenseStatus.hostname || '—' }}</el-descriptions-item>
@@ -17,7 +14,7 @@
         </el-button>
       </el-descriptions-item>
       <el-descriptions-item label="授权类型">
-        {{ licenseStatus.trial ? '试用版' : licenseStatus.permanent ? '永久授权' : licenseStatus.hasLicense ? '限期授权' : '未授权' }}
+        {{ licenseStatus.restricted ? '试用版（已停用导出和打印）' : licenseStatus.trial ? '试用版' : licenseStatus.permanent ? '永久授权' : licenseStatus.hasLicense ? '限期授权' : '未授权' }}
       </el-descriptions-item>
     </el-descriptions>
     <el-form inline>
@@ -217,6 +214,7 @@ const licenseStatus = reactive({
   machineId: '',
   message: '',
   trial: false,
+  restricted: false,
   permanent: false,
   hasLicense: false,
 });
@@ -229,6 +227,7 @@ async function loadLicenseStatus() {
       machineId?: string;
       message?: string;
       trial?: boolean;
+      restricted?: boolean;
       permanent?: boolean;
       hasLicense?: boolean;
     }
@@ -237,6 +236,7 @@ async function loadLicenseStatus() {
   licenseStatus.machineId = status.machineId ?? '';
   licenseStatus.message = status.message ?? '';
   licenseStatus.trial = !!status.trial;
+  licenseStatus.restricted = !!status.restricted;
   licenseStatus.permanent = !!status.permanent;
   licenseStatus.hasLicense = !!status.hasLicense;
 }

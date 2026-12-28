@@ -3,7 +3,7 @@
     <template #header>
       <div class="card-header">
         <span>收款确认</span>
-        <el-button type="success" plain :loading="exporting" @click="exportExcel">导出 Excel</el-button>
+        <el-button type="success" plain :loading="exporting" :disabled="license.restricted" @click="exportExcel">导出 Excel</el-button>
       </div>
     </template>
 
@@ -146,6 +146,7 @@ import { PAYMENT_STATUS_LABELS } from '@pms/shared';
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
+import { useLicenseStore } from '@/stores/license';
 import { formatDateTime } from '@/utils/format';
 
 const methodLabels: Record<string, string> = {
@@ -158,6 +159,7 @@ const methodLabels: Record<string, string> = {
 const statusLabels = PAYMENT_STATUS_LABELS as Record<string, string>;
 
 const route = useRoute();
+const license = useLicenseStore();
 
 const { projectStore, currentProjectId, projectName, requireProjectId } = useCurrentProject({
   onChange: () => {
@@ -292,6 +294,7 @@ async function submitReject() {
 }
 
 async function exportExcel() {
+  if (!(await license.assertExportPrint())) return;
   if (!requireProjectId()) return;
   exporting.value = true;
   try {
@@ -348,6 +351,7 @@ async function exportExcel() {
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.loadOptions();
+  await license.load();
   const orderNo = typeof route.query.orderNo === 'string' ? route.query.orderNo.trim() : '';
   if (orderNo) {
     await resolveByOrderNo(orderNo);

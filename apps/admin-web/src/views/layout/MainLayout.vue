@@ -18,7 +18,7 @@
         :menu-render-key="menuRenderKey"
       />
       <div class="aside-footer">
-        <div v-if="trial" class="trial-badge" :title="collapsed ? '试用版' : ''">{{ collapsed ? '试用' : '试用版' }}</div>
+        <div v-if="trial" class="trial-badge" :title="collapsed ? trialLabel : ''">{{ collapsed ? '试用' : trialLabel }}</div>
         <el-tooltip :content="collapsed ? '展开菜单' : '折叠菜单'" placement="right">
           <el-button class="collapse-btn" text @click="toggleCollapse">
             <el-icon :size="18">
@@ -166,7 +166,7 @@
           @navigate="onMobileNavigate"
         />
         <div class="mobile-drawer-ft">
-          <div v-if="trial" class="trial-badge mobile-trial">试用版</div>
+          <div v-if="trial" class="trial-badge mobile-trial">{{ trialLabel }}</div>
           <el-button class="theme-btn" circle @click="theme.toggle()">
             {{ theme.isDark ? '日' : '夜' }}
           </el-button>
@@ -182,6 +182,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Bell, Close, Expand, Fold, Menu } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { useProjectStore } from '@/stores/project';
 import { useThemeStore } from '@/stores/theme';
 import { buildMenus, findOpenMenuKeys } from '@/router';
@@ -200,7 +201,9 @@ const router = useRouter();
 const route = useRoute();
 const isMobile = useMediaQuery(MOBILE_MQ);
 const mobileMenuOpen = ref(false);
-const trial = ref(false);
+const license = useLicenseStore();
+const trial = computed(() => license.trial);
+const trialLabel = computed(() => (license.restricted ? '试用版（已停用导出打印）' : '试用版'));
 
 const menus = computed(() => buildMenus(auth.userInfo?.permissions ?? []));
 const openedMenus = computed(() => findOpenMenuKeys(route.path, menus.value));
@@ -276,14 +279,7 @@ function handleLogout() {
 
 onMounted(() => {
   void projectStore.loadOptions();
-  void http
-    .get<never, { trial?: boolean }>('/license/status')
-    .then((status) => {
-      trial.value = !!status.trial;
-    })
-    .catch(() => {
-      trial.value = false;
-    });
+  void license.load();
 });
 </script>
 

@@ -40,6 +40,19 @@ html.dark .el-card {
   --el-card-bg-color: var(--pms-surface);
 }
 
+html.pms-license-restricted .receipt-print-area,
+html.pms-license-restricted .receipt-preview {
+  position: relative;
+}
+
+@media print {
+  html.pms-license-restricted .receipt-print-area,
+  html.pms-license-restricted .receipt-preview,
+  html.pms-license-restricted .receipt-detail-drawer {
+    display: none !important;
+  }
+}
+
 /* —— 管理端移动端体验优先（≤768px）—— */
 @media (max-width: 768px) {
   html,

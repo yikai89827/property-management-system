@@ -80,7 +80,7 @@
         >
           筛选
         </el-button>
-        <el-button native-type="button" :disabled="!exportRows.length" @click="exportXlsx">导出 Excel</el-button>
+        <el-button native-type="button" :disabled="!exportRows.length || license.restricted" @click="exportXlsx">导出 Excel</el-button>
       </el-form-item>
     </el-form>
 
@@ -137,6 +137,7 @@ import {
 } from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
+import { useLicenseStore } from '@/stores/license';
 import { useThemeStore } from '@/stores/theme';
 import { formatDateTime } from '@/utils/format';
 
@@ -167,6 +168,7 @@ const { projectStore, currentProjectId, projectName } = useCurrentProject({
     void load();
   },
 });
+const license = useLicenseStore();
 const kind = ref<StatKind>('monthly');
 const year = ref(String(new Date().getFullYear()));
 const asOfMonth = ref(new Date().toISOString().slice(0, 7));
@@ -821,7 +823,8 @@ async function load() {
   renderStatChart();
 }
 
-function exportXlsx() {
+async function exportXlsx() {
+  if (!(await license.assertExportPrint())) return;
   if (!exportRows.value.length) {
     ElMessage.warning('暂无数据可导出');
     return;
@@ -855,6 +858,7 @@ watch(kind, () => {
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.loadOptions();
+  await license.load();
   try {
     const cats = await http.get<never, { code: string; name: string; enabled?: boolean }[]>('/fee-categories');
     feeItemOptions.value = [

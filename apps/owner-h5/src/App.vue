@@ -5,7 +5,7 @@
         {{ isDark ? '日间' : '夜间' }}
       </button>
       <router-view />
-      <div v-if="trial" class="trial-footer">试用版</div>
+      <div v-if="trial" class="trial-footer">{{ restricted ? '试用版（已停用导出和打印）' : '试用版' }}</div>
     </div>
   </van-config-provider>
 </template>
@@ -17,13 +17,16 @@ import { http } from './api/request';
 
 const { mode, isDark, toggle } = useTheme();
 const trial = ref(false);
+const restricted = ref(false);
 
 onMounted(async () => {
   try {
-    const status = await http.get<never, { trial?: boolean }>('/license/status');
+    const status = await http.get<never, { trial?: boolean; restricted?: boolean }>('/license/status');
     trial.value = !!status.trial;
+    restricted.value = !!status.restricted;
   } catch {
     trial.value = false;
+    restricted.value = false;
   }
 });
 </script>

@@ -4,7 +4,7 @@
       <div class="card-header">
         <span>客户档案</span>
         <div class="header-actions">
-          <el-button v-if="auth.hasPermission('customer:view')" :loading="exporting" @click="exportCustomers">
+          <el-button v-if="auth.hasPermission('customer:view')" :loading="exporting" :disabled="license.restricted" @click="exportCustomers">
             批量导出
           </el-button>
           <el-button v-if="auth.hasPermission('customer:import')" @click="downloadTemplate">下载客户导入模板</el-button>
@@ -337,9 +337,11 @@ import {
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 import { http } from '@/api/request';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { useCurrentProject } from '@/composables/useCurrentProject';
 
 const auth = useAuthStore();
+const license = useLicenseStore();
 const { projectStore, currentProjectId, projectName, requireProjectId } = useCurrentProject({
   onChange: () => {
     page.value = 1;
@@ -463,6 +465,7 @@ function onPageSizeChange() {
 
 /** 按当前筛选条件导出全部匹配客户（单次最多 5000 行） */
 async function exportCustomers() {
+  if (!(await license.assertExportPrint())) return;
   if (!auth.hasPermission('customer:view')) {
     ElMessage.warning('无客户查看权限');
     return;
@@ -877,6 +880,7 @@ async function submit() {
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.loadOptions();
+  await license.load();
   await load();
 });
 </script>

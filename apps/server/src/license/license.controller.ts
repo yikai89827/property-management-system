@@ -6,7 +6,7 @@ import { Public } from '../common/guards/owner-scope.guard';
 import { RequirePermissions } from '../common/guards/require-permissions.decorator';
 import { BusinessException } from '../common/exceptions/business.exception';
 import { activateLicense, getStoredLicenseSummary, refreshLicenseState } from './license-bootstrap';
-import { getLicenseState, isTrialEdition } from './license-runtime';
+import { getLicenseState, isExportPrintDisabled, isTrialEdition } from './license-runtime';
 import { getHostname } from './machine-id';
 
 class ActivateLicenseDto {
@@ -27,6 +27,8 @@ export class LicenseController {
     return {
       edition: state.edition,
       trial: isTrialEdition(),
+      restricted: isExportPrintDisabled(),
+      allowExportPrint: !isExportPrintDisabled(),
       enforced: state.enforced,
       machineId: state.machineId,
       hostname: getHostname(),

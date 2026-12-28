@@ -59,7 +59,7 @@
       <el-form-item>
         <el-button type="primary" native-type="submit">查询</el-button>
         <el-button native-type="button" @click="resetQuery">重置</el-button>
-        <el-button native-type="button" :loading="exporting" :disabled="!total" @click="exportXlsx">导出流水</el-button>
+        <el-button native-type="button" :loading="exporting" :disabled="!total || license.restricted" @click="exportXlsx">导出流水</el-button>
       </el-form-item>
     </el-form>
 
@@ -117,6 +117,7 @@ import * as XLSX from 'xlsx';
 import { ChargeType, LEDGER_TEMPLATE_FEE_COLUMNS, resolveLedgerFeeColumn } from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
+import { useLicenseStore } from '@/stores/license';
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 
 interface LedgerRow {
@@ -175,6 +176,7 @@ const methods = ref<{ code: string; name: string }[]>([]);
 const loading = ref(false);
 const loaded = ref(false);
 const exporting = ref(false);
+const license = useLicenseStore();
 const page = ref(1);
 const pageSize = ref(DEFAULT_PAGE_SIZE);
 const total = ref(0);
@@ -300,6 +302,7 @@ function exportContractDate(value: string) {
 }
 
 async function exportXlsx() {
+  if (!(await license.assertExportPrint())) return;
   exporting.value = true;
   try {
     const data = await http.get<
@@ -375,6 +378,7 @@ async function exportXlsx() {
 
 onMounted(async () => {
   if (!projectStore.loaded) await projectStore.loadOptions();
+  await license.load();
   try {
     methods.value = (
       await http.get<never, { code: string; name: string; enabled?: boolean }[]>('/payment-methods')

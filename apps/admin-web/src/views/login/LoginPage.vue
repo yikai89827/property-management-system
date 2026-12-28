@@ -17,7 +17,7 @@
           登 录
         </el-button>
       </el-form>
-      <p v-if="trial" class="trial-tip">试用版</p>
+      <p v-if="trial" class="trial-tip">{{ restricted ? '试用版（已停用导出和打印）' : '试用版' }}</p>
       <p class="tip">初始账号：admin / admin123</p>
     </el-card>
   </div>
@@ -36,13 +36,16 @@ const auth = useAuthStore();
 const theme = useThemeStore();
 const loading = ref(false);
 const trial = ref(false);
+const restricted = ref(false);
 
 onMounted(async () => {
   try {
-    const status = await http.get<never, { trial?: boolean }>('/license/status');
+    const status = await http.get<never, { trial?: boolean; restricted?: boolean }>('/license/status');
     trial.value = !!status.trial;
+    restricted.value = !!status.restricted;
   } catch {
     trial.value = false;
+    restricted.value = false;
   }
 });
 const form = reactive({ username: 'admin', password: 'admin123' });

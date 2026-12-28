@@ -3,6 +3,7 @@ export type LicenseEdition = 'trial' | 'official';
 export interface LicenseRuntimeState {
   enforced: boolean;
   edition: LicenseEdition;
+  restricted: boolean;
   machineId: string;
   licenseKey: string | null;
   permanent: boolean;
@@ -14,6 +15,7 @@ export interface LicenseRuntimeState {
 const state: LicenseRuntimeState = {
   enforced: false,
   edition: 'official',
+  restricted: false,
   machineId: '',
   licenseKey: null,
   permanent: false,
@@ -32,4 +34,8 @@ export function setLicenseState(patch: Partial<LicenseRuntimeState>): void {
 
 export function isTrialEdition(): boolean {
   return state.enforced && state.edition !== 'official';
+}
+
+export function isExportPrintDisabled(): boolean {
+  return state.enforced && state.restricted;
 }

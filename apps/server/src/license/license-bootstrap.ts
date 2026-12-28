@@ -3,20 +3,24 @@ import { join } from 'node:path';
 import { getHostname, getMachineId } from './machine-id';
 import { getLicenseState, setLicenseState } from './license-runtime';
 import {
-  isLicenseExpired,
-  licenseMatchesMachine,
   loadLicenseFile,
+  resolveLicenseAccess,
   saveLicenseFile,
   verifySignedLicense,
+  licenseMatchesMachine,
+  type LicenseAccess,
   type SignedLicenseFile,
 } from './license-file';
 
 interface VerifyResult {
   ok: boolean;
   edition?: 'trial' | 'official';
+  restricted?: boolean;
+  allowExportPrint?: boolean;
   permanent?: boolean;
   expiresAt?: string | null;
   reason?: string;
+  message?: string;
   licenseFile?: SignedLicenseFile;
 }
 
@@ -89,10 +93,11 @@ function ensureRecheckTimer(): void {
   recheckTimer.unref();
 }
 
-function applyTrial(machineId: string, message: string): void {
+function applyTrial(machineId: string, message: string, restricted = false): void {
   setLicenseState({
     enforced: true,
     edition: 'trial',
+    restricted,
     machineId,
     licenseKey: null,
     permanent: false,
@@ -102,27 +107,27 @@ function applyTrial(machineId: string, message: string): void {
   });
 }
 
-function applyOfficial(
+function applyAccess(
   machineId: string,
   file: SignedLicenseFile,
-  message: string,
+  access: LicenseAccess,
   lastVerifiedAt: string | null,
+  message?: string,
 ): void {
   setLicenseState({
     enforced: shouldEnforceLicense(),
-    edition: 'official',
+    edition: access.edition,
+    restricted: access.restricted,
     machineId,
     licenseKey: file.payload.licenseKey,
     permanent: !!file.payload.permanent,
     expiresAt: file.payload.permanent ? null : file.payload.expiresAt,
     lastVerifiedAt,
-    message,
+    message: message || access.message,
   });
 }
 
-function canRunOffline(file: SignedLicenseFile, machineId: string): boolean {
-  if (!verifySignedLicense(file) || !licenseMatchesMachine(file, machineId)) return false;
-  if (isLicenseExpired(file.payload)) return false;
+function canRunOfficialOffline(file: SignedLicenseFile): boolean {
   if (file.payload.permanent) return true;
   const issuedAt = Date.parse(file.payload.issuedAt);
   if (!Number.isFinite(issuedAt)) return false;
@@ -132,8 +137,34 @@ function canRunOffline(file: SignedLicenseFile, machineId: string): boolean {
 function acceptSignedFile(file: SignedLicenseFile, machineId: string): string | null {
   if (!verifySignedLicense(file)) return '授权文件签名无效';
   if (!licenseMatchesMachine(file, machineId)) return '授权文件与当前设备不匹配';
-  if (isLicenseExpired(file.payload)) return 'License 已过期';
   return null;
+}
+
+function applyLocalFile(file: SignedLicenseFile, machineId: string, offline: boolean): { ok: boolean; message: string } {
+  const access = resolveLicenseAccess(file.payload);
+  if (access.edition === 'official' && offline && !canRunOfficialOffline(file)) {
+    applyTrial(machineId, '授权服务暂时不可达，当前为试用版');
+    return { ok: false, message: '无法连接授权服务' };
+  }
+  const message = offline
+    ? access.edition === 'official'
+      ? file.payload.permanent
+        ? '正式版（永久授权，授权服务暂时不可达）'
+        : '正式版（授权服务暂时不可达，宽限期内继续使用）'
+      : `${access.message}（授权服务暂时不可达）`
+    : access.message;
+  applyAccess(machineId, file, access, file.payload.issuedAt, message);
+  if (!shouldEnforceLicense()) {
+    setLicenseState({
+      enforced: false,
+      edition: 'official',
+      restricted: false,
+      message: '未启用授权校验',
+    });
+  } else {
+    ensureRecheckTimer();
+  }
+  return { ok: true, message };
 }
 
 export async function activateLicense(licenseKey: string): Promise<{ ok: boolean; message: string }> {
@@ -148,8 +179,8 @@ export async function activateLicense(licenseKey: string): Promise<{ ok: boolean
     const result = await verifyOnline(key, machineId);
     lastOnlineCheckAt = Date.now();
     if (!result.ok || !result.licenseFile) {
-      const message = result.reason ?? 'License 校验失败';
-      if (shouldEnforceLicense()) applyTrial(machineId, message);
+      const message = result.reason ?? result.message ?? 'License 校验失败';
+      if (shouldEnforceLicense()) applyTrial(machineId, message, !!result.restricted);
       return { ok: false, message };
     }
     const invalid = acceptSignedFile(result.licenseFile, machineId);
@@ -158,29 +189,14 @@ export async function activateLicense(licenseKey: string): Promise<{ ok: boolean
       return { ok: false, message: invalid };
     }
     saveLicenseFile(result.licenseFile);
-    const message = result.licenseFile.payload.permanent
-      ? '正式版（永久授权）'
-      : `正式版（有效期至 ${String(result.licenseFile.payload.expiresAt).slice(0, 10)}）`;
-    applyOfficial(machineId, result.licenseFile, message, new Date().toISOString());
-    if (!shouldEnforceLicense()) {
-      setLicenseState({
-        enforced: false,
-        edition: 'official',
-        message: '未启用授权校验',
-      });
-    } else {
-      ensureRecheckTimer();
-    }
-    console.log(`[license] 校验成功，当前为${result.licenseFile.payload.permanent ? '永久授权正式版' : '正式版'}`);
-    return { ok: true, message };
+    const applied = applyLocalFile(result.licenseFile, machineId, false);
+    const access = resolveLicenseAccess(result.licenseFile.payload);
+    console.log(`[license] 校验成功，当前为${access.message}`);
+    return applied;
   } catch (err) {
     const stored = loadLicenseFile();
-    if (stored && canRunOffline(stored, machineId) && stored.payload.licenseKey === key) {
-      const message = stored.payload.permanent
-        ? '正式版（永久授权，授权服务暂时不可达）'
-        : '正式版（授权服务暂时不可达，宽限期内继续使用）';
-      applyOfficial(machineId, stored, message, stored.payload.issuedAt);
-      return { ok: true, message };
+    if (stored && !acceptSignedFile(stored, machineId) && stored.payload.licenseKey === key) {
+      return applyLocalFile(stored, machineId, true);
     }
     const message = `无法连接授权服务：${String((err as Error).message ?? err)}`;
     if (shouldEnforceLicense()) applyTrial(machineId, '无法连接授权服务');
@@ -198,9 +214,7 @@ async function recheck(): Promise<void> {
 }
 
 function storedLicenseUsableForSync(file: SignedLicenseFile, machineId: string): string | null {
-  if (!verifySignedLicense(file)) return '授权文件签名无效';
-  if (!licenseMatchesMachine(file, machineId)) return '授权文件与当前设备不匹配';
-  return null;
+  return acceptSignedFile(file, machineId);
 }
 
 export async function refreshLicenseState(force = false): Promise<void> {
@@ -215,7 +229,9 @@ export async function refreshLicenseState(force = false): Promise<void> {
     const stored = loadLicenseFile();
     const machineId = getMachineId();
     if (!stored) {
-      if (current.edition !== 'trial') applyTrial(machineId, current.message || '尚未保存 License，当前为试用版');
+      if (current.edition !== 'trial' || current.restricted) {
+        applyTrial(machineId, current.message || '尚未保存 License，当前为试用版');
+      }
       return;
     }
     const invalid = storedLicenseUsableForSync(stored, machineId);
@@ -237,6 +253,7 @@ export async function bootstrapLicense(): Promise<void> {
     setLicenseState({
       enforced: false,
       edition: 'official',
+      restricted: false,
       machineId,
       message: '未启用授权校验',
     });
@@ -268,8 +285,8 @@ export async function bootstrapLicense(): Promise<void> {
   const result = await activateLicense(stored.payload.licenseKey);
   if (!result.ok) {
     console.log(`[license] ${result.message}，以试用版运行`);
-  } else if (loadLicenseFile()?.payload.permanent) {
-    console.log('[license] 永久授权已同步，当前为正式版');
+  } else {
+    console.log(`[license] ${result.message}`);
   }
   ensureRecheckTimer();
 }

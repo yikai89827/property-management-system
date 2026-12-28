@@ -7,32 +7,36 @@
   <style>
     :root { font-family: "Segoe UI", "PingFang SC", sans-serif; color: #1f2a37; background: #f4f6f8; }
     body { margin: 0; }
-    .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 16px 48px; }
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 24px 16px 48px; }
     h1 { margin: 0 0 8px; font-size: 22px; }
-    .sub { color: #667085; margin-bottom: 20px; }
+    .sub { color: #667085; margin-bottom: 20px; line-height: 1.6; }
     .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
     label { display: block; font-size: 13px; margin: 10px 0 4px; }
-    input, textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d0d5dd; border-radius: 6px; }
+    input, textarea, select { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d0d5dd; border-radius: 6px; }
     .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
     button { border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; background: #2563eb; color: #fff; }
     button.secondary { background: #e5e7eb; color: #111827; }
+    button.warn { background: #d97706; }
     button.danger { background: #dc2626; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { border-bottom: 1px solid #eee; padding: 8px 6px; text-align: left; vertical-align: top; }
     .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #ecfdf3; color: #027a48; }
-    .tag.expired, .tag.revoked { background: #fef3f2; color: #b42318; }
+    .tag.trial { background: #fffaeb; color: #b54708; }
+    .tag.restricted, .tag.expired, .tag.revoked { background: #fef3f2; color: #b42318; }
     .muted { color: #667085; }
     .error { color: #b42318; margin-top: 8px; }
     .ok { color: #027a48; margin-top: 8px; }
     .hidden { display: none; }
+    .hint { color: #667085; font-size: 12px; margin-top: 4px; }
+    td .actions { margin-top: 0; }
     @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
   <div class="wrap">
     <h1>PMS License 管理</h1>
-    <p class="sub">按客户设备标识签发授权。可随时改有效期，或设为永久有效。</p>
+    <p class="sub">按客户设备标识签发授权。正式使用截止后转为试用版；试用后仍未付款，可再停用导出和打印。期限和限制都可随时改。</p>
 
     <div id="loginCard" class="card">
       <label>管理密码</label>
@@ -60,12 +64,29 @@
         <input id="hostname" placeholder="客户系统配置中显示的主机名，可选" />
         <div class="row">
           <div>
-            <label>有效期至</label>
-            <input id="expiresOn" type="date" />
+            <label>正式使用截止</label>
+            <input id="trialStartsOn" type="date" />
+            <div class="hint">到期后转为试用版。交付后可先按合同付款期限加宽限填写。</div>
           </div>
+          <div>
+            <label>限制导出打印起始日</label>
+            <input id="restrictStartsOn" type="date" />
+            <div class="hint">到期后停用导出和打印。可空，之后也可随时手动停用。</div>
+          </div>
+        </div>
+        <div class="row">
           <div>
             <label>授权类型</label>
             <label><input id="permanent" type="checkbox" style="width:auto" /> 永久有效</label>
+          </div>
+          <div>
+            <label>当前限制</label>
+            <select id="restrictionMode">
+              <option value="auto">按期限自动执行</option>
+              <option value="official">正式版</option>
+              <option value="trial">试用版</option>
+              <option value="restricted">停用导出和打印</option>
+            </select>
           </div>
         </div>
         <label>备注</label>
@@ -91,7 +112,7 @@
                 <th>License</th>
                 <th>主机名</th>
                 <th>设备</th>
-                <th>有效期</th>
+                <th>期限</th>
                 <th>状态</th>
                 <th>操作</th>
               </tr>
@@ -162,9 +183,11 @@
       $('machineId').value = '';
       $('machineId').readOnly = false;
       $('hostname').value = '';
-      $('expiresOn').value = '';
-      $('expiresOn').disabled = false;
+      $('trialStartsOn').value = '';
+      $('trialStartsOn').disabled = false;
+      $('restrictStartsOn').value = '';
       $('permanent').checked = false;
+      $('restrictionMode').value = 'auto';
       $('note').value = '';
     }
 
@@ -178,43 +201,45 @@
       $('machineId').readOnly = true;
       $('hostname').value = item.hostname || '';
       $('permanent').checked = !!item.permanent;
-      $('expiresOn').disabled = !!item.permanent;
-      $('expiresOn').value = item.permanent ? '' : (item.expiresOn || '');
+      $('trialStartsOn').disabled = false;
+      $('trialStartsOn').value = item.trialStartsOn || item.expiresOn || '';
+      $('restrictStartsOn').value = item.restrictStartsOn || '';
+      $('restrictionMode').value = item.restrictionMode || 'auto';
       $('note').value = item.note || '';
       setMsg($('createMsg'), '已回填 ' + item.key + '，修改后点「更新」', true);
       $('customerName').focus();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
+    function formPayload() {
+      const permanent = $('permanent').checked;
+      const payload = {
+        customerName: $('customerName').value,
+        hostname: $('hostname').value,
+        note: $('note').value,
+        permanent,
+        restrictionMode: $('restrictionMode').value,
+        trialStartsOn: $('trialStartsOn').value,
+        restrictStartsOn: $('restrictStartsOn').value,
+      };
+      if (!permanent) payload.expiresOn = $('trialStartsOn').value;
+      return payload;
+    }
+
     async function createLicense() {
       setMsg($('createMsg'), '');
       try {
         if (editingId) {
-          const permanent = $('permanent').checked;
-          const payload = {
-            customerName: $('customerName').value,
-            hostname: $('hostname').value,
-            note: $('note').value,
-            permanent,
-          };
-          if (!permanent) payload.expiresOn = $('expiresOn').value;
           const body = await api('api/admin/licenses/' + editingId, {
             method: 'PATCH',
-            body: JSON.stringify(payload),
+            body: JSON.stringify(formPayload()),
           });
           setMsg($('createMsg'), '已更新：' + body.license.key, true);
           resetForm();
         } else {
           const body = await api('api/admin/licenses', {
             method: 'POST',
-            body: JSON.stringify({
-              customerName: $('customerName').value,
-              machineId: $('machineId').value,
-              hostname: $('hostname').value,
-              expiresOn: $('expiresOn').value,
-              permanent: $('permanent').checked,
-              note: $('note').value,
-            }),
+            body: JSON.stringify(Object.assign(formPayload(), { machineId: $('machineId').value })),
           });
           setMsg($('createMsg'), '已生成：' + body.license.key, true);
         }
@@ -226,8 +251,16 @@
 
     function statusText(item) {
       if (item.status === 'revoked') return '已吊销';
-      if (item.status === 'expired') return '已过期';
-      return '有效';
+      if (item.status === 'restricted') return '已停用导出打印';
+      if (item.status === 'trial') return '试用版';
+      return '正式版';
+    }
+
+    function modeText(mode) {
+      if (mode === 'official') return '手动正式版';
+      if (mode === 'trial') return '手动试用版';
+      if (mode === 'restricted') return '手动停用导出打印';
+      return '按期限自动';
     }
 
     function escapeHtml(value) {
@@ -245,18 +278,26 @@
       tbody.innerHTML = '';
       for (const item of licenseList) {
         const tr = document.createElement('tr');
-        const expiry = item.permanent ? '永久有效' : (item.expiresOn || '—');
+        const until = item.permanent
+          ? (item.trialStartsOn ? '永久，试用起始 ' + item.trialStartsOn : '永久有效')
+          : ('正式使用至 ' + (item.trialStartsOn || item.expiresOn || '—'));
+        const restrict = item.restrictStartsOn ? '限制导出打印 ' + item.restrictStartsOn : '未设限制日';
         tr.innerHTML = `
           <td>${escapeHtml(item.customerName)}<div class="muted">${escapeHtml(item.note || '')}</div></td>
           <td><code>${escapeHtml(item.key)}</code></td>
           <td>${escapeHtml(item.hostname || '—')}</td>
           <td>${escapeHtml(item.machineId)}</td>
-          <td>${expiry}<div class="muted">${item.lastVerifiedAt ? '最近校验 ' + item.lastVerifiedAt.slice(0, 19).replace('T', ' ') : '尚未校验'}</div></td>
+          <td>${escapeHtml(until)}<div class="muted">${escapeHtml(restrict)} · ${escapeHtml(modeText(item.restrictionMode))}</div><div class="muted">${item.lastVerifiedAt ? '最近校验 ' + item.lastVerifiedAt.slice(0, 19).replace('T', ' ') : '尚未校验'}</div></td>
           <td><span class="tag ${item.status}">${statusText(item)}</span></td>
           <td>
-            <button class="secondary" data-act="date" data-id="${item.id}">改有效期</button>
-            <button class="secondary" data-act="perm" data-id="${item.id}">设为永久</button>
-            <button class="danger" data-act="revoke" data-id="${item.id}">${item.revoked ? '恢复' : '吊销'}</button>
+            <div class="actions">
+              <button class="secondary" data-act="edit" data-id="${item.id}">改期限/限制</button>
+              <button class="secondary" data-act="perm" data-id="${item.id}">设为永久</button>
+              <button class="secondary" data-act="trial" data-id="${item.id}">转为试用</button>
+              <button class="warn" data-act="restrict" data-id="${item.id}">停用导出打印</button>
+              <button class="secondary" data-act="official" data-id="${item.id}">恢复正式</button>
+              <button class="danger" data-act="revoke" data-id="${item.id}">${item.revoked ? '恢复授权' : '吊销'}</button>
+            </div>
           </td>`;
         tbody.appendChild(tr);
       }
@@ -267,13 +308,23 @@
       if (!btn) return;
       const id = btn.dataset.id;
       try {
-        if (btn.dataset.act === 'date') {
+        if (btn.dataset.act === 'edit') {
           const item = licenseList.find((row) => row.id === id);
           if (!item) throw new Error('License 不存在');
           fillForm(item);
           return;
-        } else if (btn.dataset.act === 'perm') {
-          await api('api/admin/licenses/' + id, { method: 'PATCH', body: JSON.stringify({ permanent: true }) });
+        }
+        if (btn.dataset.act === 'perm') {
+          await api('api/admin/licenses/' + id, {
+            method: 'PATCH',
+            body: JSON.stringify({ permanent: true, restoreOfficial: true, restrictionMode: 'auto', restrictStartsOn: '', trialStartsOn: '' }),
+          });
+        } else if (btn.dataset.act === 'trial') {
+          await api('api/admin/licenses/' + id, { method: 'PATCH', body: JSON.stringify({ restrictionMode: 'trial' }) });
+        } else if (btn.dataset.act === 'restrict') {
+          await api('api/admin/licenses/' + id, { method: 'PATCH', body: JSON.stringify({ restrictionMode: 'restricted' }) });
+        } else if (btn.dataset.act === 'official') {
+          await api('api/admin/licenses/' + id, { method: 'PATCH', body: JSON.stringify({ restrictionMode: 'official' }) });
         } else if (btn.dataset.act === 'revoke') {
           const revoked = btn.textContent === '吊销';
           await api('api/admin/licenses/' + id, { method: 'PATCH', body: JSON.stringify({ revoked }) });
@@ -289,7 +340,7 @@
     $('cancelEditBtn').onclick = () => { resetForm(); setMsg($('createMsg'), ''); };
     $('reloadBtn').onclick = () => loadList().catch((err) => alert(err.message));
     $('logoutBtn').onclick = () => { localStorage.removeItem(tokenKey); resetForm(); showLogin(); };
-    $('permanent').onchange = () => { $('expiresOn').disabled = $('permanent').checked; };
+    $('permanent').onchange = () => { $('trialStartsOn').disabled = false; };
     $('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
 
     if (token()) {
