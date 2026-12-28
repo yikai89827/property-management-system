@@ -32,7 +32,8 @@ export type MenuIconName =
   | 'Document'
   | 'Folder'
   | 'Collection'
-  | 'Tools';
+  | 'Tools'
+  | 'Van';
 
 /** 权限路由注册表：路由 → 所需权限点 */
 const permissionRoutes: {
@@ -48,6 +49,7 @@ const permissionRoutes: {
   { path: '/projects', component: () => import('@/views/project/ProjectListPage.vue'), permission: PermissionCodes.PROJECT_VIEW, title: '项目管理', icon: 'OfficeBuilding' },
   { path: '/customers', component: () => import('@/views/customer/CustomerListPage.vue'), permission: PermissionCodes.CUSTOMER_VIEW, title: '客户档案', icon: 'User' },
   { path: '/customers/:id', component: () => import('@/views/customer/CustomerDetailPage.vue'), permission: PermissionCodes.CUSTOMER_VIEW, title: '客户详情', icon: 'User', hideInMenu: true },
+  { path: '/parking', component: () => import('@/views/parking/ParkingManagePage.vue'), permission: PermissionCodes.PARKING_VIEW, title: '车库管理', icon: 'Van' },
   { path: '/charging/delivery', component: () => import('@/views/charging/DeliveryChargePage.vue'), permission: PermissionCodes.CHARGE_DELIVERY_EXECUTE, title: '交房缴费', icon: 'Key' },
   { path: '/charging/property', component: () => import('@/views/charging/PropertyChargePage.vue'), permission: PermissionCodes.CHARGE_PROPERTY_EXECUTE, title: '物业费续费', icon: 'Wallet' },
   {
@@ -81,7 +83,7 @@ const menuGroupDefs: {
     key: 'archive',
     title: '基础档案',
     icon: 'Folder',
-    paths: ['/projects', '/customers'],
+    paths: ['/projects', '/customers', '/parking'],
   },
   {
     key: 'charging',

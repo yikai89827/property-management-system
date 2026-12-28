@@ -6,6 +6,7 @@ export interface ProjectOption {
   name: string;
   address: string;
   landArea: number;
+  parkingLayout?: string;
 }
 
 const STORAGE_KEY = 'pms_current_project_id';

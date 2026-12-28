@@ -6,7 +6,7 @@
           <div class="hd">
             <span>备份管理</span>
             <span class="hint">
-              默认每天凌晨 3:00 自动备份，保留 30 天；兼容内网 Windows / Linux，路径按部署目录自动识别
+              默认每天凌晨 3:00 自动备份库、配置和各模块 Excel，保留 30 天；兼容内网 Windows / Linux
             </span>
           </div>
           <el-button
@@ -27,7 +27,7 @@
         show-icon
         class="mb"
         title="安全说明"
-        description="备份使用 SQLite VACUUM INTO 在线一致性快照；成功后做 integrity_check 与 SHA256 校验；可额外打压缩包并复制到第二目录。下载接口仅提供库文件/压缩包，不会单独下发 .env。含密钥的完整备份请在服务器备份目录中取用。"
+        description="备份使用 SQLite VACUUM INTO 在线一致性快照，并按模块导出 Excel（客户档案、收费流水、收款单、车库等）。成功后做 integrity_check 与 SHA256 校验；可额外打压缩包并复制到第二目录。下载接口提供库文件、Excel 包和压缩包，不会单独下发 .env。Excel 含解密后的手机号和身份证号，请按备份资料保管。含密钥的完整备份请在服务器备份目录中取用。"
       />
 
       <el-form label-width="128px" class="cfg" v-loading="settingsLoading">
@@ -189,10 +189,11 @@
             <span v-else :title="row.checksumSha256">{{ shortHash(row.checksumSha256) }} · {{ shortPath(row.dirPath) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="180" fixed="right">
+        <el-table-column label="操作" width="250" fixed="right">
           <template #default="{ row }">
             <template v-if="row.status === 'success'">
               <el-button link type="primary" @click="download(row.id, 'db')">下载库</el-button>
+              <el-button link type="primary" @click="download(row.id, 'excel')">下载Excel</el-button>
               <el-button v-if="row.archivePath" link type="primary" @click="download(row.id, 'archive')">下载压缩包</el-button>
             </template>
             <span v-else class="muted">—</span>
@@ -382,7 +383,7 @@ async function saveSettings() {
 }
 
 async function runNow() {
-  await ElMessageBox.confirm('确认立即执行一次数据库备份？', '立即备份', { type: 'warning' });
+  await ElMessageBox.confirm('确认立即备份数据库、配置和各模块 Excel？', '立即备份', { type: 'warning' });
   running.value = true;
   try {
     const row = await http.post<never, RecordRow>('/backup/run');
@@ -394,7 +395,7 @@ async function runNow() {
   }
 }
 
-async function download(id: number, artifact: 'db' | 'archive') {
+async function download(id: number, artifact: 'db' | 'archive' | 'excel') {
   const token = localStorage.getItem('pms_access_token');
   const url = `/api/v1/backup/records/${id}/download?artifact=${artifact}`;
   const res = await fetch(url, {
@@ -407,7 +408,9 @@ async function download(id: number, artifact: 'db' | 'archive') {
   const blob = await res.blob();
   const cd = res.headers.get('Content-Disposition') || '';
   const m = /filename="?([^"]+)"?/.exec(cd);
-  const name = m?.[1] || (artifact === 'archive' ? `backup-${id}.zip` : `pms-${id}.db`);
+  const fallback =
+    artifact === 'archive' ? `backup-${id}.zip` : artifact === 'excel' ? `excel-${id}.zip` : `pms-${id}.db`;
+  const name = m?.[1] || fallback;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;

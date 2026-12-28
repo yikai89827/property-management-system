@@ -12,7 +12,7 @@
           <el-option label="其他缴费" value="OTHER" />
         </el-select>
       </el-form-item>
-      <el-form-item label="房号">
+      <el-form-item label="编号/房号">
         <el-input v-model="roomNo" style="width: 120px" />
       </el-form-item>
       <el-form-item>
@@ -26,7 +26,7 @@
       </el-table-column>
       <el-table-column prop="projectName" label="项目名称" sortable />
       <el-table-column prop="customerName" label="姓名" width="90" sortable />
-      <el-table-column prop="roomNo" label="房号" width="90" sortable />
+      <el-table-column prop="roomNo" label="编号/房号" width="110" sortable />
       <el-table-column prop="chargeType" label="类型" width="100" sortable>
         <template #default="{ row }">{{ typeLabels[row.chargeType] ?? row.chargeType }}</template>
       </el-table-column>
@@ -156,11 +156,18 @@ import { http } from '@/api/request';
 import { useAuthStore } from '@/stores/auth';
 import { formatDateTime } from '@/utils/format';
 import ReceiptPreview from './ReceiptPreview.vue';
+import { useCurrentProject } from '@/composables/useCurrentProject';
 
 const route = useRoute();
 
 const ReceiptPrint = ReceiptPreview;
 const auth = useAuthStore();
+const { currentProjectId } = useCurrentProject({
+  onChange: () => {
+    page.value = 1;
+    void load();
+  },
+});
 const canVoidApply = computed(() => auth.hasPermission(PermissionCodes.CHARGE_RECEIPT_VOID_APPLY));
 const canVoidConfirm = computed(() => auth.hasPermission(PermissionCodes.CHARGE_RECEIPT_VOID_CONFIRM));
 
@@ -222,6 +229,7 @@ async function load() {
         endTime: range.value?.[1],
         chargeType: chargeType.value || undefined,
         roomNo: roomNo.value || undefined,
+        projectId: currentProjectId.value ?? undefined,
         page: page.value,
         pageSize: pageSize.value,
       },

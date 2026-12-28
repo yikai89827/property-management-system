@@ -200,6 +200,7 @@ import { http } from '@/api/request';
 import { useAuthStore } from '@/stores/auth';
 import { useThemeStore } from '@/stores/theme';
 import FinanceWorkbench from './FinanceWorkbench.vue';
+import { useCurrentProject } from '@/composables/useCurrentProject';
 
 function feeCategoryLabel(code: string, fallback?: string) {
   if (fallback) {
@@ -284,6 +285,16 @@ function yuan(cents: number) {
 
 function yuanPlain(cents: number) {
   return Math.round(Number(cents || 0) / 100);
+}
+
+const { currentProjectId } = useCurrentProject({
+  onChange: () => {
+    void load();
+  },
+});
+
+function projectParams(extra: Record<string, unknown> = {}) {
+  return currentProjectId.value ? { ...extra, projectIds: String(currentProjectId.value) } : extra;
 }
 
 const currentMonthLabel = computed(() => {
@@ -795,11 +806,11 @@ async function loadBoss() {
   const lastYear = String(Number(year) - 1);
   const [monthlyRes, prevMonthlyRes, yoyMonthlyRes, yearlyRes, lastYearlyRes, categoryRes, arrearsRes, financeRes] =
     await Promise.allSettled([
-      http.get<never, Record<string, number>>('/statistics/monthly', { params: cur }),
-      http.get<never, Record<string, number>>('/statistics/monthly', { params: prev }),
-      http.get<never, Record<string, number>>('/statistics/monthly', { params: yoy }),
-      http.get<never, { months: typeof yearMonths.value }>(`/statistics/yearly`, { params: { year } }),
-      http.get<never, { months: typeof lastYearMonths.value }>(`/statistics/yearly`, { params: { year: lastYear } }),
+      http.get<never, Record<string, number>>('/statistics/monthly', { params: projectParams(cur) }),
+      http.get<never, Record<string, number>>('/statistics/monthly', { params: projectParams(prev) }),
+      http.get<never, Record<string, number>>('/statistics/monthly', { params: projectParams(yoy) }),
+      http.get<never, { months: typeof yearMonths.value }>(`/statistics/yearly`, { params: projectParams({ year }) }),
+      http.get<never, { months: typeof lastYearMonths.value }>(`/statistics/yearly`, { params: projectParams({ year: lastYear }) }),
       http.get<
         never,
         | { category: string; categoryLabel?: string; receivedAmount: number }[]
@@ -808,8 +819,8 @@ async function loadBoss() {
               children?: { category: string; categoryLabel?: string; receivedAmount: number }[];
             }[];
           }
-      >('/statistics/category', { params: cur }),
-      http.get<never, Record<string, any>[]>('/statistics/arrears'),
+      >('/statistics/category', { params: projectParams(cur) }),
+      http.get<never, Record<string, any>[]>('/statistics/arrears', { params: projectParams() }),
       http.get<
         never,
         {
@@ -820,7 +831,7 @@ async function loadBoss() {
             orderCount: number;
           }[];
         }
-      >('/statistics/finance-overview', { params: { ...cur, grain: 'month' } }),
+      >('/statistics/finance-overview', { params: projectParams({ ...cur, grain: 'month' }) }),
     ]);
   if (monthlyRes.status === 'fulfilled') {
     monthSummary.value = pickSummary(monthlyRes.value);
@@ -873,7 +884,7 @@ async function loadOps() {
   }
   try {
     const data = await http.get<never, { list: unknown[]; total?: number }>('/payments/records', {
-      params: { status: 'pending', page: 1, pageSize: 1 },
+      params: { status: 'pending', page: 1, pageSize: 1, projectId: currentProjectId.value ?? undefined },
     });
     pendingConfirmTotal.value = data.total ?? data.list?.length ?? 0;
   } catch {

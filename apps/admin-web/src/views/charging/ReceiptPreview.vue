@@ -8,8 +8,8 @@
         <div class="grid">
           <div>项目名称：{{ payer.projectName }}</div>
           <div>姓　　名：{{ payer.customerName }}</div>
-          <div>房　　号：{{ payer.roomNo }}</div>
-          <div>房屋状态：{{ houseStatusText }}</div>
+          <div>{{ payer.subjectLabel || '房　　号' }}：{{ payer.roomNo }}</div>
+          <div v-if="!payer.hideHouseStatus">房屋状态：{{ houseStatusText }}</div>
           <div class="full">单据编号：{{ order.orderNo }}</div>
         </div>
         <table class="items">
@@ -22,11 +22,11 @@
           </thead>
           <tbody>
             <tr v-for="(item, i) in order.items" :key="i">
-              <td class="fee-name">{{ feeItemLabels[item.feeItemCode] ?? item.feeItemCode }}</td>
+              <td class="fee-name">{{ itemLabel(item.feeItemCode) }}</td>
               <td class="basis">{{ item.calcBasis }}</td>
               <td class="num">{{ Math.round(item.amount / 100) }}</td>
             </tr>
-            <tr v-if="billingInfo">
+            <tr v-if="billingInfo?.feeStartMonth">
               <td class="fee-name">计费区间</td>
               <td class="basis">{{ billingIntervalText }}</td>
               <td class="num">—</td>
@@ -113,15 +113,23 @@ onMounted(async () => {
   }
 });
 const feeItemLabels = FEE_ITEM_LABELS;
+function itemLabel(code: string) {
+  if ((code === 'PROPERTY_FEE' || code === 'OTHER_FEE') && props.payer?.feeCategoryName) {
+    return String(props.payer.feeCategoryName);
+  }
+  return feeItemLabels[code as keyof typeof feeItemLabels] ?? code;
+}
 const discountLabels = DISCOUNT_TYPE_LABELS;
 const months = computed(() => props.billingInfo?.months ?? '');
 const billingIntervalText = computed(() => {
   const info = props.billingInfo;
   if (!info?.feeStartMonth || !info?.feeEndMonth) return '';
   const mo = info.months != null && info.months !== '' ? `${info.months}个月` : '';
+  const priceLabel = String(info.unitPriceLabel || props.payer?.unitPriceLabel || '').trim();
   const priceFen = Number(info.unitPriceSnapshot);
-  const price =
-    Number.isFinite(priceFen) && priceFen > 0
+  const price = priceLabel
+    ? `单价 ${priceLabel}`
+    : Number.isFinite(priceFen) && priceFen > 0
       ? `单价 ${(priceFen / 100).toFixed(2)}元/㎡/月`
       : '';
   const extras = [mo, price].filter(Boolean).join('，');

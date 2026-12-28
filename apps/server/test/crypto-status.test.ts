@@ -53,24 +53,21 @@ describe('加密服务：AES-256-GCM 加解密与 HMAC 盲索引', () => {
   });
 });
 
-describe('房屋状态流转矩阵（spec 5.2.1 规则 5）', () => {
-  it('未交房仅可流转到已交房（且仅由交房缴费事务触发）', () => {
-    expect(HouseStatusTransitionMatrix[HouseStatus.UNDELIVERED]).toEqual([HouseStatus.DELIVERED]);
+describe('房屋状态流转矩阵（业务三态）', () => {
+  it('未交房仅可流转到未装修', () => {
+    expect(HouseStatusTransitionMatrix[HouseStatus.UNDELIVERED]).toEqual([HouseStatus.UNDECORATED]);
   });
 
-  it('非法流转：未交房 → 装修中 被拒绝', () => {
-    expect(HouseStatusTransitionMatrix[HouseStatus.UNDELIVERED]).not.toContain(HouseStatus.DECORATING);
+  it('非法流转：未交房 → 已装修 被拒绝', () => {
+    expect(HouseStatusTransitionMatrix[HouseStatus.UNDELIVERED]).not.toContain(HouseStatus.DECORATED);
   });
 
-  it('空置与已入住可互换', () => {
-    expect(HouseStatusTransitionMatrix[HouseStatus.OCCUPIED]).toContain(HouseStatus.VACANT);
-    expect(HouseStatusTransitionMatrix[HouseStatus.VACANT]).toContain(HouseStatus.OCCUPIED);
+  it('未装修可流转到已装修，已装修不可回退', () => {
+    expect(HouseStatusTransitionMatrix[HouseStatus.UNDECORATED]).toEqual([HouseStatus.DECORATED]);
+    expect(HouseStatusTransitionMatrix[HouseStatus.DECORATED]).toEqual([]);
   });
 
-  it('已交房可进入装修/入住/空置', () => {
-    const allowed = HouseStatusTransitionMatrix[HouseStatus.DELIVERED];
-    expect(allowed).toContain(HouseStatus.DECORATING);
-    expect(allowed).toContain(HouseStatus.OCCUPIED);
-    expect(allowed).toContain(HouseStatus.VACANT);
+  it('旧已交房状态按未装修口径可进入已装修', () => {
+    expect(HouseStatusTransitionMatrix[HouseStatus.DELIVERED]).toContain(HouseStatus.DECORATED);
   });
 });

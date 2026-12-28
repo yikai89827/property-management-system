@@ -100,7 +100,7 @@ export class BackupController {
     return this.backupService.runManual();
   }
 
-  /** 下载备份库或压缩包（不含单独下发 .env） */
+  /** 下载备份库、压缩包或 Excel 数据包（不含单独下发 .env） */
   @Audit('BACKUP_DOWNLOAD')
   @Get('records/:id/download')
   async download(
@@ -108,7 +108,7 @@ export class BackupController {
     @Query('artifact') artifact: string | undefined,
   ): Promise<StreamableFile> {
     const record = await this.backupService.getRecord(Number(id));
-    const kind = artifact === 'archive' ? 'archive' : 'db';
+    const kind = artifact === 'archive' ? 'archive' : artifact === 'excel' ? 'excel' : 'db';
     const filePath = this.backupService.resolveDownloadPath(record, kind);
     const filename = path.basename(filePath);
     return new StreamableFile(createReadStream(filePath), {

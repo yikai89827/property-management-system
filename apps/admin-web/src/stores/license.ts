@@ -11,7 +11,9 @@ export const useLicenseStore = defineStore('license', {
   actions: {
     async load() {
       try {
-        const status = await http.get<never, { trial?: boolean; restricted?: boolean }>('/license/status');
+        const status = await http.get<never, { trial?: boolean; restricted?: boolean }>('/license/status', {
+          timeout: 4000,
+        });
         this.trial = !!status.trial;
         this.restricted = !!status.restricted;
       } catch {

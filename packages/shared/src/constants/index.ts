@@ -96,6 +96,8 @@ export const PermissionCodes = {
   CUSTOMER_DECORATE: 'customer:decorate',
   /** Excel 批量导入装修报备 */
   CUSTOMER_DECORATE_IMPORT: 'customer:decorate:import',
+  PARKING_VIEW: 'parking:view',
+  PARKING_MANAGE: 'parking:manage',
   CHARGE_DELIVERY_EXECUTE: 'charge:delivery:execute',
   CHARGE_PROPERTY_EXECUTE: 'charge:property:execute',
   CHARGE_OTHER_EXECUTE: 'charge:other:execute',
@@ -144,6 +146,8 @@ export const PERMISSION_GROUPS: { group: string; permissions: { code: Permission
       { code: PermissionCodes.CUSTOMER_PROFILE_UNLOCK, name: '客户档案解锁修改', type: 'operation' },
       { code: PermissionCodes.CUSTOMER_DECORATE, name: '装修报备', type: 'operation' },
       { code: PermissionCodes.CUSTOMER_DECORATE_IMPORT, name: '装修报备导入', type: 'operation' },
+      { code: PermissionCodes.PARKING_VIEW, name: '车库查询', type: 'query_scope' },
+      { code: PermissionCodes.PARKING_MANAGE, name: '车库管理', type: 'operation' },
     ],
   },
   {

@@ -18,8 +18,55 @@
         <el-form-item label="费用类别">
           <el-tag effect="plain">{{ categoryName }}</el-tag>
         </el-form-item>
-        <el-form-item label="房号" required>
+        <el-form-item label="付款对象" required>
+          <el-radio-group v-model="payerKind">
+            <el-radio-button value="HOUSING">住房客户</el-radio-button>
+            <el-radio-button value="PARKING">车库/车位</el-radio-button>
+            <el-radio-button value="EXTERNAL">外部单位或个人</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="payerKind === 'HOUSING'" label="房号" required>
           <el-input v-model="roomNo" style="width: 220px" placeholder="如 1-101 / 15栋203204205" clearable />
+        </el-form-item>
+        <el-form-item v-if="payerKind === 'PARKING'" label="车库/车位" required>
+          <el-select v-model="parkingSpaceId" filterable clearable placeholder="选择编号" style="width: 280px" @change="onParkingPicked">
+            <el-option
+              v-for="s in parkingOptions"
+              :key="s.id"
+              :label="`${s.code}${s.userName ? ' · ' + s.userName : ''}`"
+              :value="s.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="payerKind !== 'HOUSING'" label="客户名称" required>
+          <el-input v-model="payerName" style="width: 220px" placeholder="简档名称必填" />
+        </el-form-item>
+        <el-form-item v-if="payerKind !== 'HOUSING'" label="联系电话">
+          <el-input v-model="payerPhone" style="width: 220px" placeholder="可选" />
+        </el-form-item>
+        <el-form-item v-if="payerKind !== 'HOUSING'" label="关联业主/租户">
+          <el-select
+            v-model="linkedCustomerId"
+            filterable
+            remote
+            clearable
+            :remote-method="searchCustomers"
+            placeholder="可选，输入姓名或房号检索"
+            style="width: 280px"
+          >
+            <el-option
+              v-for="c in customerOptions"
+              :key="c.id"
+              :label="`${c.roomNo} ${c.name}`"
+              :value="c.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="payerKind === 'EXTERNAL'" label="场地/编号">
+          <el-input v-model="subjectNo" style="width: 220px" placeholder="如 活动场地 / 广告位" />
+        </el-form-item>
+        <el-form-item label="收费标准">
+          <el-input v-model="calcNote" type="textarea" :rows="2" placeholder="可选，如：场地租赁 1 天 / 电费按抄表" />
         </el-form-item>
         <el-form-item label="费用金额（元）" required>
           <el-input-number v-model="amountYuan" :min="1" :precision="0" :step="1" />
@@ -54,8 +101,8 @@
             clearable
           />
         </el-form-item>
-        <el-form-item label="房号">
-          <el-input v-model="queryRoomNo" clearable style="width: 120px" />
+        <el-form-item label="编号/房号">
+          <el-input v-model="queryRoomNo" clearable style="width: 140px" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" native-type="submit">查询</el-button>
@@ -67,7 +114,7 @@
         <el-table-column prop="orderNo" label="单据编号" min-width="160" sortable />
         <el-table-column prop="projectName" label="项目" min-width="120" sortable />
         <el-table-column prop="customerName" label="姓名" width="100" sortable />
-        <el-table-column prop="roomNo" label="房号" width="100" sortable />
+        <el-table-column prop="roomNo" label="编号/房号" width="120" sortable />
         <el-table-column prop="receivableAmount" label="应交（元）" width="110" align="right" sortable>
           <template #default="{ row }">{{ Math.round(row.receivableAmount / 100) }}</template>
         </el-table-column>
@@ -101,7 +148,13 @@
     </el-card>
 
     <el-dialog v-model="receiptVisible" :title="`${categoryName}缴费成功 - 收款单打印预览`" width="780">
-      <ReceiptPreview v-if="receipt" :order="receipt" :payer="receiptPayer" @close="receiptVisible = false" />
+      <ReceiptPreview
+        v-if="receipt"
+        :order="receipt"
+        :payer="receiptPayer"
+        :billing-info="receipt.billingInfo"
+        @close="receiptVisible = false"
+      />
     </el-dialog>
 
     <el-dialog v-model="importVisible" :title="`Excel 导入${categoryName}`" width="640" destroy-on-close>
@@ -110,7 +163,7 @@
         :closable="false"
         show-icon
         style="margin-bottom: 12px"
-        :title="`按模板填写房号、费用金额、优惠金额、收款方式；导入后将按「${categoryName}」逐笔生成收款单。`"
+        :title="`按模板填写付款对象、客户名称、编号/房号、费用金额；导入后将按「${categoryName}」逐笔生成收款单。住房仍可只填房号。`"
       />
       <el-upload
         drag
@@ -159,6 +212,7 @@ import { ElMessage, type UploadFile } from 'element-plus';
 import { UploadFilled } from '@element-plus/icons-vue';
 import * as XLSX from 'xlsx';
 import {
+  defaultPayerKindForCategory,
   FEE_CATEGORY_SEEDS,
   OTHER_FEE_MENU_ITEMS,
   RECEIPT_STATUS_LABELS,
@@ -176,6 +230,7 @@ const auth = useAuthStore();
 const { projectName, requireProjectId } = useCurrentProject({
   onChange: () => {
     void loadList();
+    void loadParkingOptions();
   },
 });
 
@@ -189,12 +244,33 @@ const categoryName = computed(
 
 const methods = ref<{ code: string; name: string }[]>([]);
 const form = reactive({
+  payerKind: defaultPayerKindForCategory(String(route.params.categoryCode ?? '')),
   roomNo: '',
+  parkingSpaceId: undefined as number | undefined,
+  payerName: '',
+  payerPhone: '',
+  linkedCustomerId: undefined as number | undefined,
+  subjectNo: '',
+  calcNote: '',
   amountYuan: 100,
   discountYuan: 0,
   paymentMethodCode: 'CASH',
 });
-const { roomNo, amountYuan, discountYuan, paymentMethodCode } = toRefs(form);
+const {
+  payerKind,
+  roomNo,
+  parkingSpaceId,
+  payerName,
+  payerPhone,
+  linkedCustomerId,
+  subjectNo,
+  calcNote,
+  amountYuan,
+  discountYuan,
+  paymentMethodCode,
+} = toRefs(form);
+const parkingOptions = ref<{ id: number; code: string; userName?: string; userPhone?: string; linkedCustomerId?: number | null }[]>([]);
+const customerOptions = ref<{ id: number; name: string; roomNo: string }[]>([]);
 const charging = ref(false);
 const receiptVisible = ref(false);
 const receipt = ref<Record<string, any> | null>(null);
@@ -231,19 +307,38 @@ function statusTagType(status: string) {
 async function submit() {
   const pid = requireProjectId();
   if (!pid) return;
-  if (!roomNo.value || amountYuan.value <= 0) {
-    ElMessage.warning('请填写房号与费用金额');
+  if (amountYuan.value <= 0) {
+    ElMessage.warning('请填写费用金额');
+    return;
+  }
+  if (payerKind.value === 'HOUSING' && !roomNo.value) {
+    ElMessage.warning('请填写房号');
+    return;
+  }
+  if (payerKind.value === 'PARKING' && !parkingSpaceId.value) {
+    ElMessage.warning('请选择车库/车位');
+    return;
+  }
+  if (payerKind.value !== 'HOUSING' && !payerName.value.trim()) {
+    ElMessage.warning('请填写客户名称');
     return;
   }
   charging.value = true;
   try {
     const data = await http.post<never, Record<string, any>>('/charges/other', {
       projectId: String(pid),
-      roomNo: roomNo.value,
+      roomNo: roomNo.value || undefined,
       feeCategoryCode: categoryCode.value,
       amount: yuanToFen(amountYuan.value),
       discountAmount: discountYuan.value > 0 ? yuanToFen(discountYuan.value) : undefined,
       paymentMethodCode: paymentMethodCode.value,
+      payerKind: payerKind.value,
+      payerName: payerName.value || undefined,
+      payerPhone: payerPhone.value || undefined,
+      linkedCustomerId: linkedCustomerId.value,
+      parkingSpaceId: parkingSpaceId.value,
+      subjectNo: subjectNo.value || undefined,
+      calcNote: calcNote.value || undefined,
     });
     const snap = (data as Record<string, any>).payerSnapshot ?? {};
     receipt.value = {
@@ -256,6 +351,8 @@ async function submit() {
       projectName: snap.projectName ?? projectName.value,
       customerName: snap.customerName,
       roomNo: snap.roomNo,
+      subjectLabel: snap.subjectLabel,
+      hideHouseStatus: snap.hideHouseStatus,
       houseStatus: snap.houseStatus,
       houseStatusLabel: snap.houseStatusLabel,
       payee: snap.payee ?? data.payeeName,
@@ -271,6 +368,12 @@ async function submit() {
         : `缴费成功，单据编号 ${data.orderNo}`,
     );
     roomNo.value = '';
+    parkingSpaceId.value = undefined;
+    payerName.value = '';
+    payerPhone.value = '';
+    linkedCustomerId.value = undefined;
+    subjectNo.value = '';
+    calcNote.value = '';
     amountYuan.value = 100;
     discountYuan.value = 0;
     await loadList();
@@ -321,8 +424,10 @@ function onPageSizeChange() {
 
 function downloadTemplate() {
   const sheet = XLSX.utils.aoa_to_sheet([
-    ['房号', '费用金额', '优惠金额', '收款方式'],
-    ['1-101', 100, 0, '现金'],
+    ['付款对象', '房号', '车库编号', '客户名称', '电话', '关联房号', '收费标准', '费用金额', '优惠金额', '收款方式'],
+    ['住房客户', '1-101', '', '', '', '', '', 100, 0, '现金'],
+    ['车库/车位', '', 'CK-01', '张三', '', '', '车库管理费', 50, 0, '现金'],
+    ['外部单位或个人', '', '', '某某公司', '', '', '场地租赁1天', 200, 0, '转账'],
   ]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheet, categoryName.value);
@@ -381,11 +486,44 @@ async function submitImport() {
   }
 }
 
+function onParkingPicked(id?: number) {
+  const hit = parkingOptions.value.find((s) => s.id === id);
+  if (!hit) return;
+  if (!payerName.value) payerName.value = hit.userName ?? '';
+  if (!payerPhone.value) payerPhone.value = hit.userPhone ?? '';
+  if (!linkedCustomerId.value && hit.linkedCustomerId) linkedCustomerId.value = hit.linkedCustomerId;
+}
+
+async function loadParkingOptions() {
+  const pid = requireProjectId();
+  if (!pid) return;
+  try {
+    parkingOptions.value = await http.get('/parking/spaces/options', { params: { projectId: pid } });
+  } catch {
+    parkingOptions.value = [];
+  }
+}
+
+async function searchCustomers(keyword: string) {
+  const pid = requireProjectId();
+  if (!pid) return;
+  try {
+    const data = await http.get<never, { list: { id: number; name: string; roomNo: string }[] }>('/customers', {
+      params: { projectId: pid, keyword: keyword || undefined, page: 1, pageSize: 20 },
+    });
+    customerOptions.value = data.list ?? [];
+  } catch {
+    customerOptions.value = [];
+  }
+}
+
 watch(
   () => categoryCode.value,
   () => {
     page.value = 1;
+    payerKind.value = defaultPayerKindForCategory(categoryCode.value);
     void loadList();
+    void loadParkingOptions();
   },
 );
 
@@ -402,6 +540,8 @@ onMounted(async () => {
     await http.get<never, { code: string; name: string; enabled?: boolean }[]>('/payment-methods')
   ).filter((m) => m.enabled !== false);
   await loadList();
+  await loadParkingOptions();
+  await searchCustomers('');
 });
 </script>
 

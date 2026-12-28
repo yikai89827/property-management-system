@@ -36,6 +36,7 @@ const CATEGORY_CODE_TO_COLUMN: Record<string, LedgerFeeColumnKey> = {
   SECONDARY_PRESSURE: 'secondaryPressure',
   SANITATION: 'sanitation',
   OTHER: 'other',
+  MISC: 'other',
 };
 
 const CATEGORY_NAME_TO_COLUMN: Record<string, LedgerFeeColumnKey> = {
@@ -50,6 +51,8 @@ const CATEGORY_NAME_TO_COLUMN: Record<string, LedgerFeeColumnKey> = {
   环卫费: 'sanitation',
   环卫代收费: 'sanitation',
   其他: 'other',
+  杂项费用: 'other',
+  场地租赁: 'lease',
 };
 
 const FEE_ITEM_TO_COLUMN: Record<string, LedgerFeeColumnKey> = {

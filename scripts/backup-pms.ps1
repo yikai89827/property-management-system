@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  备份物业管理系统：SQLite 业务库 + .env（加密密钥等）。
+  备份物业管理系统：SQLite 业务库 + .env（加密密钥等）+ 各模块 Excel。
 
 .USAGE
   powershell -ExecutionPolicy Bypass -File .\scripts\backup-pms.ps1
@@ -10,7 +10,7 @@
 
 .NOTES
   默认输出到仓库根目录 backup/pms-yyyyMMdd-HHmmss/
-  内含 pms.db、.env（可选）、manifest.json
+  内含 pms.db、.env（可选）、excel/ 各模块表格、manifest.json
 #>
 param(
   [string]$OutDir = '',
@@ -57,12 +57,28 @@ if (-not $SkipEnv -and (Test-Path $EnvPath)) {
   Write-Host "==> 未找到 .env，跳过: $EnvPath" -ForegroundColor Yellow
 }
 
+$excelHelper = Join-Path $Root 'apps\server\scripts\backup-excel.cjs'
+$excelDir = Join-Path $destDir 'excel'
+Write-Host '==> 导出各模块 Excel' -ForegroundColor Green
+Push-Location (Join-Path $Root 'apps\server')
+try {
+  $envArg = if (Test-Path (Join-Path $destDir '.env')) { Join-Path $destDir '.env' } else { $EnvPath }
+  & node $excelHelper $destDb $excelDir $envArg
+  if ($LASTEXITCODE -ne 0) { throw 'backup-excel 失败' }
+} finally {
+  Pop-Location
+}
+$excelZip = Join-Path $destDir 'excel.zip'
+if (Test-Path $excelZip) { Remove-Item -Force $excelZip }
+Compress-Archive -Path (Join-Path $excelDir '*') -DestinationPath $excelZip -Force
+
 $manifest = @{
   createdAt     = (Get-Date).ToString('o')
   host          = $env:COMPUTERNAME
   sourceDb      = $DbPath
   sourceEnv     = $EnvPath
   includeEnv    = $copiedEnv
+  includeExcel  = $true
   dbBytes       = (Get-Item $destDb).Length
   keepPolicy    = $Keep
 } | ConvertTo-Json

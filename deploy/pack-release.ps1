@@ -54,6 +54,9 @@ New-Item -ItemType Directory -Path (Join-Path $stage 'app\www\h5') -Force | Out-
 
 Write-Step '复制构建产物'
 Copy-Item (Join-Path $Root 'apps\server\dist\*') (Join-Path $stage 'app\server\dist') -Recurse -Force
+New-Item -ItemType Directory -Path (Join-Path $stage 'app\server\scripts') -Force | Out-Null
+Copy-Item (Join-Path $Root 'apps\server\scripts\sqlite-backup.cjs') (Join-Path $stage 'app\server\scripts\sqlite-backup.cjs') -Force
+Copy-Item (Join-Path $Root 'apps\server\scripts\backup-excel.cjs') (Join-Path $stage 'app\server\scripts\backup-excel.cjs') -Force
 Copy-Item (Join-Path $Root 'packages\shared\package.json') (Join-Path $stage 'app\server\vendor\shared\package.json') -Force
 Copy-Item (Join-Path $Root 'packages\shared\dist') (Join-Path $stage 'app\server\vendor\shared\dist') -Recurse -Force
 Copy-Item (Join-Path $Root 'apps\admin-web\dist\*') (Join-Path $stage 'app\www') -Recurse -Force

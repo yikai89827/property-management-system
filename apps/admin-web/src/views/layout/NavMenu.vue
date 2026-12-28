@@ -86,6 +86,7 @@ import {
   Tickets,
   Tools,
   User,
+  Van,
   Wallet,
 } from '@element-plus/icons-vue';
 import { useThemeStore } from '@/stores/theme';
@@ -126,6 +127,7 @@ const iconMap: Record<MenuIconName, unknown> = {
   Folder,
   Collection,
   Tools,
+  Van,
 };
 
 function onSelect(index: string) {

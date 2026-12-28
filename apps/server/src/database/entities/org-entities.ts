@@ -1,5 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
-import { CommonStatus, HouseStatus, ResidentType } from '@pms/shared';
+import { CommonStatus, HouseStatus, ParkingLayout, ResidentType } from '@pms/shared';
 
 @Entity('company')
 export class CompanyEntity {
@@ -73,6 +73,10 @@ export class ProjectEntity {
   /** 物业费单价节点 JSON：[{ effectiveFrom, residential, commercialL1, commercialL2 }]，金额为分 */
   @Column({ name: 'billing_price_rules', type: 'text', nullable: true })
   billingPriceRules?: string | null;
+
+  /** 车库形态：STREET_GARAGE 一楼车库 / UNDERGROUND 地下车位 */
+  @Column({ name: 'parking_layout', default: ParkingLayout.STREET_GARAGE })
+  parkingLayout!: string;
 
   @Column({ name: 'status', default: CommonStatus.ACTIVE })
   status!: string;

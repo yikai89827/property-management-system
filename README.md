@@ -64,13 +64,13 @@ cd apps/owner-h5 && npx vue-tsc --noEmit
 
 ## 数据库备份 / 还原
 
-备份内容：业务库 `apps/server/data/pms.db`（`VACUUM INTO` 一致性快照）+ `.env`（加密密钥，还原后才能解密敏感字段）。
+备份内容：业务库 `apps/server/data/pms.db`（`VACUUM INTO` 一致性快照）+ `.env`（加密密钥，还原后才能解密敏感字段）+ `excel/` 各模块表格（客户档案、收费流水、收款单、车库车位等）。Excel 便于查阅，系统还原仍以数据库快照为准。
 
 ### 管理端自动备份（推荐）
 
 服务端内置定时备份（默认每天 **03:00**，保留 **30 天**），**Windows / Linux 均可**：
 
-- 管理端 → **系统管理 → 备份管理**：可改时刻/保留天数、第二副本目录、立即备份、查看记录与下载
+- 管理端 → **系统管理 → 备份管理**：可改时刻/保留天数、第二副本目录、立即备份、查看记录与下载（库 / Excel / 压缩包）
 - 路径自动识别：相对业务库定位项目根下的 `backup/`（Windows 如 `D:\work\...\backup`，Linux 如 `/opt/pms/backup`）
 - 冗余措施：`integrity_check`、SHA256、目录+压缩包、可选第二副本（本机盘符 / UNC 共享 / Linux 路径）、启动错过补跑、失败站内信
 - 环境变量：`BACKUP_DIR`、`BACKUP_MIRROR_DIR`（可选覆盖；Windows 示例 `D:\pms-backups`、`\\nas\pms-backups`）

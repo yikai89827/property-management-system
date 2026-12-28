@@ -327,10 +327,13 @@ async function submit() {
       payeeName: data.payeeName ?? snap.payee,
     };
     receiptBilling.value = {
+      ...(data as Record<string, any>).billingInfo,
       feeStartMonth: snap.feeStartMonth ?? previewData.value?.feeStartMonth,
       feeEndMonth: snap.feeEndMonth ?? previewData.value?.feeEndMonth,
       months: snap.months ?? previewData.value?.arrearsMonths,
       unitPriceSnapshot: snap.unitPriceFen,
+      unitPriceLabel: snap.unitPriceLabel,
+      feeStandard: snap.feeStandard ?? (data as Record<string, any>).billingInfo?.feeStandard,
     };
     receiptPayer.value = {
       ...snap,

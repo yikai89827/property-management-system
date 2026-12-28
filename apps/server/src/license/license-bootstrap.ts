@@ -196,6 +196,33 @@ function storedLicenseUsableForSync(file: SignedLicenseFile, machineId: string):
   return acceptSignedFile(file, machineId);
 }
 
+/** 仅按本地授权文件刷新内存状态，不访问授权服务器 */
+export function applyLocalLicenseState(): void {
+  loadLocalEnv();
+  const machineId = getMachineId();
+  if (!shouldEnforceLicense()) {
+    setLicenseState({
+      enforced: false,
+      edition: 'official',
+      restricted: false,
+      machineId,
+      message: '未启用授权校验',
+    });
+    return;
+  }
+  const stored = loadLicenseFile();
+  if (!stored) {
+    applyTrial(machineId, '尚未保存 License，当前为试用版');
+    return;
+  }
+  const invalid = storedLicenseUsableForSync(stored, machineId);
+  if (invalid) {
+    applyTrial(machineId, invalid);
+    return;
+  }
+  applyLocalFile(stored, machineId, false);
+}
+
 export async function refreshLicenseState(force = false): Promise<void> {
   if (!shouldEnforceLicense()) return;
   const current = getLicenseState();

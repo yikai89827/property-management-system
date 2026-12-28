@@ -12,6 +12,7 @@ import {
   isDualRateBilling,
   resolveBillingAreaFen,
   resolveBillingUnitPriceFen,
+  appliedUnitPriceFromCalcBasis,
 } from '@pms/shared';
 import { ConfigService } from '@nestjs/config';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
@@ -222,13 +223,15 @@ export class FeeCalculationController {
         contractAreaFen: customer.houseArea,
         immovableAreaFen: customer.immovableArea ?? null,
         areaCutoffDate: project?.areaCutoffDate ?? null,
-        unitPriceSnapshot: unitPrice,
+        unitPriceSnapshot: appliedUnitPriceFromCalcBasis(propertyItem.calcBasis, unitPrice).unitPriceFen,
+        unitPriceLabel: appliedUnitPriceFromCalcBasis(propertyItem.calcBasis, unitPrice).unitPriceLabel,
         unitPriceBeforeCutoff: isDualRateBilling(areaBasis, customer.propertyType)
           ? resolveBillingUnitPriceFen(areaBasis, '0000-01-01', unitPrice, customer.propertyType)
           : null,
         months,
         receivableAmount: propertyItem.amount,
         calcBasis: propertyItem.calcBasis,
+        feeStandard: propertyItem.calcBasis,
         prepaidHint: remainingMonths === 0 ? '当前无欠费，可选择未来月段预缴' : undefined,
       },
     };

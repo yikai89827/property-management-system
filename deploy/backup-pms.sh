@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 生产机备份：SQLite + .env → backup/pms-时间戳/ 与 .tar.gz
+# 生产机备份：SQLite + .env + 各模块 Excel → backup/pms-时间戳/ 与 .tar.gz
 # 用法:
 #   bash deploy/backup-pms.sh
 #   bash deploy/backup-pms.sh /opt/pms /var/backups/pms 14
@@ -15,6 +15,7 @@ if [[ "${DB_PATH}" != /* ]]; then
 fi
 ENV_PATH="${ROOT}/apps/server/.env"
 HELPER="${ROOT}/apps/server/scripts/sqlite-backup.cjs"
+EXCEL_HELPER="${ROOT}/apps/server/scripts/backup-excel.cjs"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 DEST_DIR="${OUT_DIR}/pms-${STAMP}"
 
@@ -36,12 +37,21 @@ else
   echo "==> 未找到 .env，跳过"
 fi
 
+echo "==> 导出各模块 Excel"
+ENV_FOR_EXCEL="${DEST_DIR}/.env"
+if [[ ! -f "${ENV_FOR_EXCEL}" ]]; then
+  ENV_FOR_EXCEL="${ENV_PATH}"
+fi
+(cd "${ROOT}/apps/server" && node "${EXCEL_HELPER}" "${DEST_DIR}/pms.db" "${DEST_DIR}/excel" "${ENV_FOR_EXCEL}")
+tar -C "${DEST_DIR}/excel" -czf "${DEST_DIR}/excel.tar.gz" .
+
 cat > "${DEST_DIR}/manifest.json" <<EOF
 {
   "createdAt": "$(date -Iseconds)",
   "host": "$(hostname)",
   "sourceDb": "${DB_PATH}",
   "includeEnv": $([ -f "${DEST_DIR}/.env" ] && echo true || echo false),
+  "includeExcel": true,
   "dbBytes": $(stat -c%s "${DEST_DIR}/pms.db" 2>/dev/null || stat -f%z "${DEST_DIR}/pms.db")
 }
 EOF

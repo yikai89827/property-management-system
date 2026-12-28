@@ -17,6 +17,7 @@ import { CustomerModule } from './modules/customer/customer.module';
 import { FeeParameterModule } from './modules/fee-parameter/fee-parameter.module';
 import { FeeCalculationModule } from './modules/fee-calculation/fee-calculation.module';
 import { ChargingModule } from './modules/charging/charging.module';
+import { ParkingModule } from './modules/parking/parking.module';
 import { PaymentModule } from './modules/payment/payment.module';
 import { OwnerModule } from './modules/owner/owner.module';
 import { StatisticsModule } from './modules/statistics/statistics.module';
@@ -41,6 +42,7 @@ import { ValueAddedServiceModule } from './modules/phase2/value-added-service.mo
     FeeParameterModule,
     FeeCalculationModule,
     ChargingModule,
+    ParkingModule,
     PaymentModule,
     OwnerModule,
     StatisticsModule,

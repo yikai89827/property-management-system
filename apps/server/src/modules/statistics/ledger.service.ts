@@ -176,7 +176,7 @@ export class LedgerService {
     for (const receipt of receipts) {
       const snapshot = this.parseJson(receipt.snapshotJson);
       const payer = this.parseJson(receipt.payerSnapshot);
-      const customer = customerMap.get(receipt.customerId);
+      const customer = receipt.customerId ? customerMap.get(receipt.customerId) : undefined;
       const roomNo = String(snapshot.roomNo ?? payer.roomNo ?? customer?.roomNo ?? '');
       const customerName = String(snapshot.customerName ?? payer.customerName ?? customer?.name ?? '');
       const building = this.extractBuilding(roomNo);

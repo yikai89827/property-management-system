@@ -143,13 +143,21 @@ export class BackupService {
     return row;
   }
 
-  /** 供下载：仅允许 db / archive，不含裸 .env */
-  resolveDownloadPath(record: BackupRecordEntity, artifact: 'db' | 'archive'): string {
+  /** 供下载：仅允许 db / archive / excel，不含裸 .env */
+  resolveDownloadPath(record: BackupRecordEntity, artifact: 'db' | 'archive' | 'excel'): string {
     if (artifact === 'archive') {
       if (!record.archivePath || !existsSync(record.archivePath)) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '压缩包不存在');
       }
       return record.archivePath;
+    }
+    if (artifact === 'excel') {
+      const dir = record.dirPath || '';
+      const zip = dir ? path.join(dir, 'excel.zip') : '';
+      const tar = dir ? path.join(dir, 'excel.tar.gz') : '';
+      if (zip && existsSync(zip)) return zip;
+      if (tar && existsSync(tar)) return tar;
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '该备份不含 Excel 数据');
     }
     const dbPath = record.dirPath ? path.join(record.dirPath, 'pms.db') : '';
     if (!dbPath || !existsSync(dbPath)) {
@@ -242,12 +250,27 @@ export class BackupService {
         }
       }
 
+      const excelDir = path.join(destDir, 'excel');
+      const envForExcel = existsSync(path.join(destDir, '.env'))
+        ? path.join(destDir, '.env')
+        : this.resolveEnvPath();
+      await this.exportExcelSnapshot(destDb, excelDir, envForExcel);
+      const excelArchive = path.join(destDir, process.platform === 'win32' ? 'excel.zip' : 'excel.tar.gz');
+      await this.compressExcelDir(excelDir, excelArchive);
+      const excelManifestPath = path.join(excelDir, 'excel-manifest.json');
+      const excelManifest = existsSync(excelManifestPath)
+        ? (JSON.parse(await this.readUtf8(excelManifestPath)) as { files?: unknown[]; totalRows?: number })
+        : {};
+
       const manifest = {
         createdAt: new Date().toISOString(),
         host: os.hostname(),
         trigger,
         sourceDb: srcDb,
         includeEnv,
+        includeExcel: true,
+        excelFiles: Array.isArray(excelManifest.files) ? excelManifest.files.length : 0,
+        excelRows: excelManifest.totalRows ?? 0,
         dbBytes,
         checksumSha256: checksum,
         integrityOk,
@@ -401,6 +424,52 @@ export class BackupService {
       const stream = createReadStream(filePath);
       stream.on('data', (chunk) => hash.update(chunk));
       stream.on('end', () => resolve(hash.digest('hex')));
+      stream.on('error', reject);
+    });
+  }
+
+  private resolveExcelHelper(): string {
+    const candidates = [
+      path.resolve(process.cwd(), 'scripts', 'backup-excel.cjs'),
+      path.resolve(__dirname, '..', '..', '..', 'scripts', 'backup-excel.cjs'),
+    ];
+    const hit = candidates.find((p) => existsSync(p));
+    if (!hit) throw new Error('找不到 Excel 备份脚本 backup-excel.cjs');
+    return hit;
+  }
+
+  private async exportExcelSnapshot(dbPath: string, excelDir: string, envPath: string) {
+    mkdirSync(excelDir, { recursive: true });
+    const helper = this.resolveExcelHelper();
+    await execFileAsync(process.execPath, [helper, dbPath, excelDir, envPath], {
+      cwd: path.resolve(helper, '..', '..'),
+      windowsHide: true,
+      maxBuffer: 20 * 1024 * 1024,
+      env: process.env,
+    });
+    const manifest = path.join(excelDir, 'excel-manifest.json');
+    if (!existsSync(manifest)) throw new Error('Excel 备份未生成清单');
+  }
+
+  private async compressExcelDir(excelDir: string, archivePath: string) {
+    if (existsSync(archivePath)) rmSync(archivePath, { force: true });
+    if (process.platform === 'win32') {
+      const ps = `Compress-Archive -Path '${excelDir.replace(/'/g, "''")}\\*' -DestinationPath '${archivePath.replace(/'/g, "''")}' -Force`;
+      await execFileAsync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], {
+        windowsHide: true,
+        maxBuffer: 10 * 1024 * 1024,
+      });
+      return;
+    }
+    await execFileAsync('tar', ['-czf', archivePath, '-C', excelDir, '.'], { maxBuffer: 10 * 1024 * 1024 });
+  }
+
+  private readUtf8(filePath: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      const stream = createReadStream(filePath);
+      stream.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+      stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
       stream.on('error', reject);
     });
   }

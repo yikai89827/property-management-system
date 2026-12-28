@@ -260,6 +260,7 @@ export enum FeeItemCode {
   DECORATION_MGMT = 'DECORATION_MGMT',
   GARBAGE_TRANSPORT = 'GARBAGE_TRANSPORT',
   PROPERTY_FEE = 'PROPERTY_FEE',
+  OTHER_FEE = 'OTHER_FEE',
 }
 
 export const FEE_ITEM_LABELS: Record<FeeItemCode, string> = {
@@ -267,7 +268,119 @@ export const FEE_ITEM_LABELS: Record<FeeItemCode, string> = {
   [FeeItemCode.DECORATION_MGMT]: '装修管理费',
   [FeeItemCode.GARBAGE_TRANSPORT]: '垃圾清运费',
   [FeeItemCode.PROPERTY_FEE]: '物业费',
+  [FeeItemCode.OTHER_FEE]: '其他费用',
 };
+
+/** 小区车库形态：一楼车库 / 负一地下车位 */
+export enum ParkingLayout {
+  STREET_GARAGE = 'STREET_GARAGE',
+  UNDERGROUND = 'UNDERGROUND',
+}
+
+export const PARKING_LAYOUT_LABELS: Record<ParkingLayout, string> = {
+  [ParkingLayout.STREET_GARAGE]: '一楼车库型',
+  [ParkingLayout.UNDERGROUND]: '地下车位型',
+};
+
+export function parseParkingLayout(raw?: string | null): ParkingLayout {
+  if (raw === ParkingLayout.UNDERGROUND) return ParkingLayout.UNDERGROUND;
+  return ParkingLayout.STREET_GARAGE;
+}
+
+/** 车库 / 车位 */
+export enum ParkingKind {
+  GARAGE = 'GARAGE',
+  SPACE = 'SPACE',
+}
+
+export const PARKING_KIND_LABELS: Record<ParkingKind, string> = {
+  [ParkingKind.GARAGE]: '车库',
+  [ParkingKind.SPACE]: '车位',
+};
+
+export function defaultParkingKind(layout: ParkingLayout | string | undefined | null): ParkingKind {
+  return parseParkingLayout(layout) === ParkingLayout.UNDERGROUND ? ParkingKind.SPACE : ParkingKind.GARAGE;
+}
+
+/** 车位使用状态 */
+export enum ParkingStatus {
+  VACANT = 'VACANT',
+  SOLD = 'SOLD',
+  RENTED = 'RENTED',
+}
+
+export const PARKING_STATUS_LABELS: Record<ParkingStatus, string> = {
+  [ParkingStatus.VACANT]: '空置',
+  [ParkingStatus.SOLD]: '已售',
+  [ParkingStatus.RENTED]: '已租',
+};
+
+export function parseParkingStatus(raw?: string | null): ParkingStatus {
+  const v = String(raw ?? '').trim();
+  if (v === ParkingStatus.SOLD || v === '已售') return ParkingStatus.SOLD;
+  if (v === ParkingStatus.RENTED || v === '已租') return ParkingStatus.RENTED;
+  return ParkingStatus.VACANT;
+}
+
+export function parseParkingKind(raw?: string | null, fallback: ParkingKind = ParkingKind.GARAGE): ParkingKind {
+  const v = String(raw ?? '').trim();
+  if (v === ParkingKind.SPACE || v === '车位' || v === '地下车位') return ParkingKind.SPACE;
+  if (v === ParkingKind.GARAGE || v === '车库') return ParkingKind.GARAGE;
+  return fallback;
+}
+
+/** 充电桩状态 */
+export enum ChargingPileStatus {
+  ACTIVE = 'ACTIVE',
+  DISABLED = 'DISABLED',
+  FAULT = 'FAULT',
+}
+
+export const CHARGING_PILE_STATUS_LABELS: Record<ChargingPileStatus, string> = {
+  [ChargingPileStatus.ACTIVE]: '启用',
+  [ChargingPileStatus.DISABLED]: '停用',
+  [ChargingPileStatus.FAULT]: '故障',
+};
+
+/** 充电桩计费方式 */
+export enum ChargingPileBilling {
+  METER = 'METER',
+  MONTHLY = 'MONTHLY',
+}
+
+export const CHARGING_PILE_BILLING_LABELS: Record<ChargingPileBilling, string> = {
+  [ChargingPileBilling.METER]: '抄表计费',
+  [ChargingPileBilling.MONTHLY]: '包月',
+};
+
+/** 其他缴费付款对象 */
+export enum PayerKind {
+  HOUSING = 'HOUSING',
+  PARKING = 'PARKING',
+  EXTERNAL = 'EXTERNAL',
+}
+
+export const PAYER_KIND_LABELS: Record<PayerKind, string> = {
+  [PayerKind.HOUSING]: '住房客户',
+  [PayerKind.PARKING]: '车库/车位',
+  [PayerKind.EXTERNAL]: '外部单位或个人',
+};
+
+export function parsePayerKind(raw?: string | null): PayerKind {
+  const v = String(raw ?? '').trim().toUpperCase();
+  if (v === PayerKind.PARKING || v === '车库' || v === '车位' || v === '车库车位') return PayerKind.PARKING;
+  if (v === PayerKind.EXTERNAL || v === '外部' || v === '外部单位' || v === '外部单位或个人') {
+    return PayerKind.EXTERNAL;
+  }
+  return PayerKind.HOUSING;
+}
+
+export function defaultPayerKindForCategory(categoryCode?: string | null): PayerKind {
+  const code = String(categoryCode ?? '').toUpperCase();
+  if (code === 'GARAGE_MGMT' || code === 'ELECTRICITY') return PayerKind.PARKING;
+  if (code === 'LEASE') return PayerKind.EXTERNAL;
+  return PayerKind.HOUSING;
+}
 
 /**
  * 物业费计费周期（欠费/计费截止月口径）：

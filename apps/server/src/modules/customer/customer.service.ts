@@ -426,7 +426,9 @@ export class CustomerService {
     const projectName = String(get('项目名称', 'projectName') ?? '').trim();
     const roomNo = this.sanitizeRoomNo(String(get('房号', 'roomNo') ?? ''));
     const name = String(get('姓名', 'name') ?? '').trim();
-    const phone = String(get('手机号', '电话', 'phone') ?? '').trim();
+    const phone = String(get('手机号', '电话', 'phone') ?? '')
+      .trim()
+      .replace(/[\s-]/g, '');
     const idCardRaw = String(get('身份证号', '身份证', 'idCard') ?? '')
       .trim()
       .toUpperCase();
@@ -436,8 +438,9 @@ export class CustomerService {
     const immovableArea =
       immovableRaw !== undefined && String(immovableRaw).trim() !== ''
         ? Number(immovableRaw)
-        : undefined;
-    const feeStartDate = this.normalizeImportDate(get('物业费起始日期', '物业费起始时间', 'feeStartDate'));
+        : houseArea;
+    const feeStartRaw = get('物业费起始日期', '物业费起始时间', 'feeStartDate');
+    const feeStartDate = feeStartRaw === undefined ? undefined : this.normalizeImportDate(feeStartRaw);
     const paidMonths = Number(get('已缴月数', '期初已缴月数', 'paidMonths') ?? 0);
     const contractDate = this.normalizeImportDate(get('合同日期', '合同签约时间', 'contractDate'), true);
     const decorateDate = this.normalizeImportDate(get('装修日期', '装修时间', 'decorateDate'), true);
@@ -459,14 +462,23 @@ export class CustomerService {
     const residentType = this.parseResidentType(String(get('住户类型', '身份', 'residentType') ?? '业主'));
     const propertyType = this.parsePropertyType(String(get('房屋性质', '物业类型', 'propertyType') ?? '住房'));
 
-    if (!roomNo || !name || !phone || !houseArea || !immovableArea || !feeStartDate) {
-      throw new Error('必填项不完整（房号/姓名/手机号/合同面积/不动产权证面积/物业费起始日期；身份证可选）');
+    const missing: string[] = [];
+    if (!roomNo) missing.push('房号');
+    if (!name) missing.push('姓名');
+    if (!phone) missing.push('手机号');
+    if (!houseArea) missing.push('合同面积');
+    if (!feeStartDate) missing.push('物业费起始日期');
+    if (missing.length) {
+      throw new Error(`必填项不完整：${missing.join('、')}（身份证、不动产权证面积可选；权证面积空则按合同面积）`);
     }
     if (paidMonths < 0 || !Number.isFinite(paidMonths)) {
       throw new Error('已缴月数须为 ≥0 的整数');
     }
+    if (!Number.isFinite(houseArea) || houseArea <= 0) {
+      throw new Error('合同面积须大于 0');
+    }
     if (!Number.isFinite(immovableArea) || immovableArea <= 0) {
-      throw new Error('不动产权证面积须大于 0');
+      throw new Error('不动产权证面积须大于 0（可留空，空则按合同面积）');
     }
 
     return {
@@ -478,7 +490,7 @@ export class CustomerService {
       idCard,
       houseArea,
       immovableArea,
-      feeStartDate,
+      feeStartDate: feeStartDate as string,
       paidMonths: Math.floor(paidMonths),
       contractDate,
       decorateDate,
@@ -628,6 +640,7 @@ export class CustomerService {
       projectId?: number;
       roomNo?: string;
       name?: string;
+      keyword?: string;
       phone?: string;
       idCard?: string;
       residentType?: string;
@@ -659,6 +672,17 @@ export class CustomerService {
       );
     }
     if (query.name) qb.andWhere('c.name LIKE :name', { name: `%${query.name}%` });
+    if (query.keyword?.trim()) {
+      const keyword = query.keyword.trim();
+      const candidates = roomNoLookupCandidates(keyword);
+      qb.andWhere(
+        '(c.name LIKE :kwLike OR c.roomNo LIKE :kwLike OR c.roomNo IN (:...kwRoomCandidates))',
+        {
+          kwLike: `%${keyword}%`,
+          kwRoomCandidates: candidates.length ? candidates : [keyword],
+        },
+      );
+    }
     if (query.phone) qb.andWhere('c.phoneBlindIndex = :phoneIdx', { phoneIdx: this.crypto.blindIndex(query.phone) });
     if (query.idCard) {
       qb.andWhere('c.idCardBlindIndex = :idCardIdx', {

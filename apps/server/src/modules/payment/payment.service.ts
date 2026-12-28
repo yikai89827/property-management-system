@@ -221,9 +221,11 @@ export class PaymentService {
         .execute();
 
       // 延迟副作用：交房状态、押金收取/抵扣（登记时非管理员/财务走待确认）
-      const customer = await manager.findOne(CustomerEntity, {
-        where: { id: order.customerId, companyId },
-      });
+      const customer = order.customerId
+        ? await manager.findOne(CustomerEntity, {
+            where: { id: order.customerId, companyId },
+          })
+        : null;
       if (customer) {
         const items = await manager.find(ReceiptOrderItemEntity, { where: { orderId: order.id } });
         const depositCollected =
@@ -245,15 +247,17 @@ export class PaymentService {
       }
 
       // 电子收据即收款单本体（同编号同金额），触发缴费结果通知
-      await this.notificationService.push(
-        manager,
-        companyId,
-        order.customerId,
-        NotificationType.PAYMENT_RESULT,
-        '缴费确认到账',
-        `您的缴费单 ${order.orderNo}（${formatYuanInt(order.receivedAmount)} 元）已确认到账，电子收据可查。`,
-        order.orderNo,
-      );
+      if (order.customerId) {
+        await this.notificationService.push(
+          manager,
+          companyId,
+          order.customerId,
+          NotificationType.PAYMENT_RESULT,
+          '缴费确认到账',
+          `您的缴费单 ${order.orderNo}（${formatYuanInt(order.receivedAmount)} 元）已确认到账，电子收据可查。`,
+          order.orderNo,
+        );
+      }
       return { orderNo: order.orderNo };
     });
   }
@@ -292,15 +296,17 @@ export class PaymentService {
         .where('receiptOrderId = :orderId AND status = :pending', { orderId: order.id, pending: LedgerStatus.PENDING })
         .execute();
 
-      await this.notificationService.push(
-        manager,
-        companyId,
-        order.customerId,
-        NotificationType.PAYMENT_RESULT,
-        '缴费登记被驳回',
-        `您的缴费登记 ${order.orderNo} 未通过确认：${why}，月段已释放，可重新发起缴费。`,
-        order.orderNo,
-      );
+      if (order.customerId) {
+        await this.notificationService.push(
+          manager,
+          companyId,
+          order.customerId,
+          NotificationType.PAYMENT_RESULT,
+          '缴费登记被驳回',
+          `您的缴费登记 ${order.orderNo} 未通过确认：${why}，月段已释放，可重新发起缴费。`,
+          order.orderNo,
+        );
+      }
 
       return {
         order,

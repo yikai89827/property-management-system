@@ -79,9 +79,9 @@ class OtherChargeDto {
   @MinLength(1)
   projectId!: string;
 
+  @IsOptional()
   @IsString()
-  @MinLength(1)
-  roomNo!: string;
+  roomNo?: string;
 
   @IsString()
   feeCategoryCode!: string;
@@ -95,6 +95,38 @@ class OtherChargeDto {
 
   @IsString()
   paymentMethodCode!: string;
+
+  @IsOptional()
+  @IsString()
+  payerKind?: string;
+
+  @IsOptional()
+  @IsString()
+  payerName?: string;
+
+  @IsOptional()
+  @IsString()
+  payerPhone?: string;
+
+  @IsOptional()
+  @IsNumber()
+  linkedCustomerId?: number;
+
+  @IsOptional()
+  @IsNumber()
+  parkingSpaceId?: number;
+
+  @IsOptional()
+  @IsString()
+  parkingCode?: string;
+
+  @IsOptional()
+  @IsString()
+  subjectNo?: string;
+
+  @IsOptional()
+  @IsString()
+  calcNote?: string;
 }
 
 class OtherChargeImportDto {
@@ -165,6 +197,14 @@ export class ChargingController {
       amount: dto.amount,
       discountAmount: dto.discountAmount,
       paymentMethodCode: dto.paymentMethodCode,
+      payerKind: dto.payerKind,
+      payerName: dto.payerName,
+      payerPhone: dto.payerPhone,
+      linkedCustomerId: dto.linkedCustomerId,
+      parkingSpaceId: dto.parkingSpaceId,
+      parkingCode: dto.parkingCode,
+      subjectNo: dto.subjectNo,
+      calcNote: dto.calcNote,
     });
   }
 

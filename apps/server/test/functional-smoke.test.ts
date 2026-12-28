@@ -1,0 +1,231 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+
+jest.setTimeout(30000);
+
+const PORT = 3010;
+const BASE = `http://127.0.0.1:${PORT}/api/v1`;
+
+type ApiBody<T> = { code: number; message: string; data: T };
+
+async function sleep(ms: number) {
+  await new Promise((r) => setTimeout(r, ms));
+}
+
+async function waitHealth(timeoutMs = 60000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${BASE}/health`);
+      if (res.ok) return;
+    } catch {
+      /* retry */
+    }
+    await sleep(500);
+  }
+  throw new Error('功能测试服务启动超时');
+}
+
+async function api<T>(
+  method: string,
+  url: string,
+  token?: string,
+  body?: unknown,
+): Promise<{ status: number; json: ApiBody<T> }> {
+  const res = await fetch(`${BASE}${url}`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = (await res.json()) as ApiBody<T>;
+  return { status: res.status, json };
+}
+
+function killTree(child: ChildProcess) {
+  if (!child.pid) return;
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+  } else {
+    child.kill('SIGTERM');
+  }
+}
+
+describe('功能测试 / 冒烟测试', () => {
+  const workDir = mkdtempSync(path.join(tmpdir(), 'pms-func-'));
+  const dbPath = path.join(workDir, 'pms.db');
+  const backupDir = path.join(workDir, 'backup');
+  let child: ChildProcess | undefined;
+  let token = '';
+  let projectId = 0;
+  let customerId = 0;
+
+  beforeAll(async () => {
+    const serverRoot = path.resolve(__dirname, '..');
+    child = spawn(
+      process.execPath,
+      ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register', 'src/main.ts'],
+      {
+        cwd: serverRoot,
+        env: {
+          ...process.env,
+          PORT: String(PORT),
+          HOST: '127.0.0.1',
+          DATABASE_PATH: dbPath,
+          BACKUP_DIR: backupDir,
+          LICENSE_ENFORCE: '0',
+          NODE_ENV: 'test',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    child.stdout?.on('data', () => undefined);
+    child.stderr?.on('data', () => undefined);
+    await waitHealth();
+  }, 90000);
+
+  afterAll(() => {
+    if (child) killTree(child);
+    try {
+      rmSync(workDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  });
+
+  it('健康检查可用', async () => {
+    const { status, json } = await api<{ status: string }>('GET', '/health');
+    expect(status).toBe(200);
+    expect(json.data.status).toBe('up');
+  });
+
+  it('管理员可登录', async () => {
+    const { json } = await api<{ accessToken: string }>('POST', '/auth/login', undefined, {
+      username: 'admin',
+      password: 'admin123',
+    });
+    expect(json.code).toBe(0);
+    expect(json.data.accessToken).toBeTruthy();
+    token = json.data.accessToken;
+  });
+
+  it('可创建项目和客户，并按房号检索', async () => {
+    const project = await api<{ id: number }>('POST', '/projects', token, {
+      name: '冒烟测试小区',
+      landArea: 1000,
+      address: '测试路 1 号',
+    });
+    expect(project.json.code).toBe(0);
+    projectId = project.json.data.id;
+
+    const customer = await api<{ id: number }>('POST', '/customers', token, {
+      projectId,
+      name: '冒烟业主',
+      phone: '13800138000',
+      roomNo: '1-101',
+      houseArea: 100,
+      immovableArea: 100,
+      feeStartDate: '2026-01-01',
+      houseStatus: 'UNDELIVERED',
+    });
+    expect(customer.json.code).toBe(0);
+    customerId = customer.json.data.id;
+
+    const byRoom = await api<{ list: { id: number; roomNo: string }[] }>(
+      'GET',
+      `/customers?projectId=${projectId}&keyword=1-101&page=1&pageSize=20`,
+      token,
+    );
+    expect(byRoom.json.data.list.some((c) => c.id === customerId && c.roomNo === '1-101')).toBe(true);
+
+    const byName = await api<{ list: { id: number }[] }>(
+      'GET',
+      `/customers?projectId=${projectId}&keyword=${encodeURIComponent('冒烟')}&page=1&pageSize=20`,
+      token,
+    );
+    expect(byName.json.data.list.some((c) => c.id === customerId)).toBe(true);
+  });
+
+  it('软删后可用同一编号重建车库和充电桩', async () => {
+    const created = await api<{ id: number; code: string }>('POST', '/parking/spaces', token, {
+      projectId,
+      code: 'A-01',
+      userName: '车主甲',
+    });
+    expect(created.json.code).toBe(0);
+    const spaceId = created.json.data.id;
+
+    const del = await api('DELETE', `/parking/spaces/${spaceId}`, token);
+    expect(del.json.code).toBe(0);
+
+    const recreated = await api<{ id: number; code: string }>('POST', '/parking/spaces', token, {
+      projectId,
+      code: 'A-01',
+      userName: '车主乙',
+    });
+    expect(recreated.json.code).toBe(0);
+    expect(recreated.json.data.code).toBe('A-01');
+
+    const pile = await api<{ id: number }>('POST', '/parking/piles', token, {
+      projectId,
+      code: 'P-01',
+      parkingSpaceId: recreated.json.data.id,
+    });
+    expect(pile.json.code).toBe(0);
+    await api('DELETE', `/parking/piles/${pile.json.data.id}`, token);
+    const pileAgain = await api<{ code: string }>('POST', '/parking/piles', token, {
+      projectId,
+      code: 'P-01',
+    });
+    expect(pileAgain.json.code).toBe(0);
+    expect(pileAgain.json.data.code).toBe('P-01');
+  });
+
+  it('其他缴费导入无法识别的收款方式会失败', async () => {
+    const imported = await api<{ successCount: number; failed: { reason: string }[] }>(
+      'POST',
+      '/charges/other/import',
+      token,
+      {
+        projectId,
+        feeCategoryCode: 'WATER',
+        rows: [
+          {
+            房号: '1-101',
+            费用金额: 10,
+            收款方式: '不存在的方式',
+          },
+        ],
+      },
+    );
+    expect(imported.json.code).toBe(0);
+    expect(imported.json.data.successCount).toBe(0);
+    expect(imported.json.data.failed[0]?.reason).toContain('收款方式无法识别');
+  });
+
+  it('费用类别不含杂项费用', async () => {
+    const cats = await api<{ code: string; name: string; enabled?: boolean }[]>('GET', '/fee-categories', token);
+    const list = Array.isArray(cats.json.data) ? cats.json.data : [];
+    expect(list.some((c) => (c.code === 'MISC' || c.name === '杂项费用') && c.enabled !== false)).toBe(false);
+    expect(list.some((c) => c.code === 'LEASE')).toBe(true);
+  });
+
+  it('手动备份会生成库文件和模块 Excel', async () => {
+    const backup = await api<{ id: number; status: string; dirPath?: string; errorMessage?: string }>(
+      'POST',
+      '/backup/run',
+      token,
+    );
+    expect(backup.json.data.status).toBe('success');
+    const dirPath = backup.json.data.dirPath || '';
+    expect(existsSync(path.join(dirPath, 'pms.db'))).toBe(true);
+    expect(existsSync(path.join(dirPath, 'excel', '02-客户档案.xlsx'))).toBe(true);
+    expect(existsSync(path.join(dirPath, 'excel', '09-收费流水.xlsx'))).toBe(true);
+    const excelArchive = readdirSync(dirPath).some((n) => n === 'excel.zip' || n === 'excel.tar.gz');
+    expect(excelArchive).toBe(true);
+  }, 60000);
+});

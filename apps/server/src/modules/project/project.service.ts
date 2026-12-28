@@ -9,6 +9,7 @@ import {
   FeeParameterCode,
   normalizeAreaRules,
   normalizePriceRules,
+  parseParkingLayout,
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { CustomerEntity, ProjectEntity } from '../../database/entities/org-entities';
@@ -42,6 +43,7 @@ export class ProjectService {
     billingRules?: {
       billingAreaRules?: unknown;
       billingPriceRules?: unknown;
+      parkingLayout?: string | null;
     },
   ) {
     if (!name || name.length > 50) {
@@ -75,6 +77,7 @@ export class ProjectService {
         ),
         billingAreaRules: this.serializeAreaRules(billingRules?.billingAreaRules),
         billingPriceRules: this.serializePriceRules(billingRules?.billingPriceRules),
+        parkingLayout: parseParkingLayout(billingRules?.parkingLayout),
         status: CommonStatus.ACTIVE,
       }),
     );
@@ -170,6 +173,7 @@ export class ProjectService {
       propertyFeeUnitPriceCommercialL2BeforeCutoff?: number | null;
       billingAreaRules?: unknown;
       billingPriceRules?: unknown;
+      parkingLayout?: string | null;
     },
   ) {
     const project = await this.projectRepo.findOne({ where: { id, companyId } });
@@ -223,6 +227,9 @@ export class ProjectService {
       project.propertyFeeUnitPriceCommercialBeforeCutoff = null;
       project.propertyFeeUnitPriceCommercialL2BeforeCutoff = null;
     }
+    if (patch.parkingLayout !== undefined) {
+      project.parkingLayout = parseParkingLayout(patch.parkingLayout);
+    }
     if (patch.status && Object.values(CommonStatus).includes(patch.status as CommonStatus)) {
       project.status = patch.status;
     }
@@ -250,6 +257,7 @@ export class ProjectService {
       name: p.name,
       address: p.address ?? '',
       landArea: p.landArea / 100,
+      parkingLayout: parseParkingLayout(p.parkingLayout),
     }));
   }
 
@@ -337,6 +345,7 @@ export class ProjectService {
       ),
       billingAreaRules: this.areaRulesView(p),
       billingPriceRules: this.priceRulesView(p),
+      parkingLayout: parseParkingLayout(p.parkingLayout),
       status: p.status,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,

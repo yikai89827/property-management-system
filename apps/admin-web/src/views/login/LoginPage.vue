@@ -90,14 +90,16 @@ onMounted(async () => {
     clearRememberedLogin();
   }
   await syncCaptchaRequired();
-  try {
-    const status = await http.get<never, { trial?: boolean; restricted?: boolean }>('/license/status');
-    trial.value = !!status.trial;
-    restricted.value = !!status.restricted;
-  } catch {
-    trial.value = false;
-    restricted.value = false;
-  }
+  void http
+    .get<never, { trial?: boolean; restricted?: boolean }>('/license/status', { timeout: 4000 })
+    .then((status) => {
+      trial.value = !!status.trial;
+      restricted.value = !!status.restricted;
+    })
+    .catch(() => {
+      trial.value = false;
+      restricted.value = false;
+    });
 });
 
 async function handleLogin() {

@@ -16,8 +16,9 @@ export class ReceiptOrderEntity {
   @Column({ name: 'project_id' })
   projectId!: number;
 
-  @Column({ name: 'customer_id' })
-  customerId!: number;
+  /** 住房客户；简档/外部付款方可为空 */
+  @Column({ name: 'customer_id', type: 'integer', nullable: true })
+  customerId?: number | null;
 
   @Column({ name: 'order_no' })
   orderNo!: string;
@@ -73,6 +74,12 @@ export class ReceiptOrderEntity {
 
   @Column({ name: 'fee_category_ref', nullable: true })
   feeCategoryRef?: number;
+
+  @Column({ name: 'payer_profile_id', type: 'integer', nullable: true })
+  payerProfileId?: number | null;
+
+  @Column({ name: 'parking_space_id', type: 'integer', nullable: true })
+  parkingSpaceId?: number | null;
 
   /** 收款人 */
   @Column({ name: 'payee_name' })

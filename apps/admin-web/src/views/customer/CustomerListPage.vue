@@ -102,7 +102,7 @@
     >
       <el-alert type="info" :closable="false" show-icon class="import-tip-alert">
         <template #title>
-          请先下载模板，按列填写后上传。合同面积与不动产权证面积两列均必填；另支持物业费起始日期、「已缴月数」、交房时间与装修押金余额作为期初台账；未填项目时使用当前顶部项目。
+          请先下载模板，按列填写后上传。必填：房号、姓名、手机号、合同面积、物业费起始日期。不动产权证面积可空，空则按合同面积。另支持「已缴月数」、交房时间与装修押金余额作为期初台账；未填项目时使用当前顶部项目。失败行会给出具体原因，可下载失败清单。
         </template>
       </el-alert>
 
@@ -165,6 +165,13 @@
           <el-table-column prop="roomNo" label="房号" width="100" />
           <el-table-column prop="reason" label="失败原因" min-width="220" show-overflow-tooltip />
         </el-table>
+        <el-button
+          v-if="importResult.failed?.length"
+          style="margin-top: 8px"
+          @click="downloadImportFailed"
+        >
+          下载失败清单
+        </el-button>
       </div>
 
       <template #footer>
@@ -579,8 +586,8 @@ function downloadTemplate() {
   sheet['!cols'] = TEMPLATE_HEADERS.map((h) => ({ wch: Math.max(12, h.length + 2) }));
   const guide = XLSX.utils.aoa_to_sheet([
     ['填写说明'],
-    ['1. 必填：房号、姓名、手机号、合同面积、不动产权证面积、物业费起始日期（身份证可选；合同面积也可用「房屋面积」列名）'],
-    ['2. 合同面积 + 不动产权证面积：两列都要填；项目可配置多个面积口径节点和物业费单价节点，二者生效日可以不同'],
+    ['1. 必填：房号、姓名、手机号、合同面积、物业费起始日期（身份证可选；合同面积也可用「房屋面积」列名）'],
+    ['2. 不动产权证面积可空，空则按合同面积；项目可配置多个面积口径节点和物业费单价节点，二者生效日可以不同'],
     ['3. 项目：可填「项目编号」或「项目名称」；都空则使用导入弹窗中的默认项目'],
     ['4. 房屋性质：住房 / 门面一楼（面积×2）/ 门面二楼（面积×0.7）；也可填「一楼」「二楼」'],
     ['5. 物业费起始日期：建议 YYYY-MM-DD（按日历日，不会因时区偏到前一天）；也可填 YYYY-MM'],
@@ -726,10 +733,24 @@ async function submitImport() {
       rows: importRows.value,
     });
     ElMessage.success(`导入完成：成功 ${importResult.value.successCount}，失败 ${importResult.value.failedCount}`);
+    if (importResult.value.failedCount > 0) {
+      ElMessage.warning('部分行导入失败，请查看失败原因或下载失败清单');
+    }
     await load();
   } finally {
     importing.value = false;
   }
+}
+
+function downloadImportFailed() {
+  const failed = importResult.value?.failed ?? [];
+  if (!failed.length) return;
+  const sheet = XLSX.utils.json_to_sheet(
+    failed.map((f) => ({ 行号: f.row, 房号: f.roomNo ?? '', 失败原因: f.reason })),
+  );
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, '导入失败');
+  XLSX.writeFile(book, '客户导入失败清单.xlsx');
 }
 
 function downloadDecorateTemplate() {

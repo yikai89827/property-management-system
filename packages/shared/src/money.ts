@@ -28,6 +28,29 @@ export function yuanIntToFen(yuan: number): number {
   return Math.round(Number(yuan) || 0) * 100;
 }
 
+/** 从物业费计算依据解析实际收费单价（含跨切换日 1.10~1.30） */
+export function appliedUnitPriceFromCalcBasis(calcBasis: string | undefined, fallbackFen: number) {
+  const basis = String(calcBasis ?? '');
+  const range = basis.match(/(\d+\.\d{2})~(\d+\.\d{2})元\/㎡\/月/);
+  if (range) {
+    return {
+      unitPriceFen: Math.round(Number(range[2]) * 100),
+      unitPriceLabel: `${range[1]}~${range[2]}元/㎡/月`,
+    };
+  }
+  const single = basis.match(/(\d+\.\d{2})元\/㎡\/月/);
+  if (single) {
+    return {
+      unitPriceFen: Math.round(Number(single[1]) * 100),
+      unitPriceLabel: `${single[1]}元/㎡/月`,
+    };
+  }
+  return {
+    unitPriceFen: fallbackFen,
+    unitPriceLabel: `${(Number(fallbackFen) / 100).toFixed(2)}元/㎡/月`,
+  };
+}
+
 /** 千分位缩放：1 元 = 1000 毫 */
 export const MILLI_SCALE = 1000;
 

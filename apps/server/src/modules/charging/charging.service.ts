@@ -25,10 +25,16 @@ import {
   formatYuanInt,
   resolveBillingAreaFen,
   yuanToFen,
+  appliedUnitPriceFromCalcBasis,
+  PayerKind,
+  parsePayerKind,
+  PARKING_KIND_LABELS,
+  ParkingKind,
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { TenantService } from '../../common/tenant/tenant.service';
 import { CustomerEntity, ProjectEntity } from '../../database/entities/org-entities';
+import { PayerProfileEntity, ParkingSpaceEntity } from '../../database/entities/parking-entities';
 import { UserEntity } from '../../database/entities/auth-entities';
 import {
   FeeCategoryEntity,
@@ -46,6 +52,10 @@ import {
 } from '../admin-inbox/admin-inbox.service';
 import { PermissionService } from '../permission/permission.service';
 import { SequenceService } from './sequence.service';
+
+function appliedUnitPriceFromCalc(item: FeeCalcResult | undefined, fallbackFen: number) {
+  return appliedUnitPriceFromCalcBasis(item?.calcBasis, fallbackFen);
+}
 
 export interface ChargeResult {
   orderNo: string;
@@ -72,6 +82,8 @@ export class ChargingService {
     @InjectRepository(ProjectEntity) private readonly projectRepo: Repository<ProjectEntity>,
     @InjectRepository(PaymentMethodEntity) private readonly methodRepo: Repository<PaymentMethodEntity>,
     @InjectRepository(FeeCategoryEntity) private readonly categoryRepo: Repository<FeeCategoryEntity>,
+    @InjectRepository(PayerProfileEntity) private readonly payerRepo: Repository<PayerProfileEntity>,
+    @InjectRepository(ParkingSpaceEntity) private readonly parkingRepo: Repository<ParkingSpaceEntity>,
     private readonly feeCalculationService: FeeCalculationService,
     private readonly sequenceService: SequenceService,
     private readonly tenantService: TenantService,
@@ -257,6 +269,10 @@ export class ChargingService {
         customer.feeStartDate,
       );
       const receivable = items.reduce((s, i) => s + i.amount, 0);
+      const appliedPrice = appliedUnitPriceFromCalc(
+        items.find((i) => i.feeItemCode === FeeItemCode.PROPERTY_FEE),
+        ctx.unitPrice,
+      );
       const depositCollected =
         items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION)?.amount ?? 0;
 
@@ -342,7 +358,9 @@ export class ChargingService {
             immovableAreaFen: customer.immovableArea ?? null,
             areaCutoffDate: project.areaCutoffDate ?? null,
             billingAreaFen,
-            unitPriceFen: ctx.unitPrice,
+            unitPriceFen: appliedPrice.unitPriceFen,
+            unitPriceLabel: appliedPrice.unitPriceLabel,
+            feeStandard: items.find((i) => i.feeItemCode === FeeItemCode.PROPERTY_FEE)?.calcBasis,
             discountType: input.discountType,
             discountAmount,
             ...vacantPeriod,
@@ -384,7 +402,7 @@ export class ChargingService {
             startMonth,
             endMonth: paidEndMonth,
             months: arrearsMonths,
-            unitPriceSnapshot: ctx.unitPrice,
+            unitPriceSnapshot: appliedPrice.unitPriceFen,
             areaSnapshot: billingAreaFen,
             status: directPost ? LedgerStatus.EFFECTIVE : LedgerStatus.PENDING,
           }),
@@ -445,6 +463,15 @@ export class ChargingService {
         payeeName,
         status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
         payerSnapshot: JSON.parse((receipt as ReceiptOrderEntity).payerSnapshot || '{}'),
+        billingInfo: {
+          feeStartMonth: startMonth,
+          feeEndMonth: paidEndMonth,
+          months: arrearsMonths,
+          houseAreaSnapshot: billingAreaFen,
+          unitPriceSnapshot: appliedPrice.unitPriceFen,
+          unitPriceLabel: appliedPrice.unitPriceLabel,
+          feeStandard: items.find((i) => i.feeItemCode === FeeItemCode.PROPERTY_FEE)?.calcBasis,
+        },
       };
     });
   }
@@ -527,6 +554,7 @@ export class ChargingService {
         customer.feeStartDate,
         ctx,
       );
+      const appliedPrice = appliedUnitPriceFromCalc(calcItem, ctx.unitPrice);
       const receivable = calcItem.amount;
       const discountAmount = input.discountAmount ?? 0;
       const depositDeduct = input.depositDeduct ?? 0;
@@ -594,7 +622,9 @@ export class ChargingService {
             immovableAreaFen: customer.immovableArea ?? null,
             areaCutoffDate: project.areaCutoffDate ?? null,
             billingAreaFen,
-            unitPriceFen: ctx.unitPrice,
+            unitPriceFen: appliedPrice.unitPriceFen,
+            unitPriceLabel: appliedPrice.unitPriceLabel,
+            feeStandard: calcItem.calcBasis,
             receivableAmount: receivable,
             discountType: input.discountType,
             discountAmount,
@@ -635,7 +665,7 @@ export class ChargingService {
           startMonth: input.startMonth,
           endMonth,
           months: input.months,
-          unitPriceSnapshot: ctx.unitPrice,
+          unitPriceSnapshot: appliedPrice.unitPriceFen,
           areaSnapshot: billingAreaFen,
           status: directPost ? LedgerStatus.EFFECTIVE : LedgerStatus.PENDING,
         }),
@@ -694,7 +724,9 @@ export class ChargingService {
           paidMonths,
           remainingMonths,
           houseAreaSnapshot: billingAreaFen,
-          unitPriceSnapshot: ctx.unitPrice,
+          unitPriceSnapshot: appliedPrice.unitPriceFen,
+          unitPriceLabel: appliedPrice.unitPriceLabel,
+          feeStandard: calcItem.calcBasis,
         },
       };
     });
@@ -703,28 +735,30 @@ export class ChargingService {
   /* ============ 6.4 其他缴费 ============ */
   async chargeOther(input: {
     projectId: number;
-    roomNo: string;
+    roomNo?: string;
     feeCategoryCode: string;
     amount: number;
     discountAmount?: number;
     paymentMethodCode: string;
+    payerKind?: string;
+    payerName?: string;
+    payerPhone?: string;
+    linkedCustomerId?: number;
+    parkingSpaceId?: number;
+    parkingCode?: string;
+    subjectNo?: string;
+    calcNote?: string;
   }): Promise<ChargeResult> {
     const companyId = this.tenantService.requireCompanyId();
     const userId = this.tenantService.requireUserId();
     const prefix = process.env.RECEIPT_NO_PREFIX ?? 'PM';
     const seqDate = new Date().toISOString().slice(0, 10);
     const directPost = await this.canDirectPost(companyId, userId);
-    const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
+    this.tenantService.assertProjectAccess(input.projectId);
 
     return this.dataSource.transaction(async (manager) => {
-      const customer = await manager.findOne(CustomerEntity, {
-        where: { id: resolved.id, companyId },
-      });
-      if (!customer || customer.deletedAt) throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
       const project = await manager.findOne(ProjectEntity, { where: { id: input.projectId, companyId } });
       if (!project) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目不存在');
-
-      // 费用类别必选（缺失拒绝）
       if (!input.feeCategoryCode) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请选择费用类别');
       }
@@ -734,7 +768,6 @@ export class ChargingService {
       if (!category) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '费用类别不存在或已停用');
       }
-      // 费用金额 > 0；优惠 ≤ 费用金额
       if (!Number.isInteger(input.amount) || input.amount <= 0) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '费用金额必须大于 0');
       }
@@ -746,6 +779,10 @@ export class ChargingService {
       if (received < 0) {
         throw new BusinessException(ErrorCodes.RECEIVED_NEGATIVE);
       }
+
+      const payer = await this.resolveOtherPayer(manager, companyId, input);
+      const feeStandard = String(input.calcNote ?? '').trim()
+        || `${category.name}：固定录入 ${formatYuanInt(input.amount)}元`;
 
       const orderNo = await this.sequenceService.nextOrderNo(
         manager,
@@ -761,32 +798,36 @@ export class ChargingService {
         companyId,
         input.paymentMethodCode,
       );
+      const snapshot = {
+        projectName: project.name,
+        roomNo: payer.subjectNo,
+        customerName: payer.name,
+        houseStatus: payer.houseStatus,
+        feeCategoryCode: category.code,
+        feeCategoryName: category.name,
+        payerKind: payer.kind,
+        subjectLabel: payer.subjectLabel,
+        payerPhone: payer.phone,
+      };
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
           companyId,
           projectId: input.projectId,
-          customerId: customer.id,
+          customerId: payer.customerId,
+          payerProfileId: payer.profileId,
+          parkingSpaceId: payer.parkingSpaceId,
           orderNo,
           chargeType: ChargeType.OTHER,
-          snapshotJson: JSON.stringify({
-            projectName: project.name,
-            roomNo: customer.roomNo,
-            customerName: customer.name,
-            houseStatus: customer.houseStatus,
-            feeCategoryCode: category.code,
-            feeCategoryName: category.name,
-          }),
+          snapshotJson: JSON.stringify(snapshot),
           discountAmount,
           receivableAmount: input.amount,
           receivedAmount: received,
           feeCategoryRef: category.id,
           payerSnapshot: JSON.stringify({
-            projectName: project.name,
-            customerName: customer.name,
-            roomNo: customer.roomNo,
-            houseStatus: customer.houseStatus,
-            houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS] ?? '',
-            feeCategoryName: category.name,
+            ...snapshot,
+            houseStatusLabel: payer.houseStatusLabel,
+            hideHouseStatus: payer.kind !== PayerKind.HOUSING,
+            feeStandard,
             amount: input.amount,
             discountAmount,
             receivedAmount: received,
@@ -809,9 +850,9 @@ export class ChargingService {
         manager.create(ReceiptOrderItemEntity, {
           companyId,
           orderId,
-          feeItemCode: FeeItemCode.PROPERTY_FEE,
+          feeItemCode: FeeItemCode.OTHER_FEE,
           feeCategoryRef: category.id,
-          calcBasisSnapshot: `${category.name}：固定录入 ${formatYuanInt(input.amount)}元`,
+          calcBasisSnapshot: feeStandard,
           amount: input.amount,
         }),
       );
@@ -836,7 +877,7 @@ export class ChargingService {
             projectId: input.projectId,
             type: AdminInboxType.STAFF_CHARGE_SUBMIT,
             title: `${category.name}待财务确认`,
-            content: `${project.name} ${customer.roomNo} ${customer.name} ${category.name} ¥${formatYuanInt(received)}，单号 ${orderNo}（登记人 ${payeeName}）`,
+            content: `${project.name} ${payer.subjectNo} ${payer.name} ${category.name} ¥${formatYuanInt(received)}，单号 ${orderNo}（登记人 ${payeeName}）`,
             linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
             bizRef: `receipt:${orderId}`,
             audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
@@ -853,9 +894,9 @@ export class ChargingService {
         receivedAmount: received,
         items: [
           {
-            feeItemCode: FeeItemCode.PROPERTY_FEE,
+            feeItemCode: FeeItemCode.OTHER_FEE,
             amount: input.amount,
-            calcBasis: `${category.name}：固定录入 ${formatYuanInt(input.amount)}元`,
+            calcBasis: feeStandard,
             parameterSnapshot: {},
           },
         ],
@@ -864,8 +905,136 @@ export class ChargingService {
         payeeName,
         status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
         payerSnapshot: JSON.parse((receipt as ReceiptOrderEntity).payerSnapshot || '{}'),
+        billingInfo: { feeStandard },
       };
     });
+  }
+
+  private async resolveOtherPayer(
+    manager: EntityManager,
+    companyId: number,
+    input: {
+      projectId: number;
+      roomNo?: string;
+      payerKind?: string;
+      payerName?: string;
+      payerPhone?: string;
+      linkedCustomerId?: number;
+      parkingSpaceId?: number;
+      parkingCode?: string;
+      subjectNo?: string;
+    },
+  ) {
+    const kind = parsePayerKind(input.payerKind || (input.parkingSpaceId || input.parkingCode ? PayerKind.PARKING : input.payerName && !input.roomNo ? PayerKind.EXTERNAL : PayerKind.HOUSING));
+    if (kind === PayerKind.HOUSING) {
+      if (!input.roomNo?.trim()) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '住房缴费请填写房号');
+      }
+      const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
+      const customer = await manager.findOne(CustomerEntity, { where: { id: resolved.id, companyId } });
+      if (!customer || customer.deletedAt) throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
+      return {
+        kind,
+        name: customer.name,
+        phone: undefined as string | undefined,
+        subjectNo: customer.roomNo,
+        subjectLabel: '房　　号',
+        customerId: customer.id,
+        profileId: null as number | null,
+        parkingSpaceId: null as number | null,
+        houseStatus: customer.houseStatus,
+        houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS] ?? '',
+      };
+    }
+
+    let parking: ParkingSpaceEntity | null = null;
+    if (kind === PayerKind.PARKING) {
+      if (input.parkingSpaceId) {
+        parking = await manager.findOne(ParkingSpaceEntity, {
+          where: { id: input.parkingSpaceId, companyId, projectId: input.projectId },
+        });
+      } else {
+        const code = String(input.parkingCode || input.roomNo || input.subjectNo || '').trim();
+        if (!code) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请选择或填写车库/车位编号');
+        parking = await manager.findOne(ParkingSpaceEntity, {
+          where: { companyId, projectId: input.projectId, code },
+        });
+      }
+      if (!parking || parking.deletedAt) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '车库/车位档案不存在');
+      }
+    }
+
+    const name = String(input.payerName || parking?.userName || '').trim();
+    if (!name) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请填写客户名称');
+    }
+    const phone = String(input.payerPhone || parking?.userPhone || '').trim() || undefined;
+    const linkedId = input.linkedCustomerId || parking?.linkedCustomerId || undefined;
+    let linked: CustomerEntity | null = null;
+    if (linkedId) {
+      linked = await manager.findOne(CustomerEntity, { where: { id: linkedId, companyId, projectId: input.projectId } });
+      if (!linked || linked.deletedAt) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '关联的业主/租户不存在');
+      }
+    }
+    const profile = await this.upsertPayerProfile(manager, companyId, input.projectId, {
+      name,
+      phone,
+      linkedCustomerId: linked?.id ?? null,
+    });
+    const subjectNo =
+      kind === PayerKind.PARKING
+        ? parking!.code
+        : String(input.subjectNo || input.roomNo || '场地').trim() || '场地';
+    const subjectLabel =
+      kind === PayerKind.PARKING
+        ? parking!.kind === ParkingKind.SPACE
+          ? '车 位 号'
+          : '车库编号'
+        : '场地/编号';
+    return {
+      kind,
+      name,
+      phone,
+      subjectNo,
+      subjectLabel,
+      customerId: linked?.id ?? null,
+      profileId: profile.id,
+      parkingSpaceId: parking?.id ?? null,
+      houseStatus: undefined as string | undefined,
+      houseStatusLabel: '',
+    };
+  }
+
+  private async upsertPayerProfile(
+    manager: EntityManager,
+    companyId: number,
+    projectId: number,
+    input: { name: string; phone?: string; linkedCustomerId?: number | null },
+  ) {
+    const candidates = await manager.find(PayerProfileEntity, {
+      where: { companyId, projectId, name: input.name },
+    });
+    const existing = candidates.find(
+      (p) => !p.deletedAt && String(p.phone ?? '') === String(input.phone ?? ''),
+    );
+    if (existing) {
+      if (input.linkedCustomerId && existing.linkedCustomerId !== input.linkedCustomerId) {
+        existing.linkedCustomerId = input.linkedCustomerId;
+        await manager.save(existing);
+      }
+      return existing;
+    }
+    return manager.save(
+      manager.create(PayerProfileEntity, {
+        companyId,
+        projectId,
+        name: input.name,
+        phone: input.phone ?? null,
+        linkedCustomerId: input.linkedCustomerId ?? null,
+      }),
+    );
   }
 
   /* ============ 6.5 收款单查询 ============ */
@@ -925,9 +1094,9 @@ export class ChargingService {
           id: r.id,
           orderNo: r.orderNo,
           projectName: snapshot.projectName ?? projectMap.get(r.projectId)?.name ?? '',
-          customerName: snapshot.customerName ?? customerMap.get(r.customerId)?.name ?? '',
-          roomNo: snapshot.roomNo ?? customerMap.get(r.customerId)?.roomNo ?? '',
-          houseStatus: snapshot.houseStatus ?? customerMap.get(r.customerId)?.houseStatus,
+          customerName: snapshot.customerName ?? (r.customerId ? customerMap.get(r.customerId)?.name : '') ?? '',
+          roomNo: snapshot.roomNo ?? (r.customerId ? customerMap.get(r.customerId)?.roomNo : '') ?? '',
+          houseStatus: snapshot.houseStatus ?? (r.customerId ? customerMap.get(r.customerId)?.houseStatus : undefined),
           chargeType: r.chargeType,
           feeCategoryCode: snapshot.feeCategoryCode,
           feeCategoryName: snapshot.feeCategoryName,
@@ -977,30 +1146,55 @@ export class ChargingService {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i] ?? {};
       const roomNo = String(get(row, '房号', 'roomNo', 'room') ?? '').trim();
+      const parkingCode = String(get(row, '车库编号', '车位号', '编号', 'parkingCode') ?? '').trim();
+      const payerName = String(get(row, '客户名称', '姓名', '付款方', 'payerName') ?? '').trim();
+      const payerPhone = String(get(row, '电话', '手机号', '联系电话', 'payerPhone') ?? '').trim();
+      const linkedRoomNo = String(get(row, '关联房号', 'linkedRoomNo') ?? '').trim();
+      const payerKindRaw = String(get(row, '付款对象', '付款类型', 'payerKind') ?? '').trim();
+      const calcNote = String(get(row, '收费标准', '计费说明', 'calcNote') ?? '').trim();
       const amountRaw = get(row, '费用金额', '金额', 'amount', 'amountYuan');
       const discountRaw = get(row, '优惠金额', '优惠', 'discount', 'discountYuan');
       const methodRaw = String(get(row, '收款方式', 'paymentMethod', 'paymentMethodCode') ?? '现金').trim();
       try {
-        if (!roomNo) throw new Error('房号必填');
+        const payerKind = payerKindRaw
+          ? parsePayerKind(payerKindRaw)
+          : parkingCode
+            ? PayerKind.PARKING
+            : payerName && !roomNo
+              ? PayerKind.EXTERNAL
+              : PayerKind.HOUSING;
+        if (payerKind === PayerKind.HOUSING && !roomNo) throw new Error('住房缴费须填写房号');
+        if (payerKind === PayerKind.PARKING && !parkingCode && !roomNo) throw new Error('车库/车位缴费须填写编号');
+        if (payerKind !== PayerKind.HOUSING && !payerName) throw new Error('客户名称必填');
         const amountYuan = Number(amountRaw);
         if (!Number.isFinite(amountYuan) || amountYuan <= 0) throw new Error('费用金额须大于 0');
         const discountYuan =
           discountRaw == null || String(discountRaw).trim() === '' ? 0 : Number(discountRaw);
         if (!Number.isFinite(discountYuan) || discountYuan < 0) throw new Error('优惠金额须为 ≥0 的数字');
         if (discountYuan > amountYuan) throw new Error('优惠金额不能超过费用金额');
-        const paymentMethodCode =
-          methodByCode.get(methodRaw.toUpperCase()) ??
-          methodByName.get(methodRaw) ??
-          methodByCode.get('CASH');
+        const paymentMethodCode = methodByCode.get(methodRaw.toUpperCase()) ?? methodByName.get(methodRaw);
         if (!paymentMethodCode) throw new Error(`收款方式无法识别：${methodRaw}`);
+
+        let linkedCustomerId: number | undefined;
+        if (linkedRoomNo) {
+          const linked = await this.customerService.getByRoomNo(companyId, input.projectId, linkedRoomNo);
+          linkedCustomerId = linked.id;
+        }
 
         await this.chargeOther({
           projectId: input.projectId,
-          roomNo,
+          roomNo: roomNo || undefined,
           feeCategoryCode: input.feeCategoryCode,
           amount: yuanToFen(amountYuan),
           discountAmount: discountYuan > 0 ? yuanToFen(discountYuan) : undefined,
           paymentMethodCode,
+          payerKind,
+          payerName: payerName || undefined,
+          payerPhone: payerPhone || undefined,
+          linkedCustomerId,
+          parkingCode: parkingCode || undefined,
+          subjectNo: parkingCode || roomNo || undefined,
+          calcNote: calcNote || undefined,
         });
         successCount += 1;
       } catch (e: unknown) {
@@ -1016,7 +1210,7 @@ export class ChargingService {
         }
         failed.push({
           row: i + 2,
-          roomNo: roomNo || undefined,
+          roomNo: roomNo || parkingCode || payerName || undefined,
           reason,
         });
       }
@@ -1037,7 +1231,9 @@ export class ChargingService {
     const items = await this.itemRepo.find({ where: { orderId: receipt.id } });
     const snapshot = JSON.parse(receipt.snapshotJson || '{}');
     const payerSnapshot = JSON.parse(receipt.payerSnapshot || '{}') as Record<string, unknown>;
-    const customer = await this.customerRepo.findOne({ where: { id: receipt.customerId } });
+    const customer = receipt.customerId
+      ? await this.customerRepo.findOne({ where: { id: receipt.customerId } })
+      : null;
     const houseStatus =
       (payerSnapshot.houseStatus as string | undefined) ??
       snapshot.houseStatus ??
@@ -1063,8 +1259,21 @@ export class ChargingService {
       (feeStartMonth && feeEndMonth
         ? FeeCalculationService.monthDiff(feeStartMonth, feeEndMonth) + 1
         : undefined);
+    const propertyItem = items.find((i) => i.feeItemCode === FeeItemCode.PROPERTY_FEE);
+    const appliedFromItem = appliedUnitPriceFromCalc(
+      propertyItem
+        ? { feeItemCode: propertyItem.feeItemCode, amount: propertyItem.amount, calcBasis: propertyItem.calcBasisSnapshot, parameterSnapshot: {} }
+        : undefined,
+      Number(payerSnapshot.unitPriceFen) || ledger?.unitPriceSnapshot || 0,
+    );
     const unitPriceSnapshot =
-      Number(payerSnapshot.unitPriceFen) || ledger?.unitPriceSnapshot || undefined;
+      appliedFromItem.unitPriceFen || Number(payerSnapshot.unitPriceFen) || ledger?.unitPriceSnapshot || undefined;
+    const unitPriceLabel =
+      (payerSnapshot.unitPriceLabel as string | undefined) || appliedFromItem.unitPriceLabel;
+    const feeStandard =
+      (payerSnapshot.feeStandard as string | undefined) ||
+      propertyItem?.calcBasisSnapshot ||
+      items.map((i) => i.calcBasisSnapshot).filter(Boolean).join('；');
     const houseAreaSnapshot =
       Number(payerSnapshot.houseAreaFen) || ledger?.areaSnapshot || customer?.houseArea || undefined;
     const billingInfo =
@@ -1075,8 +1284,12 @@ export class ChargingService {
             months,
             houseAreaSnapshot,
             unitPriceSnapshot,
+            unitPriceLabel,
+            feeStandard,
           }
-        : null;
+        : feeStandard
+          ? { feeStandard, unitPriceLabel }
+          : null;
 
     const payment = await this.paymentRepo.findOne({
       where: { companyId, receiptOrderId: receipt.id },
@@ -1221,10 +1434,14 @@ export class ChargingService {
         };
       }
 
-      const customer = await manager.findOne(CustomerEntity, {
-        where: { id: receipt.customerId, companyId },
-      });
-      if (!customer) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '客户不存在');
+      const customer = receipt.customerId
+        ? await manager.findOne(CustomerEntity, {
+            where: { id: receipt.customerId, companyId },
+          })
+        : null;
+      if ((receipt.chargeType === ChargeType.DELIVERY || receipt.chargeType === ChargeType.PROPERTY) && !customer) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '客户不存在');
+      }
 
       const ledgers = await manager.find(PropertyFeeLedgerEntity, {
         where: { companyId, receiptOrderId: receipt.id },
@@ -1234,23 +1451,25 @@ export class ChargingService {
         await manager.save(l);
       }
 
-      const items = await manager.find(ReceiptOrderItemEntity, { where: { orderId: receipt.id } });
-      const depositCollected =
-        items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION)?.amount ?? 0;
-      if (depositCollected > 0) {
-        customer.depositBalanceFen = Math.max(0, (customer.depositBalanceFen ?? 0) - depositCollected);
-      }
-      if (receipt.depositDeduct > 0) {
-        customer.depositBalanceFen = (customer.depositBalanceFen ?? 0) + receipt.depositDeduct;
-      }
-
-      if (receipt.chargeType === ChargeType.DELIVERY) {
-        const normalized = normalizeHouseStatus(customer.houseStatus);
-        if (normalized === HouseStatus.UNDECORATED) {
-          customer.houseStatus = HouseStatus.UNDELIVERED;
+      if (customer) {
+        const items = await manager.find(ReceiptOrderItemEntity, { where: { orderId: receipt.id } });
+        const depositCollected =
+          items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION)?.amount ?? 0;
+        if (depositCollected > 0) {
+          customer.depositBalanceFen = Math.max(0, (customer.depositBalanceFen ?? 0) - depositCollected);
         }
+        if (receipt.depositDeduct > 0) {
+          customer.depositBalanceFen = (customer.depositBalanceFen ?? 0) + receipt.depositDeduct;
+        }
+
+        if (receipt.chargeType === ChargeType.DELIVERY) {
+          const normalized = normalizeHouseStatus(customer.houseStatus);
+          if (normalized === HouseStatus.UNDECORATED) {
+            customer.houseStatus = HouseStatus.UNDELIVERED;
+          }
+        }
+        await manager.save(customer);
       }
-      await manager.save(customer);
 
       const payments = await manager.find(PaymentRecordEntity, {
         where: { companyId, receiptOrderId: receipt.id },

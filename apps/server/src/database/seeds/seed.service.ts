@@ -244,6 +244,7 @@ export class SeedService implements OnModuleInit {
         permissions: [
           'project:view',
           'customer:view',
+          'parking:view',
           'charge:delivery:execute',
           'charge:property:execute',
           'charge:other:execute',
@@ -274,6 +275,8 @@ export class SeedService implements OnModuleInit {
           'customer:create',
           'customer:update',
           'customer:decorate',
+          'parking:view',
+          'parking:manage',
           'charge:receipt:view',
           'charge:receipt:void_apply',
           'payment:record:confirm',
@@ -288,6 +291,8 @@ export class SeedService implements OnModuleInit {
           'customer:create',
           'customer:update',
           'customer:decorate',
+          'parking:view',
+          'parking:manage',
           'charge:delivery:execute',
           'charge:property:execute',
           'charge:other:execute',
@@ -411,13 +416,15 @@ export class SeedService implements OnModuleInit {
         await this.feeCategoryRepo.save(exists);
       }
     }
-    // 停用已下线的「广告费」类别（历史单据仍可查）
-    const advertising = await this.feeCategoryRepo.findOne({
-      where: { companyId: company.id, code: 'ADVERTISING' },
-    });
-    if (advertising && advertising.enabled !== false) {
-      advertising.enabled = false;
-      await this.feeCategoryRepo.save(advertising);
+    // 停用已下线类别（历史单据仍可查）：广告费、杂项费用
+    for (const code of ['ADVERTISING', 'MISC']) {
+      const retired = await this.feeCategoryRepo.findOne({
+        where: { companyId: company.id, code },
+      });
+      if (retired && retired.enabled !== false) {
+        retired.enabled = false;
+        await this.feeCategoryRepo.save(retired);
+      }
     }
 
     // 6. 五类收款方式

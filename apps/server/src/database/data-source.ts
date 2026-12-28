@@ -16,6 +16,7 @@ import { chargingEntities } from './entities/charging-entities';
 import { authEntities } from './entities/auth-entities';
 import { phase2Entities } from './entities/phase2-entities';
 import { backupEntities } from './entities/backup-entities';
+import { parkingEntities } from './entities/parking-entities';
 
 export const allEntities = [
   ...orgEntities,
@@ -23,6 +24,7 @@ export const allEntities = [
   ...authEntities,
   ...phase2Entities,
   ...backupEntities,
+  ...parkingEntities,
 ];
 
 export function createDataSource(dbPath?: string): DataSource {

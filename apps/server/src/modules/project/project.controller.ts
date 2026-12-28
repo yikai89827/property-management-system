@@ -56,6 +56,10 @@ class CreateProjectDto {
   @IsOptional()
   @IsArray()
   billingPriceRules?: Record<string, unknown>[];
+
+  @IsOptional()
+  @IsString()
+  parkingLayout?: string;
 }
 
 class UpdateProjectDto {
@@ -104,6 +108,10 @@ class UpdateProjectDto {
   @IsOptional()
   @IsArray()
   billingPriceRules?: Record<string, unknown>[];
+
+  @IsOptional()
+  @IsString()
+  parkingLayout?: string;
 }
 
 class UpdateProjectFeeDto {
@@ -151,6 +159,7 @@ export class ProjectController {
       {
         billingAreaRules: dto.billingAreaRules,
         billingPriceRules: dto.billingPriceRules,
+        parkingLayout: dto.parkingLayout,
       },
     );
   }

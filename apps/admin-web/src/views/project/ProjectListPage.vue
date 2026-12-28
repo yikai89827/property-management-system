@@ -10,6 +10,9 @@
       <el-table-column prop="id" label="项目编号" width="90" sortable />
       <el-table-column prop="name" label="项目名称" min-width="120" sortable />
       <el-table-column prop="address" label="小区地址" min-width="160" show-overflow-tooltip sortable />
+      <el-table-column prop="parkingLayout" label="车库形态" width="120">
+        <template #default="{ row }">{{ parkingLayoutLabels[row.parkingLayout] ?? '一楼车库型' }}</template>
+      </el-table-column>
       <el-table-column prop="landArea" label="占地面积（㎡）" width="120" sortable>
         <template #default="{ row }">{{ Number(row.landArea).toFixed(2) }}</template>
       </el-table-column>
@@ -96,6 +99,12 @@
         </el-form-item>
         <el-form-item label="占地面积" required>
           <el-input-number v-model="form.landArea" :min="0.01" :precision="2" />
+        </el-form-item>
+        <el-form-item label="车库形态">
+          <el-radio-group v-model="form.parkingLayout">
+            <el-radio-button value="STREET_GARAGE">一楼车库型</el-radio-button>
+            <el-radio-button value="UNDERGROUND">地下车位型</el-radio-button>
+          </el-radio-group>
         </el-form-item>
         <el-form-item label="面积口径节点">
           <div class="rule-block">
@@ -238,7 +247,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import QRCode from 'qrcode';
-import { COMMON_STATUS_LABELS, FEE_PARAMETER_LABELS, FeeParameterCode } from '@pms/shared';
+import { COMMON_STATUS_LABELS, FEE_PARAMETER_LABELS, FeeParameterCode, PARKING_LAYOUT_LABELS } from '@pms/shared';
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 import { http } from '@/api/request';
 import { useAuthStore } from '@/stores/auth';
@@ -247,6 +256,7 @@ import { useProjectStore } from '@/stores/project';
 const auth = useAuthStore();
 const projectStore = useProjectStore();
 const statusLabels = COMMON_STATUS_LABELS as Record<string, string>;
+const parkingLayoutLabels = PARKING_LAYOUT_LABELS as Record<string, string>;
 const list = ref<Record<string, any>[]>([]);
 const total = ref(0);
 const page = ref(1);
@@ -267,6 +277,7 @@ const form = reactive({
   address: '',
   billingAreaRules: [] as AreaRuleForm[],
   billingPriceRules: [] as PriceRuleForm[],
+  parkingLayout: 'STREET_GARAGE',
 });
 const qrVisible = ref(false);
 const qrCanvas = ref<HTMLCanvasElement>();
@@ -380,6 +391,7 @@ function openCreate() {
   form.address = '';
   form.billingAreaRules = [];
   form.billingPriceRules = [];
+  form.parkingLayout = 'STREET_GARAGE';
   dialogVisible.value = true;
 }
 
@@ -390,6 +402,7 @@ function openEdit(row: Record<string, any>) {
   form.address = (row.address as string) || '';
   form.billingAreaRules = cloneAreaRules(row);
   form.billingPriceRules = clonePriceRules(row);
+  form.parkingLayout = (row.parkingLayout as string) || 'STREET_GARAGE';
   dialogVisible.value = true;
 }
 
@@ -413,6 +426,7 @@ async function submit() {
     address: form.address,
     billingAreaRules: form.billingAreaRules.filter((rule) => rule.effectiveFrom),
     billingPriceRules: form.billingPriceRules.filter((rule) => rule.effectiveFrom),
+    parkingLayout: form.parkingLayout,
   };
   try {
     if (editing.value) {

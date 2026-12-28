@@ -56,7 +56,10 @@
           / 权证 {{ billingInfo.immovableAreaFen != null ? (billingInfo.immovableAreaFen / 100).toFixed(2) : '—' }}㎡
         </el-descriptions-item>
         <el-descriptions-item label="单价">
-          {{ (billingInfo.unitPriceSnapshot / 100).toFixed(2) }} 元/㎡/月
+          {{ billingInfo.unitPriceLabel || `${(billingInfo.unitPriceSnapshot / 100).toFixed(2)} 元/㎡/月` }}
+        </el-descriptions-item>
+        <el-descriptions-item v-if="billingInfo.feeStandard || billingInfo.calcBasis" label="收费标准" :span="2">
+          {{ billingInfo.feeStandard || billingInfo.calcBasis }}
         </el-descriptions-item>
         <el-descriptions-item label="本次应交">
           <span class="amount">{{ Math.round(billingInfo.receivableAmount / 100) }} 元</span>

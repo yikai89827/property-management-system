@@ -5,7 +5,12 @@ import { ErrorCodes, PermissionCodes } from '@pms/shared';
 import { Public } from '../common/guards/owner-scope.guard';
 import { RequirePermissions } from '../common/guards/require-permissions.decorator';
 import { BusinessException } from '../common/exceptions/business.exception';
-import { activateLicense, getStoredLicenseSummary, refreshLicenseState } from './license-bootstrap';
+import {
+  activateLicense,
+  applyLocalLicenseState,
+  getStoredLicenseSummary,
+  refreshLicenseState,
+} from './license-bootstrap';
 import { getLicenseState, isExportPrintDisabled, isTrialEdition } from './license-runtime';
 import { getHostname } from './machine-id';
 
@@ -21,7 +26,8 @@ export class LicenseController {
   @Public()
   @Get('status')
   async status() {
-    await refreshLicenseState(true);
+    applyLocalLicenseState();
+    void refreshLicenseState(false);
     const state = getLicenseState();
     const stored = getStoredLicenseSummary();
     return {
