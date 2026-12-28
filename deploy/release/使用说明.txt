@@ -1,0 +1,29 @@
+物业管理系统 部署包
+
+一、拷贝
+把 zip 拷到目标电脑，解压到例如 D:\pms 或 /opt/pms。
+
+二、一键部署
+Windows：双击「一键部署.bat」
+Linux：  bash 一键部署.sh
+
+脚本会：
+1. 检查本机 Node.js 20+，没有则下载便携版到 runtime\node
+2. 安装后端运行依赖
+3. 首次部署生成随机密钥和 .env
+4. 启动后端和网站入口
+
+三、访问
+部署结束后窗口会打印地址，一般为：
+  管理端  http://本机IP:8080/   （若 80 端口可用则是 http://本机IP/）
+  业主端  http://本机IP:8080/h5/
+初始账号：admin / admin123
+登录后到「系统配置」填写 License。
+
+四、日常
+启动：启动.bat  或  bash start.sh
+停止：停止.bat  或  bash stop.sh
+业务数据在 app\server\data\ ，升级时请保留该目录和 app\server\.env
+
+五、注意
+Windows 打包的 zip 默认可直接在 Windows x64 目标机使用。若拷到 Linux，一键部署会检测并重新安装匹配本机的后端依赖（需要能访问 npm）。

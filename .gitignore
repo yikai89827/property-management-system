@@ -26,4 +26,5 @@ apps/license-server/.env
 deploy/license-admin.txt
 # 仅忽略仓库根目录下的备份产物，勿匹配 apps/**/backup 源码目录
 /backup/
+/release/
 pre-restore-*/

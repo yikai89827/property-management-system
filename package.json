@@ -17,6 +17,7 @@
     "backup": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/backup-pms.ps1",
     "restore": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/restore-pms.ps1",
     "publish:prod": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/publish.ps1",
+    "pack:release": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/pack-release.ps1",
     "publish:license": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/publish-license.ps1",
     "obfuscate:server": "node ./scripts/obfuscate-server.mjs"
   },

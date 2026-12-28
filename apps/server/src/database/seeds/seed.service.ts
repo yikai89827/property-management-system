@@ -378,15 +378,23 @@ export class SeedService implements OnModuleInit {
             roleId: adminRole.id,
           }),
         );
-        await this.dataSource.getRepository(RolePermissionEntity).save(
-          allPermissions.map((p) =>
-            this.dataSource.getRepository(RolePermissionEntity).create({
-              companyId: company.id,
-              roleId: adminRole.id,
-              permissionId: permissionMap.get(p.code)!.id,
-            }),
-          ),
-        );
+        const rpRepo = this.dataSource.getRepository(RolePermissionEntity);
+        for (const p of allPermissions) {
+          const perm = permissionMap.get(p.code);
+          if (!perm) continue;
+          const exists = await rpRepo.findOne({
+            where: { companyId: company.id, roleId: adminRole.id, permissionId: perm.id },
+          });
+          if (!exists) {
+            await rpRepo.save(
+              rpRepo.create({
+                companyId: company.id,
+                roleId: adminRole.id,
+                permissionId: perm.id,
+              }),
+            );
+          }
+        }
       }
     }
 

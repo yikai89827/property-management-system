@@ -122,6 +122,22 @@ bash deploy/restore-pms.sh /opt/pms/backup/pms-20261210-103000.tar.gz
 - 服务端发布构建会混淆 `apps/server/dist` 与 `packages/shared/dist`
 - 本地开发默认 `LICENSE_ENFORCE=false`，不弹授权、不显示试用版
 
+## 一键打包 / 目标机部署
+
+开发机打包前后端部署 zip：
+
+```powershell
+pnpm pack:release
+# 或双击仓库根目录 打包部署包.bat
+```
+
+产物在 `release/pms-release.zip`。拷到目标机解压后：
+
+- Windows：双击 `一键部署.bat`
+- Linux：`bash 一键部署.sh`
+
+脚本会检查/安装 Node.js 20、安装后端依赖、生成 `.env` 并启动。管理端默认 `http://本机IP/`（80 不可用时为 `http://本机IP:8080/`），业主端 `/h5/`。升级时保留 `app/server/data` 与 `app/server/.env`。
+
 ## 生产部署注意
 
 - 置 `DB_AUTO_SYNC=false` 并使用迁移脚本建表（开发环境默认自动同步）
