@@ -6,6 +6,7 @@ import { clampSessionIdleMinutes, ErrorCodes, SESSION_IDLE_MINUTES } from '@pms/
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { LoginLogEntity, UserEntity } from '../../database/entities/auth-entities';
 import { CompanyEntity } from '../../database/entities/org-entities';
+import { LoginCaptchaService } from './login-captcha.service';
 
 export interface LoginClaims {
   sub: number;
@@ -33,14 +34,19 @@ export class AuthService {
     @InjectRepository(UserEntity) private readonly userRepo: Repository<UserEntity>,
     @InjectRepository(LoginLogEntity) private readonly loginLogRepo: Repository<LoginLogEntity>,
     @InjectRepository(CompanyEntity) private readonly companyRepo: Repository<CompanyEntity>,
+    private readonly loginCaptcha: LoginCaptchaService,
   ) {}
 
   /** 登录：签发 Access/Refresh 双令牌，并写入登录记录 */
   async login(
     username: string,
     password: string,
-    meta?: { clientIp?: string; userAgent?: string },
+    meta?: { clientIp?: string; userAgent?: string; captchaId?: string; captchaCode?: string },
   ) {
+    const clientIp = meta?.clientIp;
+    if (this.loginCaptcha.isRequired(clientIp, username)) {
+      this.loginCaptcha.assertValid(meta?.captchaId, meta?.captchaCode);
+    }
     const user = await this.userRepo.findOne({ where: { username } });
     if (!user || !verifyPassword(password, user.passwordHash)) {
       await this.writeLoginLog({
@@ -50,10 +56,11 @@ export class AuthService {
         realName: user?.realName,
         result: 'FAILED',
         failReason: '账号或密码错误',
-        clientIp: meta?.clientIp,
+        clientIp,
         userAgent: meta?.userAgent,
       });
-      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '账号或密码错误', 401);
+      this.loginCaptcha.markFailed(clientIp, username);
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '账号或密码错误', 401, { captchaRequired: true });
     }
     if (user.status !== 'active') {
       await this.writeLoginLog({
@@ -63,10 +70,11 @@ export class AuthService {
         realName: user.realName,
         result: 'FAILED',
         failReason: '账号已停用',
-        clientIp: meta?.clientIp,
+        clientIp,
         userAgent: meta?.userAgent,
       });
-      throw new BusinessException(ErrorCodes.ACCOUNT_DISABLED, undefined, 401);
+      this.loginCaptcha.markFailed(clientIp, username);
+      throw new BusinessException(ErrorCodes.ACCOUNT_DISABLED, undefined, 401, { captchaRequired: true });
     }
     user.lastLoginAt = new Date().toISOString();
     await this.userRepo.save(user);
@@ -76,9 +84,10 @@ export class AuthService {
       username: user.username,
       realName: user.realName,
       result: 'SUCCESS',
-      clientIp: meta?.clientIp,
+      clientIp,
       userAgent: meta?.userAgent,
     });
+    this.loginCaptcha.clearFailed(clientIp, username);
     return this.issueStaffTokens(user);
   }
 

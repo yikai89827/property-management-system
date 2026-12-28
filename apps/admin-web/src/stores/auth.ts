@@ -28,10 +28,12 @@ export const useAuthStore = defineStore('auth', {
     hasPermission: (s) => (code: string) => s.userInfo?.permissions.includes(code) ?? false,
   },
   actions: {
-    async login(username: string, password: string) {
+    async login(username: string, password: string, captcha?: { captchaId?: string; captchaCode?: string }) {
       const data = await http.post<never, { accessToken: string; refreshToken: string }>('/auth/login', {
         username,
         password,
+        captchaId: captcha?.captchaId,
+        captchaCode: captcha?.captchaCode,
       });
       this.accessToken = data.accessToken;
       this.refreshToken = data.refreshToken;

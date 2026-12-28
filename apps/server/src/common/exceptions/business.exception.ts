@@ -6,9 +6,10 @@ export class BusinessException extends HttpException {
     public readonly bizCode: ErrorCode,
     message?: string,
     status: HttpStatus = HttpStatus.BAD_REQUEST,
+    data?: Record<string, unknown>,
   ) {
     super(
-      { bizCode, message: message ?? ErrorMessages[bizCode] },
+      { bizCode, message: message ?? ErrorMessages[bizCode], data: data ?? null },
       status,
     );
   }

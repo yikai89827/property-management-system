@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
+import { LoginCaptchaService } from './login-captcha.service';
 import { LoginLogEntity, RoleEntity, UserEntity, UserRoleEntity } from '../../database/entities/auth-entities';
 import { CompanyEntity } from '../../database/entities/org-entities';
 import { PermissionService } from '../permission/permission.service';
@@ -19,7 +20,7 @@ import { PermissionGuard } from '../../common/guards/permission.guard';
     }),
     TypeOrmModule.forFeature([UserEntity, RoleEntity, UserRoleEntity, CompanyEntity, LoginLogEntity]),
   ],
-  providers: [AuthService, PermissionService, JwtAuthGuard, PermissionGuard],
+  providers: [AuthService, LoginCaptchaService, PermissionService, JwtAuthGuard, PermissionGuard],
   controllers: [AuthController],
   exports: [AuthService, PermissionService],
 })

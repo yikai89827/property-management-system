@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsInt, IsString, Max, Min, MinLength } from 'class-validator';
+import { IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { Request } from 'express';
 import { PermissionCodes, SESSION_IDLE_MINUTES } from '@pms/shared';
 import { AuthService } from './auth.service';
@@ -15,6 +15,7 @@ import { UserEntity } from '../../database/entities/auth-entities';
 import { CompanyEntity } from '../../database/entities/org-entities';
 import { getClientIp, getUserAgent } from '../../common/utils/client-meta';
 import { Audit } from '../../common/interceptors/audit.decorator';
+import { LoginCaptchaService } from './login-captcha.service';
 
 export class LoginDto {
   @IsString()
@@ -23,6 +24,14 @@ export class LoginDto {
   @IsString()
   @MinLength(1)
   password!: string;
+
+  @IsOptional()
+  @IsString()
+  captchaId?: string;
+
+  @IsOptional()
+  @IsString()
+  captchaCode?: string;
 }
 
 export class RefreshDto {
@@ -42,10 +51,23 @@ export class UpdateSessionIdleDto {
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
+    private readonly loginCaptcha: LoginCaptchaService,
     private readonly permissionService: PermissionService,
     @InjectRepository(UserEntity) private readonly userRepo: Repository<UserEntity>,
     @InjectRepository(CompanyEntity) private readonly companyRepo: Repository<CompanyEntity>,
   ) {}
+
+  @Public()
+  @Get('captcha/status')
+  captchaStatus(@Req() req: Request, @Query('username') username?: string) {
+    return { required: this.loginCaptcha.isRequired(getClientIp(req), username) };
+  }
+
+  @Public()
+  @Get('captcha')
+  captcha() {
+    return this.loginCaptcha.issue();
+  }
 
   @Public()
   @Post('login')
@@ -53,6 +75,8 @@ export class AuthController {
     return this.authService.login(dto.username, dto.password, {
       clientIp: getClientIp(req),
       userAgent: getUserAgent(req),
+      captchaId: dto.captchaId,
+      captchaCode: dto.captchaCode,
     });
   }
 

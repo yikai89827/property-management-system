@@ -11,6 +11,7 @@ import { Response } from 'express';
 interface ErrorBody {
   bizCode?: string;
   message?: string;
+  data?: unknown;
 }
 
 /** 全局异常过滤器：业务错误码 PMS-XXXX → HTTP 语义映射，统一响应体输出 */
@@ -25,6 +26,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let code: string | number = 'PMS-9000';
     let message = '系统内部错误';
+    let data: unknown = null;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -34,6 +36,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       } else if (body && typeof body === 'object') {
         code = (body as ErrorBody).bizCode ?? status;
         message = (body as ErrorBody).message ?? exception.message;
+        data = (body as ErrorBody).data ?? null;
         if (Array.isArray((body as { message?: unknown }).message)) {
           code = 'PMS-1001';
           message = ((body as unknown as { message: string[] }).message).join('; ');
@@ -50,6 +53,6 @@ export class HttpExceptionFilter implements ExceptionFilter {
       this.logger.error(exception instanceof Error ? exception.stack : String(exception));
     }
 
-    response.status(status).json({ code, message, data: null });
+    response.status(status).json({ code, message, data });
   }
 }
