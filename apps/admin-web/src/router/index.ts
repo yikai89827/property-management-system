@@ -60,6 +60,7 @@ const permissionRoutes: {
   { path: '/charging/receipts', component: () => import('@/views/charging/ReceiptListPage.vue'), permission: PermissionCodes.CHARGE_RECEIPT_VIEW, title: '收款单查询', icon: 'Tickets' },
   { path: '/payment-confirm', component: () => import('@/views/payment/PaymentConfirmPage.vue'), permission: PermissionCodes.PAYMENT_RECORD_CONFIRM, title: '收款确认', icon: 'CircleCheck' },
   { path: '/statistics', component: () => import('@/views/statistics/StatisticsPage.vue'), permission: PermissionCodes.STATISTIC_MONTHLY_VIEW, title: '统计报表', icon: 'DataAnalysis' },
+  { path: '/statistics/ledger', component: () => import('@/views/statistics/LedgerPage.vue'), permission: PermissionCodes.STATISTIC_LEDGER_VIEW, title: '费用流水', icon: 'Tickets' },
   { path: '/notifications', component: () => import('@/views/notification/NotificationListPage.vue'), permission: PermissionCodes.NOTIFICATION_VIEW, title: '消息中心', icon: 'Bell' },
   { path: '/permission', component: () => import('@/views/permission/PermissionManagePage.vue'), permission: PermissionCodes.USER_MANAGE, title: '权限管理', icon: 'Lock' },
   { path: '/login-logs', component: () => import('@/views/audit/LoginLogPage.vue'), permission: PermissionCodes.AUDIT_VIEW, title: '登录记录', icon: 'Monitor' },
@@ -91,7 +92,7 @@ const menuGroupDefs: {
     key: 'stats',
     title: '数据统计',
     icon: 'DataAnalysis',
-    paths: ['/statistics'],
+    paths: ['/statistics', '/statistics/ledger'],
   },
   {
     key: 'system',

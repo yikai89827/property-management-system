@@ -115,6 +115,7 @@ export const PermissionCodes = {
   STATISTIC_RECEIVED_VIEW: 'statistic:received:view',
   STATISTIC_DISCOUNT_VIEW: 'statistic:discount:view',
   STATISTIC_DEPOSIT_VIEW: 'statistic:deposit:view',
+  STATISTIC_LEDGER_VIEW: 'statistic:ledger:view',
   USER_MANAGE: 'user:manage',
   ROLE_MANAGE: 'role:manage',
   AUDIT_VIEW: 'audit:view',
@@ -169,6 +170,7 @@ export const PERMISSION_GROUPS: { group: string; permissions: { code: Permission
       { code: PermissionCodes.STATISTIC_RECEIVED_VIEW, name: '实收统计', type: 'query_scope' },
       { code: PermissionCodes.STATISTIC_DISCOUNT_VIEW, name: '优惠统计', type: 'query_scope' },
       { code: PermissionCodes.STATISTIC_DEPOSIT_VIEW, name: '押金统计', type: 'query_scope' },
+      { code: PermissionCodes.STATISTIC_LEDGER_VIEW, name: '费用流水', type: 'query_scope' },
     ],
   },
   {

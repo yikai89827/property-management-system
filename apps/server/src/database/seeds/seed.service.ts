@@ -259,6 +259,7 @@ export class SeedService implements OnModuleInit {
           'statistic:received:view',
           'statistic:discount:view',
           'statistic:deposit:view',
+          'statistic:ledger:view',
           'notification:view',
         ],
       },

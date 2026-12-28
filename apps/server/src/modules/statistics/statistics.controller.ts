@@ -5,6 +5,7 @@ import { RequirePermissions } from '../../common/guards/require-permissions.deco
 import { TenantContext } from '../../common/tenant/tenant-context';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { StatisticsService } from './statistics.service';
+import { LedgerService } from './ledger.service';
 
 function parseProjectIds(projectIds?: string): number[] | undefined {
   if (!projectIds) return undefined;
@@ -17,7 +18,10 @@ function parseProjectIds(projectIds?: string): number[] | undefined {
 @UseGuards(JwtAuthGuard)
 @Controller('statistics')
 export class StatisticsController {
-  constructor(private readonly statisticsService: StatisticsService) {}
+  constructor(
+    private readonly statisticsService: StatisticsService,
+    private readonly ledgerService: LedgerService,
+  ) {}
 
   private companyId(): number {
     return TenantContext.getCompanyId()!;
@@ -104,6 +108,45 @@ export class StatisticsController {
     @Query('projectIds') projectIds?: string,
   ) {
     return this.statisticsService.special(this.companyId(), 'discount', startTime, endTime, parseProjectIds(projectIds));
+  }
+
+  /** 费用流水：按收款单展开为流水账明细 */
+  @RequirePermissions(PermissionCodes.STATISTIC_LEDGER_VIEW)
+  @Get('ledger')
+  ledger(
+    @Query('startTime') startTime?: string,
+    @Query('endTime') endTime?: string,
+    @Query('projectIds') projectIds?: string,
+    @Query('roomNo') roomNo?: string,
+    @Query('customerName') customerName?: string,
+    @Query('orderNo') orderNo?: string,
+    @Query('chargeType') chargeType?: string,
+    @Query('feeColumn') feeColumn?: string,
+    @Query('paymentMethodCode') paymentMethodCode?: string,
+    @Query('payeeName') payeeName?: string,
+    @Query('building') building?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('all') all?: string,
+  ) {
+    return this.ledgerService.query(this.companyId(), {
+      startTime,
+      endTime,
+      projectIds: parseProjectIds(projectIds),
+      roomNo,
+      customerName,
+      orderNo,
+      chargeType,
+      feeColumn,
+      paymentMethodCode,
+      payeeName,
+      building,
+      status,
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+      all: all === '1' || all === 'true',
+    });
   }
 
   /** 押金统计 */
