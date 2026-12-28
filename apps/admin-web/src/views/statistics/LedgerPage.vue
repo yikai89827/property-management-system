@@ -114,7 +114,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import * as XLSX from 'xlsx';
-import { LEDGER_TEMPLATE_FEE_COLUMNS } from '@pms/shared';
+import { ChargeType, LEDGER_TEMPLATE_FEE_COLUMNS, resolveLedgerFeeColumn } from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
@@ -159,6 +159,17 @@ const payeeName = ref('');
 const status = ref('');
 const list = ref<LedgerRow[]>([]);
 const extraColumns = ref<ExtraColumn[]>([]);
+const categoryExtraColumns = ref<ExtraColumn[]>([]);
+const displayExtraColumns = computed(() => {
+  const seen = new Set<string>();
+  const extras: ExtraColumn[] = [];
+  for (const col of [...categoryExtraColumns.value, ...extraColumns.value]) {
+    if (seen.has(col.key)) continue;
+    seen.add(col.key);
+    extras.push(col);
+  }
+  return extras;
+});
 const buildingOptions = ref<string[]>([]);
 const methods = ref<{ code: string; name: string }[]>([]);
 const loading = ref(false);
@@ -176,12 +187,12 @@ const summary = ref<{ orderCount: number; receivedAmount: number; amounts: Recor
 
 const amountColumns = computed(() => [
   ...LEDGER_TEMPLATE_FEE_COLUMNS.map((c) => ({ key: c.key, label: c.label, minWidth: 96 })),
-  ...extraColumns.value.map((c) => ({ key: c.key, label: c.label, minWidth: 96 })),
+  ...displayExtraColumns.value.map((c) => ({ key: c.key, label: c.label, minWidth: 96 })),
 ]);
 
 const feeOptions = computed(() => [
   ...LEDGER_TEMPLATE_FEE_COLUMNS.map((c) => ({ value: c.key, label: c.label })),
-  ...extraColumns.value.map((c) => ({ value: c.key, label: c.label })),
+  ...displayExtraColumns.value.map((c) => ({ value: c.key, label: c.label })),
 ]);
 
 function yuan(cents: number | undefined | null) {
@@ -300,10 +311,17 @@ async function exportXlsx() {
       ElMessage.warning('暂无数据可导出');
       return;
     }
-    const extras = data.extraColumns ?? extraColumns.value;
+    const extras = data.extraColumns ?? displayExtraColumns.value;
+    const seen = new Set<string>();
+    const mergedExtras: ExtraColumn[] = [];
+    for (const col of [...categoryExtraColumns.value, ...extras]) {
+      if (seen.has(col.key)) continue;
+      seen.add(col.key);
+      mergedExtras.push(col);
+    }
     const feeCols = [
       ...LEDGER_TEMPLATE_FEE_COLUMNS.map((c) => ({ key: c.key, header: c.header })),
-      ...extras.map((c) => ({ key: c.key, header: c.header })),
+      ...mergedExtras.map((c) => ({ key: c.key, header: c.header })),
     ];
     const header = ['日期', '房号', ...feeCols.map((c) => c.header), '合计', '收据号码', '物业费时间', '合同\n签订\n日期'];
     const title = `${data.titleYear || titleYear.value}年${data.projectName || projectName.value}收费明细`;
@@ -363,6 +381,23 @@ onMounted(async () => {
     ).filter((m) => m.enabled !== false);
   } catch {
     methods.value = [];
+  }
+  try {
+    const cats = await http.get<never, { id: number; code: string; name: string; enabled?: boolean }[]>('/fee-categories');
+    categoryExtraColumns.value = cats
+      .filter((c) => c.enabled !== false)
+      .map((c) =>
+        resolveLedgerFeeColumn({
+          feeCategoryRef: c.id,
+          chargeType: ChargeType.OTHER,
+          categoryCode: c.code,
+          categoryName: c.name,
+        }),
+      )
+      .filter((c) => c.extra)
+      .map((c) => ({ key: c.key, label: c.label, header: c.header }));
+  } catch {
+    categoryExtraColumns.value = [];
   }
   await load();
 });

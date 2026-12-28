@@ -130,16 +130,18 @@ export class LedgerService {
           ? projectMap.get(receipts[0].projectId)?.name ?? ''
           : '';
 
+    const categories = await this.categoryRepo.find({ where: { companyId } });
+    const extraFromCategories = this.extraColumnsFromCategories(categories);
+
     if (!receipts.length) {
-      return { rows: [] as LedgerRow[], extraColumns: [] as { key: string; label: string; header: string }[], projectName, titleYear: this.titleYear(query) };
+      return { rows: [] as LedgerRow[], extraColumns: extraFromCategories, projectName, titleYear: this.titleYear(query) };
     }
 
     const orderIds = receipts.map((r) => r.id);
-    const [items, payments, ledgers, categories, methods, customers] = await Promise.all([
+    const [items, payments, ledgers, methods, customers] = await Promise.all([
       this.itemRepo.find({ where: { companyId, orderId: In(orderIds) } }),
       this.paymentRepo.find({ where: { companyId, receiptOrderId: In(orderIds) }, order: { id: 'DESC' } }),
       this.feeLedgerRepo.find({ where: { companyId, receiptOrderId: In(orderIds) } }),
-      this.categoryRepo.find({ where: { companyId } }),
       this.methodRepo.find({ where: { companyId } }),
       this.customerRepo.find({ where: { companyId } }),
     ]);
@@ -161,7 +163,9 @@ export class LedgerService {
     const methodName = new Map(methods.map((m) => [m.code, m.name]));
     const customerMap = new Map(customers.map((c) => [c.id, c]));
 
-    const extraMap = new Map<string, { key: string; label: string; header: string }>();
+    const extraMap = new Map<string, { key: string; label: string; header: string }>(
+      extraFromCategories.map((c) => [c.key, c]),
+    );
     const roomKw = query.roomNo?.trim().toLowerCase() ?? '';
     const nameKw = query.customerName?.trim().toLowerCase() ?? '';
     const buildingKw = query.building?.trim() ?? '';
@@ -239,6 +243,24 @@ export class LedgerService {
 
     const extraColumns = [...extraMap.values()].sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'));
     return { rows, extraColumns, projectName, titleYear: this.titleYear(query, rows[0]?.date) };
+  }
+
+  private extraColumnsFromCategories(categories: FeeCategoryEntity[]) {
+    const extras: { key: string; label: string; header: string }[] = [];
+    const seen = new Set<string>();
+    for (const cat of categories) {
+      if (cat.enabled === false) continue;
+      const col = resolveLedgerFeeColumn({
+        feeCategoryRef: cat.id,
+        chargeType: ChargeType.OTHER,
+        categoryCode: cat.code,
+        categoryName: cat.name,
+      });
+      if (!col.extra || seen.has(col.key)) continue;
+      seen.add(col.key);
+      extras.push({ key: col.key, label: col.label, header: col.header });
+    }
+    return extras.sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'));
   }
 
   private summarize(rows: LedgerRow[], extraColumns: { key: string }[]) {
