@@ -244,6 +244,20 @@ export const PAYMENT_METHOD_SEEDS = [
   { code: 'CHEQUE', name: '支票' },
 ];
 
+export const PAYMENT_METHOD_LABELS: Record<string, string> = Object.fromEntries(
+  PAYMENT_METHOD_SEEDS.map((m) => [m.code, m.name]),
+);
+
+/** 收款方式编码/名称 → 中文展示名 */
+export function paymentMethodLabel(
+  codeOrName?: string | null,
+  extraLabels?: Record<string, string>,
+): string {
+  const raw = String(codeOrName ?? '').trim();
+  if (!raw) return '—';
+  return extraLabels?.[raw] ?? PAYMENT_METHOD_LABELS[raw] ?? raw;
+}
+
 /**
  * 员工登录空闲超时（分钟）：连续无业务请求超过该时长则登录失效。
  * 可在系统配置中按公司调整。

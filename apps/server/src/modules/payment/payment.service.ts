@@ -208,7 +208,7 @@ export class PaymentService {
       await manager.save(record);
 
       order.status = ReceiptStatus.EFFECTIVE;
-      order.paidAt = now;
+      order.paidAt = order.paidAt || now;
       await manager.save(order);
 
       // 预占月段转 effective 完成核销

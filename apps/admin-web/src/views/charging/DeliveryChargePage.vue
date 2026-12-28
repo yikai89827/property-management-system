@@ -107,7 +107,13 @@
     </template>
 
     <el-dialog v-model="receiptVisible" title="缴费成功 - 收款单打印预览" width="780">
-      <ReceiptPreview v-if="receipt" :order="receipt" :payer="receiptPayer" @close="receiptVisible = false" />
+      <ReceiptPreview
+        v-if="receipt"
+        :order="receipt"
+        :payer="receiptPayer"
+        :billing-info="receiptBilling"
+        @close="receiptVisible = false"
+      />
     </el-dialog>
   </el-card>
 </template>
@@ -145,6 +151,7 @@ const vacantPeriod = ref<[string, string] | null>(null);
 const receiptVisible = ref(false);
 const receipt = ref<Record<string, any> | null>(null);
 const receiptPayer = ref<Record<string, any>>({});
+const receiptBilling = ref<Record<string, any> | null>(null);
 const form = reactive({ discountType: '', discountYuan: 0, deductYuan: 0, paymentMethodCode: 'CASH' });
 
 function addMonths(ym: string, delta: number): string {
@@ -308,12 +315,22 @@ async function submit() {
       discountAmount: form.discountYuan > 0 ? yuanToFen(form.discountYuan) : undefined,
       depositDeduct: form.deductYuan > 0 ? yuanToFen(form.deductYuan) : undefined,
       paymentMethodCode: form.paymentMethodCode,
+      vacantStartMonth:
+        form.discountType === DiscountType.VACANT ? vacantPeriod.value?.[0] : undefined,
+      vacantEndMonth:
+        form.discountType === DiscountType.VACANT ? vacantPeriod.value?.[1] : undefined,
     });
     const snap = (data as Record<string, any>).payerSnapshot ?? {};
     receipt.value = {
       ...data,
       paidAt: data.paidAt ?? snap.paidAt,
       payeeName: data.payeeName ?? snap.payee,
+    };
+    receiptBilling.value = {
+      feeStartMonth: snap.feeStartMonth ?? previewData.value?.feeStartMonth,
+      feeEndMonth: snap.feeEndMonth ?? previewData.value?.feeEndMonth,
+      months: snap.months ?? previewData.value?.arrearsMonths,
+      unitPriceSnapshot: snap.unitPriceFen,
     };
     receiptPayer.value = {
       ...snap,
@@ -325,6 +342,12 @@ async function submit() {
       payee: snap.payee ?? data.payeeName,
       paidAt: snap.paidAt ?? data.paidAt,
       discountType: form.discountType || snap.discountType || undefined,
+      vacantStartMonth:
+        snap.vacantStartMonth ??
+        (form.discountType === DiscountType.VACANT ? vacantPeriod.value?.[0] : undefined),
+      vacantEndMonth:
+        snap.vacantEndMonth ??
+        (form.discountType === DiscountType.VACANT ? vacantPeriod.value?.[1] : undefined),
       paymentMethodName: methods.value.find((m) => m.code === form.paymentMethodCode)?.name,
     };
     receiptVisible.value = true;

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import {
   AdminInboxType,
@@ -112,6 +112,44 @@ export class ChargingService {
     }
   }
 
+  private isYearMonth(value?: string): value is string {
+    return !!value && /^\d{4}-\d{2}$/.test(value);
+  }
+
+  /** 空置优惠时段写入快照；未传时默认本次计费区间 */
+  private resolveVacantPeriod(
+    discountType: DiscountType | undefined,
+    vacantStartMonth: string | undefined,
+    vacantEndMonth: string | undefined,
+    billingStartMonth: string,
+    billingEndMonth: string,
+  ): { vacantStartMonth?: string; vacantEndMonth?: string } {
+    if (discountType !== DiscountType.VACANT) return {};
+    const start = this.isYearMonth(vacantStartMonth) ? vacantStartMonth : billingStartMonth;
+    const end = this.isYearMonth(vacantEndMonth) ? vacantEndMonth : billingEndMonth;
+    if (!this.isYearMonth(start) || !this.isYearMonth(end) || start > end) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '空置优惠时段无效');
+    }
+    if (start < billingStartMonth || end > billingEndMonth) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '空置优惠时段须落在本次计费区间内');
+    }
+    return { vacantStartMonth: start, vacantEndMonth: end };
+  }
+
+  private async resolvePaymentMethodName(
+    manager: EntityManager,
+    companyId: number,
+    methodCode: string,
+  ): Promise<string> {
+    const method = await manager.findOne(PaymentMethodEntity, { where: { companyId, code: methodCode } });
+    return method?.name ?? methodCode;
+  }
+
+  private receiptPaidAt(receipt: ReceiptOrderEntity, paymentPaidAt?: string | null): string | undefined {
+    const created = receipt.createdAt ? String(receipt.createdAt) : undefined;
+    return receipt.paidAt || paymentPaidAt || created || undefined;
+  }
+
   /** 押金抵扣：有装修日期即可，且不超过押金余额（交房当场收取时可把本笔押金计入可用） */
   private assertDepositDeductAllowed(
     _companyId: number,
@@ -144,6 +182,8 @@ export class ChargingService {
     depositDeduct?: number;
     paymentMethodCode: string;
     feeEndMonth?: string;
+    vacantStartMonth?: string;
+    vacantEndMonth?: string;
   }): Promise<ChargeResult> {
     const companyId = this.tenantService.requireCompanyId();
     const userId = this.tenantService.requireUserId();
@@ -250,6 +290,18 @@ export class ChargingService {
         arrearsMonths > 0
           ? FeeCalculationService.addMonths(startMonth, arrearsMonths - 1)
           : startMonth;
+      const vacantPeriod = this.resolveVacantPeriod(
+        input.discountType,
+        input.vacantStartMonth,
+        input.vacantEndMonth,
+        startMonth,
+        paidEndMonth,
+      );
+      const paymentMethodName = await this.resolvePaymentMethodName(
+        manager,
+        companyId,
+        input.paymentMethodCode,
+      );
       const depositItem = items.find((i) => i.feeItemCode === FeeItemCode.DEPOSIT_DECORATION);
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
@@ -290,13 +342,18 @@ export class ChargingService {
             areaCutoffDate: project.areaCutoffDate ?? null,
             billingAreaFen,
             unitPriceFen: ctx.unitPrice,
+            discountType: input.discountType,
+            discountAmount,
+            ...vacantPeriod,
             paymentMethodCode: input.paymentMethodCode,
+            paymentMethodName,
             payee: payeeName,
             submittedAt: now,
+            paidAt: now,
             depositCollected: depositItem?.amount ?? 0,
           }),
           status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
-          paidAt: directPost ? now : undefined,
+          paidAt: now,
           payeeName,
           submittedBy: userId,
           remark: RECEIPT_DELIVERY_PROPERTY_REMARK,
@@ -401,6 +458,8 @@ export class ChargingService {
     discountAmount?: number;
     depositDeduct?: number;
     paymentMethodCode: string;
+    vacantStartMonth?: string;
+    vacantEndMonth?: string;
   }): Promise<ChargeResult> {
     const companyId = this.tenantService.requireCompanyId();
     const userId = this.tenantService.requireUserId();
@@ -448,6 +507,13 @@ export class ChargingService {
       }
 
       const endMonth = FeeCalculationService.addMonths(input.startMonth, input.months - 1);
+      const vacantPeriod = this.resolveVacantPeriod(
+        input.discountType,
+        input.vacantStartMonth,
+        input.vacantEndMonth,
+        input.startMonth,
+        endMonth,
+      );
       const areaBasis = billingAreaBasisFrom(customer, project);
       const billingAreaFen = resolveBillingAreaFen(
         areaBasis,
@@ -483,6 +549,11 @@ export class ChargingService {
       );
       const now = new Date().toISOString();
       const payeeName = (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员';
+      const paymentMethodName = await this.resolvePaymentMethodName(
+        manager,
+        companyId,
+        input.paymentMethodCode,
+      );
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
           companyId,
@@ -526,14 +597,17 @@ export class ChargingService {
             receivableAmount: receivable,
             discountType: input.discountType,
             discountAmount,
+            ...vacantPeriod,
             depositDeduct,
             receivedAmount: received,
             paymentMethodCode: input.paymentMethodCode,
+            paymentMethodName,
             payee: payeeName,
             submittedAt: now,
+            paidAt: now,
           }),
           status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
-          paidAt: directPost ? now : undefined,
+          paidAt: now,
           payeeName,
           submittedBy: userId,
           remark: RECEIPT_DELIVERY_PROPERTY_REMARK,
@@ -681,6 +755,11 @@ export class ChargingService {
       );
       const now = new Date().toISOString();
       const payeeName = (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员';
+      const paymentMethodName = await this.resolvePaymentMethodName(
+        manager,
+        companyId,
+        input.paymentMethodCode,
+      );
       const receipt = await manager.save(
         manager.create(ReceiptOrderEntity, {
           companyId,
@@ -711,11 +790,13 @@ export class ChargingService {
             discountAmount,
             receivedAmount: received,
             paymentMethodCode: input.paymentMethodCode,
+            paymentMethodName,
             payee: payeeName,
             submittedAt: now,
+            paidAt: now,
           }),
           status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
-          paidAt: directPost ? now : undefined,
+          paidAt: now,
           payeeName,
           submittedBy: userId,
           remark: RECEIPT_FIXED_REMARK,
@@ -828,6 +909,14 @@ export class ChargingService {
     const customerMap = new Map(customers.map((c) => [c.id, c]));
     const projects = await this.projectRepo.find({ where: { companyId } });
     const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const orderIds = list.map((r) => r.id);
+    const payments = orderIds.length
+      ? await this.paymentRepo.find({ where: { companyId, receiptOrderId: In(orderIds) }, order: { id: 'DESC' } })
+      : [];
+    const paymentPaidAt = new Map<number, string>();
+    for (const p of payments) {
+      if (!paymentPaidAt.has(p.receiptOrderId) && p.paidAt) paymentPaidAt.set(p.receiptOrderId, p.paidAt);
+    }
     return {
       list: list.map((r) => {
         const snapshot = JSON.parse(r.snapshotJson || '{}');
@@ -847,7 +936,7 @@ export class ChargingService {
           receivedAmount: r.receivedAmount,
           status: r.status,
           payeeName: r.payeeName,
-          paidAt: r.paidAt,
+          paidAt: this.receiptPaidAt(r, paymentPaidAt.get(r.id)),
         };
       }),
       total,
@@ -986,6 +1075,28 @@ export class ChargingService {
           }
         : null;
 
+    const payment = await this.paymentRepo.findOne({
+      where: { companyId, receiptOrderId: receipt.id },
+      order: { id: 'DESC' },
+    });
+    const paidAt = this.receiptPaidAt(receipt, payment?.paidAt);
+    const discountType =
+      (payerSnapshot.discountType as DiscountType | undefined) ?? receipt.discountType ?? undefined;
+    const vacantStartMonth =
+      (payerSnapshot.vacantStartMonth as string | undefined) ||
+      (discountType === DiscountType.VACANT ? feeStartMonth : undefined);
+    const vacantEndMonth =
+      (payerSnapshot.vacantEndMonth as string | undefined) ||
+      (discountType === DiscountType.VACANT ? feeEndMonth : undefined);
+    const paymentMethodCode =
+      (payerSnapshot.paymentMethodCode as string | undefined) || payment?.methodCode || undefined;
+    let paymentMethodName = payerSnapshot.paymentMethodName as string | undefined;
+    if ((!paymentMethodName || paymentMethodName === paymentMethodCode) && paymentMethodCode) {
+      paymentMethodName =
+        (await this.methodRepo.findOne({ where: { companyId, code: paymentMethodCode } }))?.name ??
+        paymentMethodCode;
+    }
+
     return {
       id: receipt.id,
       orderNo: receipt.orderNo,
@@ -1004,7 +1115,8 @@ export class ChargingService {
       voidRequestedAt: receipt.voidRequestedAt ?? null,
       voidApprovedAt: receipt.voidApprovedAt ?? null,
       payeeName: receipt.payeeName,
-      paidAt: receipt.paidAt,
+      paidAt,
+      discountType,
       items: items.map((i) => ({
         feeItemCode: i.feeItemCode,
         amount: i.amount,
@@ -1017,6 +1129,12 @@ export class ChargingService {
         ...payerSnapshot,
         houseStatus,
         houseStatusLabel,
+        discountType,
+        vacantStartMonth,
+        vacantEndMonth,
+        paymentMethodCode,
+        paymentMethodName,
+        paidAt,
       },
     };
   }

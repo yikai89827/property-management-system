@@ -21,6 +21,9 @@
     </el-form>
     <el-table :data="list" v-loading="loading" border>
       <el-table-column prop="orderNo" label="单据编号" width="170" sortable />
+      <el-table-column prop="paidAt" label="收款日期" width="170" sortable>
+        <template #default="{ row }">{{ formatDateTime(row.paidAt) }}</template>
+      </el-table-column>
       <el-table-column prop="projectName" label="项目名称" sortable />
       <el-table-column prop="customerName" label="姓名" width="90" sortable />
       <el-table-column prop="roomNo" label="房号" width="90" sortable />
@@ -42,9 +45,6 @@
         <template #default="{ row }">{{ Math.round(row.receivedAmount / 100) }}</template>
       </el-table-column>
       <el-table-column prop="payeeName" label="收款人" width="100" sortable />
-      <el-table-column prop="paidAt" label="收款日期" width="170" sortable>
-        <template #default="{ row }">{{ formatDateTime(row.paidAt) }}</template>
-      </el-table-column>
       <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="showDetail(row.orderNo)">详情</el-button>
@@ -207,6 +207,9 @@ const detailPayer = computed(() => {
   snap.customerName = snap.customerName ?? d.customerName;
   snap.roomNo = snap.roomNo ?? d.roomNo;
   snap.payee = snap.payee ?? d.payeeName;
+  snap.paidAt = snap.paidAt ?? d.paidAt;
+  snap.discountType = snap.discountType ?? d.discountType;
+  snap.paymentMethodName = snap.paymentMethodName ?? d.paymentMethodName;
   return snap;
 });
 

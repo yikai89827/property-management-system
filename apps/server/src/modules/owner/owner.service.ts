@@ -596,7 +596,7 @@ export class OwnerService {
         discountAmount: r.discountAmount,
         depositDeduct: r.depositDeduct,
         receivedAmount: r.receivedAmount,
-        paidAt: r.paidAt,
+        paidAt: r.paidAt ?? pay?.paidAt ?? r.createdAt,
         createdAt: r.createdAt,
         status: r.status,
         paymentStatus: pay?.status ?? null,

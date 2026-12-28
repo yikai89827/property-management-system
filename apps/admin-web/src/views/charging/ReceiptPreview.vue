@@ -36,10 +36,11 @@
         <div class="grid">
           <div>应交金额：{{ Math.round(order.receivableAmount / 100) }} 元</div>
           <div>优惠类型：{{ payer.discountType ? discountLabels[payer.discountType] ?? payer.discountType : '—' }}</div>
+          <div v-if="vacantPeriodText" class="full">空置优惠时段：{{ vacantPeriodText }}</div>
           <div>优惠金额：{{ Math.round(order.discountAmount / 100) }} 元</div>
           <div>押金抵扣：{{ Math.round(order.depositDeduct / 100) }} 元</div>
           <div class="strong">实收金额：{{ Math.round(order.receivedAmount / 100) }} 元</div>
-          <div>收款方式：{{ payer.paymentMethodName ?? payer.paymentMethodCode }}</div>
+          <div>收款方式：{{ paymentMethodText }}</div>
           <div class="full strong amount-upper">大写金额：{{ receivedAmountUpper }}</div>
           <div>收 款 人：{{ payer.payee ?? order.payeeName ?? '—' }}</div>
           <div>收款日期：{{ paidAtText }}</div>
@@ -66,7 +67,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { DISCOUNT_TYPE_LABELS, FEE_ITEM_LABELS, HOUSE_STATUS_LABELS, normalizeHouseStatus } from '@pms/shared';
+import {
+  DISCOUNT_TYPE_LABELS,
+  FEE_ITEM_LABELS,
+  HOUSE_STATUS_LABELS,
+  normalizeHouseStatus,
+  paymentMethodLabel,
+} from '@pms/shared';
 import { amountFenToChineseUpper, formatDateTime } from '@/utils/format';
 import { http } from '@/api/request';
 
@@ -91,12 +98,19 @@ defineEmits(['close']);
 
 const printAreaRef = ref<HTMLElement | null>(null);
 const trial = ref(false);
+const methodLabels = ref<Record<string, string>>({});
 onMounted(async () => {
   try {
     const status = await http.get<never, { trial?: boolean }>('/license/status');
     trial.value = !!status.trial;
   } catch {
     trial.value = false;
+  }
+  try {
+    const methods = await http.get<never, { code: string; name: string }[]>('/payment-methods');
+    methodLabels.value = Object.fromEntries((methods || []).map((m) => [m.code, m.name]));
+  } catch {
+    methodLabels.value = {};
   }
 });
 const feeItemLabels = FEE_ITEM_LABELS;
@@ -137,8 +151,22 @@ const houseStatusText = computed(() => {
 });
 
 const paidAtText = computed(() =>
-  formatDateTime(props.order.paidAt ?? props.payer.paidAt ?? null),
+  formatDateTime(props.order.paidAt ?? props.payer.paidAt ?? props.payer.submittedAt ?? null),
 );
+
+const paymentMethodText = computed(() => {
+  const name = String(props.payer.paymentMethodName ?? '').trim();
+  const code = String(props.payer.paymentMethodCode ?? '').trim();
+  if (name && name !== code) return paymentMethodLabel(name, methodLabels.value);
+  return paymentMethodLabel(code || name, methodLabels.value);
+});
+
+const vacantPeriodText = computed(() => {
+  const start = String(props.payer.vacantStartMonth ?? '').trim();
+  const end = String(props.payer.vacantEndMonth ?? '').trim();
+  if (!start || !end) return '';
+  return start === end ? start : `${start} 至 ${end}`;
+});
 
 const receivedAmountUpper = computed(() => amountFenToChineseUpper(props.order.receivedAmount));
 

@@ -366,6 +366,10 @@ async function submit() {
       discountAmount: form.discountYuan > 0 ? yuanToFen(form.discountYuan) : undefined,
       depositDeduct: form.deductYuan > 0 ? yuanToFen(form.deductYuan) : undefined,
       paymentMethodCode: form.paymentMethodCode,
+      vacantStartMonth:
+        form.discountType === DiscountType.VACANT ? vacantPeriod.value?.[0] : undefined,
+      vacantEndMonth:
+        form.discountType === DiscountType.VACANT ? vacantPeriod.value?.[1] : undefined,
     });
     const snap = (data as Record<string, any>).payerSnapshot ?? {};
     receipt.value = {
@@ -380,6 +384,12 @@ async function submit() {
       customerName: snap.customerName ?? customerInfo.value?.name,
       roomNo: snap.roomNo ?? customerInfo.value?.roomNo ?? roomNo.value,
       discountType: form.discountType || snap.discountType || undefined,
+      vacantStartMonth:
+        snap.vacantStartMonth ??
+        (form.discountType === DiscountType.VACANT ? vacantPeriod.value?.[0] : undefined),
+      vacantEndMonth:
+        snap.vacantEndMonth ??
+        (form.discountType === DiscountType.VACANT ? vacantPeriod.value?.[1] : undefined),
       paymentMethodName:
         methods.value.find((m) => m.code === form.paymentMethodCode)?.name ?? snap.paymentMethodName,
       houseStatus: snap.houseStatus ?? customerInfo.value?.houseStatus,
