@@ -46,6 +46,16 @@ export class UpdateSessionIdleDto {
   minutes!: number;
 }
 
+export class ChangePasswordDto {
+  @IsString()
+  @MinLength(1)
+  oldPassword!: string;
+
+  @IsString()
+  @MinLength(6)
+  newPassword!: string;
+}
+
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
@@ -141,6 +151,19 @@ export class AuthController {
       minMinutes: SESSION_IDLE_MINUTES.MIN,
       maxMinutes: SESSION_IDLE_MINUTES.MAX,
     };
+  }
+
+  /** 当前登录用户修改自己的密码 */
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Audit('PASSWORD_CHANGE')
+  @Put('password')
+  changePassword(@Body() dto: ChangePasswordDto) {
+    return this.authService.changePassword(
+      TenantContext.getUserId()!,
+      dto.oldPassword,
+      dto.newPassword,
+    );
   }
 
   /** 当前登录用户信息与权限清单（登录后拉取，前端动态路由依据） */

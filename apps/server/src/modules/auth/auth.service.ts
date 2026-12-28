@@ -165,6 +165,25 @@ export class AuthService {
     return;
   }
 
+  /** 当前登录人修改密码：校验原密码，新密码至少 6 位且不得与原密码相同 */
+  async changePassword(userId: number, oldPassword: string, newPassword: string) {
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    if (!user) throw new BusinessException(ErrorCodes.UNAUTHORIZED, undefined, 401);
+    if (!verifyPassword(oldPassword, user.passwordHash)) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '原密码不正确');
+    }
+    if (!newPassword || newPassword.length < 6) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '新密码至少 6 位');
+    }
+    if (oldPassword === newPassword) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '新密码不能与原密码相同');
+    }
+    const { hashPassword } = await import('../../database/seeds/seed.service');
+    user.passwordHash = hashPassword(newPassword);
+    await this.userRepo.save(user);
+    return { ok: true };
+  }
+
   async issueStaffTokens(user: UserEntity) {
     const claims = this.staffClaims(user);
     const ttl = await this.accessTokenExpiresIn(user.companyId);

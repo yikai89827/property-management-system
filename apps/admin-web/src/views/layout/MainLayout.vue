@@ -114,8 +114,18 @@
               {{ theme.isDark ? '日' : '夜' }}
             </el-button>
           </el-tooltip>
-          <span v-if="!isMobile" class="user-name">{{ auth.userInfo?.realName }}</span>
-          <el-button v-if="!isMobile" link type="danger" @click="handleLogout">退出登录</el-button>
+          <el-dropdown trigger="click" @command="onUserMenuCommand">
+            <span class="user-menu-trigger" role="button" tabindex="0">
+              <span class="user-name">{{ auth.userInfo?.realName }}</span>
+              <el-icon :size="12"><ArrowDown /></el-icon>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="password">修改密码</el-dropdown-item>
+                <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <!-- 移动端：右上角菜单，点开抽屉，选完收起 -->
           <el-button
             v-if="isMobile"
@@ -170,17 +180,37 @@
           <el-button class="theme-btn" circle @click="theme.toggle()">
             {{ theme.isDark ? '日' : '夜' }}
           </el-button>
+          <el-button plain class="logout-btn" @click="openPasswordDialog">修改密码</el-button>
           <el-button type="danger" plain class="logout-btn" @click="handleLogout">退出登录</el-button>
         </div>
       </div>
     </el-drawer>
+
+    <el-dialog v-model="passwordDialogVisible" title="修改密码" width="420px" destroy-on-close @closed="resetPasswordForm">
+      <el-form label-width="88px" @submit.prevent="submitPasswordChange">
+        <el-form-item label="原密码" required>
+          <el-input v-model="passwordForm.oldPassword" type="password" show-password maxlength="64" />
+        </el-form-item>
+        <el-form-item label="新密码" required>
+          <el-input v-model="passwordForm.newPassword" type="password" show-password maxlength="64" placeholder="至少 6 位" />
+        </el-form-item>
+        <el-form-item label="确认密码" required>
+          <el-input v-model="passwordForm.confirmPassword" type="password" show-password maxlength="64" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="passwordDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="passwordSaving" native-type="submit" @click="submitPasswordChange">保存</el-button>
+      </template>
+    </el-dialog>
   </el-container>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Bell, Close, Expand, Fold, Menu } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus';
+import { ArrowDown, Bell, Close, Expand, Fold, Menu } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/stores/auth';
 import { useLicenseStore } from '@/stores/license';
 import { useProjectStore } from '@/stores/project';
@@ -189,6 +219,7 @@ import { buildMenus, findOpenMenuKeys } from '@/router';
 import { useAdminInbox, type InboxItem } from '@/composables/useAdminInbox';
 import { useMediaQuery } from '@/composables/useMediaQuery';
 import { http } from '@/api/request';
+import { loadRememberedLogin, saveRememberedLogin } from '@/utils/remember-login';
 import NavMenu from '@/views/layout/NavMenu.vue';
 
 const COLLAPSE_KEY = 'pms_aside_collapsed';
@@ -277,6 +308,61 @@ function handleLogout() {
   auth.logout();
   projectStore.reset();
   router.push('/login');
+}
+
+const passwordDialogVisible = ref(false);
+const passwordSaving = ref(false);
+const passwordForm = reactive({
+  oldPassword: '',
+  newPassword: '',
+  confirmPassword: '',
+});
+
+function resetPasswordForm() {
+  passwordForm.oldPassword = '';
+  passwordForm.newPassword = '';
+  passwordForm.confirmPassword = '';
+}
+
+function openPasswordDialog() {
+  mobileMenuOpen.value = false;
+  resetPasswordForm();
+  passwordDialogVisible.value = true;
+}
+
+function onUserMenuCommand(command: string | number | object) {
+  if (command === 'password') openPasswordDialog();
+  if (command === 'logout') handleLogout();
+}
+
+async function submitPasswordChange() {
+  if (!passwordForm.oldPassword) {
+    ElMessage.warning('请输入原密码');
+    return;
+  }
+  if (!passwordForm.newPassword || passwordForm.newPassword.length < 6) {
+    ElMessage.warning('新密码至少 6 位');
+    return;
+  }
+  if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+    ElMessage.warning('两次输入的新密码不一致');
+    return;
+  }
+  passwordSaving.value = true;
+  try {
+    await http.put('/auth/password', {
+      oldPassword: passwordForm.oldPassword,
+      newPassword: passwordForm.newPassword,
+    });
+    const remembered = await loadRememberedLogin();
+    if (remembered && remembered.username === auth.userInfo?.username) {
+      await saveRememberedLogin(remembered.username, passwordForm.newPassword);
+    }
+    passwordDialogVisible.value = false;
+    ElMessage.success('密码已修改');
+  } finally {
+    passwordSaving.value = false;
+  }
 }
 
 onMounted(() => {
@@ -397,7 +483,21 @@ onMounted(() => {
   gap: 10px;
   flex-shrink: 0;
 }
-.user-name { color: var(--pms-text-secondary); }
+.user-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  outline: none;
+  max-width: 160px;
+}
+.user-name {
+  color: var(--pms-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-menu-trigger .el-icon { color: var(--pms-text-secondary); }
 .theme-btn { font-weight: 600; }
 .mobile-menu-btn {
   margin-left: 2px;
