@@ -7,9 +7,9 @@
           <el-button v-if="auth.hasPermission('customer:view')" :loading="exporting" @click="exportCustomers">
             批量导出
           </el-button>
-          <el-button v-if="auth.hasPermission('customer:create')" @click="downloadTemplate">下载客户导入模板</el-button>
-          <el-button v-if="auth.hasPermission('customer:create')" @click="openImport">Excel 导入客户</el-button>
-          <el-button v-if="auth.hasPermission('customer:decorate')" @click="openDecorateImport">装修报备批量导入</el-button>
+          <el-button v-if="auth.hasPermission('customer:import')" @click="downloadTemplate">下载客户导入模板</el-button>
+          <el-button v-if="auth.hasPermission('customer:import')" @click="openImport">Excel 导入客户</el-button>
+          <el-button v-if="auth.hasPermission('customer:decorate:import')" @click="openDecorateImport">装修报备批量导入</el-button>
           <el-button v-if="auth.hasPermission('customer:create')" type="primary" @click="openCreate">新建客户</el-button>
         </div>
       </div>
@@ -527,6 +527,10 @@ function openCreate() {
 }
 
 function downloadTemplate() {
+  if (!auth.hasPermission('customer:import')) {
+    ElMessage.warning('无客户导入权限');
+    return;
+  }
   const sample = [
     TEMPLATE_HEADERS,
     [
@@ -593,6 +597,10 @@ function downloadTemplate() {
 
 function openImport() {
   if (!requireProjectId()) return;
+  if (!auth.hasPermission('customer:import')) {
+    ElMessage.warning('无客户导入权限');
+    return;
+  }
   clearImportFile();
   importVisible.value = true;
 }
@@ -751,8 +759,8 @@ function downloadDecorateTemplate() {
 
 function openDecorateImport() {
   if (!requireProjectId()) return;
-  if (!auth.hasPermission('customer:decorate')) {
-    ElMessage.warning('无装修报备权限');
+  if (!auth.hasPermission('customer:decorate:import')) {
+    ElMessage.warning('无装修报备导入权限');
     return;
   }
   clearDecorateImportFile();

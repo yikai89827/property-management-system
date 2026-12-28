@@ -208,7 +208,7 @@ export class CustomerController {
   }
 
   /** 一键导入客户（Excel 解析后的行数据；含期初已缴月数） */
-  @RequirePermissions(PermissionCodes.CUSTOMER_CREATE)
+  @RequirePermissions(PermissionCodes.CUSTOMER_IMPORT)
   @Audit('CUSTOMER_IMPORT')
   @Post('customers/import')
   importCustomers(@Body() dto: ImportCustomersDto) {
@@ -220,7 +220,7 @@ export class CustomerController {
   }
 
   /** 批量导入装修报备（按项目+房号匹配；原「装修时间」可作开始日期） */
-  @RequirePermissions(PermissionCodes.CUSTOMER_DECORATE)
+  @RequirePermissions(PermissionCodes.CUSTOMER_DECORATE_IMPORT)
   @Audit('DECORATE_FILING_IMPORT')
   @Post('customers/decorate-filings/import')
   importDecorateFilings(@Body() dto: ImportDecorateFilingsDto) {

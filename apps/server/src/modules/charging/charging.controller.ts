@@ -155,7 +155,7 @@ export class ChargingController {
   }
 
   /** 其他缴费 Excel 批量导入 */
-  @RequirePermissions(PermissionCodes.CHARGE_OTHER_EXECUTE)
+  @RequirePermissions(PermissionCodes.CHARGE_OTHER_IMPORT)
   @Audit('CHARGE_OTHER_IMPORT')
   @Post('charges/other/import')
   importOther(@Body() dto: OtherChargeImportDto) {

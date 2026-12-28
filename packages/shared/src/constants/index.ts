@@ -88,13 +88,19 @@ export const PermissionCodes = {
   CUSTOMER_CREATE: 'customer:create',
   CUSTOMER_UPDATE: 'customer:update',
   CUSTOMER_VIEW: 'customer:view',
+  /** Excel 批量导入客户档案 */
+  CUSTOMER_IMPORT: 'customer:import',
   /** 已确认档案的核心字段解锁修改 */
   CUSTOMER_PROFILE_UNLOCK: 'customer:profile_unlock',
   /** 客户档案中登记/关闭装修报备 */
   CUSTOMER_DECORATE: 'customer:decorate',
+  /** Excel 批量导入装修报备 */
+  CUSTOMER_DECORATE_IMPORT: 'customer:decorate:import',
   CHARGE_DELIVERY_EXECUTE: 'charge:delivery:execute',
   CHARGE_PROPERTY_EXECUTE: 'charge:property:execute',
   CHARGE_OTHER_EXECUTE: 'charge:other:execute',
+  /** Excel 批量导入其他缴费 */
+  CHARGE_OTHER_IMPORT: 'charge:other:import',
   CHARGE_RECEIPT_VIEW: 'charge:receipt:view',
   /** 申请作废交房/续费等收款单 */
   CHARGE_RECEIPT_VOID_APPLY: 'charge:receipt:void_apply',
@@ -132,9 +138,11 @@ export const PERMISSION_GROUPS: { group: string; permissions: { code: Permission
       { code: PermissionCodes.PROJECT_UPDATE, name: '项目修改', type: 'operation' },
       { code: PermissionCodes.CUSTOMER_VIEW, name: '客户查询', type: 'query_scope' },
       { code: PermissionCodes.CUSTOMER_CREATE, name: '客户新建', type: 'operation' },
+      { code: PermissionCodes.CUSTOMER_IMPORT, name: '客户导入', type: 'operation' },
       { code: PermissionCodes.CUSTOMER_UPDATE, name: '客户修改', type: 'operation' },
       { code: PermissionCodes.CUSTOMER_PROFILE_UNLOCK, name: '客户档案解锁修改', type: 'operation' },
       { code: PermissionCodes.CUSTOMER_DECORATE, name: '装修报备', type: 'operation' },
+      { code: PermissionCodes.CUSTOMER_DECORATE_IMPORT, name: '装修报备导入', type: 'operation' },
     ],
   },
   {
@@ -143,6 +151,7 @@ export const PERMISSION_GROUPS: { group: string; permissions: { code: Permission
       { code: PermissionCodes.CHARGE_DELIVERY_EXECUTE, name: '交房缴费办理', type: 'operation' },
       { code: PermissionCodes.CHARGE_PROPERTY_EXECUTE, name: '物业费续费办理', type: 'operation' },
       { code: PermissionCodes.CHARGE_OTHER_EXECUTE, name: '其他缴费办理', type: 'operation' },
+      { code: PermissionCodes.CHARGE_OTHER_IMPORT, name: '其他缴费导入', type: 'operation' },
       { code: PermissionCodes.CHARGE_RECEIPT_VIEW, name: '收款单查询', type: 'query_scope' },
       { code: PermissionCodes.CHARGE_RECEIPT_VOID_APPLY, name: '申请作废收款单', type: 'operation' },
       { code: PermissionCodes.CHARGE_RECEIPT_VOID_CONFIRM, name: '确认作废收款单', type: 'operation' },

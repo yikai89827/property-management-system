@@ -4,7 +4,7 @@
       <template #header>
         <div class="card-hd">
           <span>{{ categoryName }}缴费工作台</span>
-          <div class="hd-actions">
+          <div v-if="auth.hasPermission('charge:other:import')" class="hd-actions">
             <el-button @click="downloadTemplate">下载导入模板</el-button>
             <el-button type="primary" plain @click="openImport">Excel 导入</el-button>
           </div>
@@ -166,11 +166,13 @@ import {
 } from '@pms/shared';
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
 import { http } from '@/api/request';
+import { useAuthStore } from '@/stores/auth';
 import { useCurrentProject } from '@/composables/useCurrentProject';
 import { formatDateTime } from '@/utils/format';
 import ReceiptPreview from './ReceiptPreview.vue';
 
 const route = useRoute();
+const auth = useAuthStore();
 const { projectName, requireProjectId } = useCurrentProject({
   onChange: () => {
     void loadList();
@@ -328,6 +330,10 @@ function downloadTemplate() {
 }
 
 function openImport() {
+  if (!auth.hasPermission('charge:other:import')) {
+    ElMessage.warning('无其他缴费导入权限');
+    return;
+  }
   importVisible.value = true;
   importFileName.value = '';
   importRows.value = [];

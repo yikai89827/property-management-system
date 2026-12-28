@@ -4,6 +4,7 @@ import { DataSource, Repository } from 'typeorm';
 import { createHash } from 'node:crypto';
 import {
   BuiltInRoles,
+  PermissionCodes,
   PermissionType,
   FEE_CATEGORY_SEEDS,
   FEE_PARAMETER_LABELS,
@@ -224,6 +225,12 @@ export class SeedService implements OnModuleInit {
       const exists = await this.permissionRepo.findOne({ where: { code: p.code } });
       if (!exists) {
         await this.permissionRepo.save(this.permissionRepo.create({ ...p, type: p.type as PermissionType }));
+      } else if (exists.name !== p.name || exists.groupName !== p.groupName || exists.sortOrder !== p.sortOrder) {
+        exists.name = p.name;
+        exists.groupName = p.groupName;
+        exists.sortOrder = p.sortOrder;
+        exists.type = p.type as PermissionType;
+        await this.permissionRepo.save(exists);
       }
     }
 
@@ -322,6 +329,29 @@ export class SeedService implements OnModuleInit {
           if (!exists) {
             await rpRepo.save(rpRepo.create({ companyId: company.id, roleId: role.id, permissionId: perm.id }));
           }
+        }
+      }
+      // 导入默认仅公司管理员；其他内置角色收回导入权限，期初由管理员统一导入
+      const importCodes = [
+        PermissionCodes.CUSTOMER_IMPORT,
+        PermissionCodes.CUSTOMER_DECORATE_IMPORT,
+        PermissionCodes.CHARGE_OTHER_IMPORT,
+      ];
+      const importPermIds = importCodes
+        .map((code) => permissionMap.get(code)?.id)
+        .filter((id): id is number => typeof id === 'number');
+      if (importPermIds.length) {
+        for (const def of roleDefs) {
+          if (def.code === BuiltInRoles.COMPANY_ADMIN) continue;
+          const role = roleMap.get(def.code);
+          if (!role) continue;
+          await rpRepo
+            .createQueryBuilder()
+            .delete()
+            .where('company_id = :companyId', { companyId: company.id })
+            .andWhere('role_id = :roleId', { roleId: role.id })
+            .andWhere('permission_id IN (:...ids)', { ids: importPermIds })
+            .execute();
         }
       }
     }
