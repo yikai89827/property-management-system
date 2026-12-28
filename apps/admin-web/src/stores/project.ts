@@ -38,8 +38,16 @@ export const useProjectStore = defineStore('project', {
         this.loaded = true;
       } catch {
         this.options = [];
+        this.currentProjectId = null;
+        localStorage.removeItem(STORAGE_KEY);
         this.loaded = true;
       }
+    },
+    reset() {
+      this.options = [];
+      this.currentProjectId = null;
+      this.loaded = false;
+      localStorage.removeItem(STORAGE_KEY);
     },
     setCurrent(id: number | null) {
       const next =

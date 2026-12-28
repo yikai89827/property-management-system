@@ -72,8 +72,7 @@ export class StatisticsService {
     if (end) qb.andWhere('r.createdAt <= :endTime', { endTime: end });
     const scoped = this.scopedProjectIds(companyId, projectIds);
     if (scoped.length > 0) qb.andWhere('r.projectId IN (:...scoped)', { scoped });
-    else if (scoped.length === 0 && !this.tenantService.get()?.allProjectsScope && !projectIds?.length) {
-      // 无项目权限且未指定项目：空结果
+    else if (!this.tenantService.get()?.allProjectsScope) {
       qb.andWhere('1 = 0');
     }
     return qb;

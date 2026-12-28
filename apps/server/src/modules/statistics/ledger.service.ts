@@ -106,7 +106,7 @@ export class LedgerService {
     const statuses = this.resolveStatuses(query.status);
     qb.andWhere('r.status IN (:...statuses)', { statuses });
     if (scoped.length > 0) qb.andWhere('r.projectId IN (:...scoped)', { scoped });
-    else if (!this.tenantService.get()?.allProjectsScope && !query.projectIds?.length) qb.andWhere('1 = 0');
+    else if (!this.tenantService.get()?.allProjectsScope) qb.andWhere('1 = 0');
 
     const start = this.normalizeStart(query.startTime);
     const end = this.normalizeEnd(query.endTime);

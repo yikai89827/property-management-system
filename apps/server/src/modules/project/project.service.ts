@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import {
   BillingAreaRule,
   BillingPriceRule,
@@ -13,7 +13,9 @@ import {
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { CustomerEntity, ProjectEntity } from '../../database/entities/org-entities';
 import { ReceiptOrderEntity } from '../../database/entities/charging-entities';
+import { UserProjectScopeEntity } from '../../database/entities/auth-entities';
 import { FeeParameterService } from '../fee-parameter/fee-parameter.service';
+import { TenantService } from '../../common/tenant/tenant.service';
 
 @Injectable()
 export class ProjectService {
@@ -22,6 +24,7 @@ export class ProjectService {
     @InjectRepository(ReceiptOrderEntity) private readonly receiptRepo: Repository<ReceiptOrderEntity>,
     @InjectRepository(CustomerEntity) private readonly customerRepo: Repository<CustomerEntity>,
     private readonly feeParameterService: FeeParameterService,
+    private readonly tenantService: TenantService,
   ) {}
 
   /** 项目创建：名称≤50、占地面积>0；同公司重名拒绝（PMS-2001） */
@@ -51,37 +54,47 @@ export class ProjectService {
     if (exists) {
       throw new BusinessException(ErrorCodes.PROJECT_NAME_DUP);
     }
-    return this.toView(
-      await this.projectRepo.save(
-        this.projectRepo.create({
-          companyId,
-          name,
-          landArea: Math.round(landArea * 100),
-          address: address?.trim() || undefined,
-          areaCutoffDate: this.normalizeCutoff(areaCutoffDate),
-          propertyFeeUnitPriceBeforeCutoff: this.normalizeUnitPriceYuan(
-            beforeCutoffPrices?.propertyFeeUnitPriceBeforeCutoff,
-            '切换日前住房物业费单价',
-          ),
-          propertyFeeUnitPriceCommercialBeforeCutoff: this.normalizeUnitPriceYuan(
-            beforeCutoffPrices?.propertyFeeUnitPriceCommercialBeforeCutoff,
-            '切换日前门面一楼物业费单价',
-          ),
-          propertyFeeUnitPriceCommercialL2BeforeCutoff: this.normalizeUnitPriceYuan(
-            beforeCutoffPrices?.propertyFeeUnitPriceCommercialL2BeforeCutoff,
-            '切换日前门面二楼物业费单价',
-          ),
-          billingAreaRules: this.serializeAreaRules(billingRules?.billingAreaRules),
-          billingPriceRules: this.serializePriceRules(billingRules?.billingPriceRules),
-          status: CommonStatus.ACTIVE,
-        }),
-      ),
+    const saved = await this.projectRepo.save(
+      this.projectRepo.create({
+        companyId,
+        name,
+        landArea: Math.round(landArea * 100),
+        address: address?.trim() || undefined,
+        areaCutoffDate: this.normalizeCutoff(areaCutoffDate),
+        propertyFeeUnitPriceBeforeCutoff: this.normalizeUnitPriceYuan(
+          beforeCutoffPrices?.propertyFeeUnitPriceBeforeCutoff,
+          '切换日前住房物业费单价',
+        ),
+        propertyFeeUnitPriceCommercialBeforeCutoff: this.normalizeUnitPriceYuan(
+          beforeCutoffPrices?.propertyFeeUnitPriceCommercialBeforeCutoff,
+          '切换日前门面一楼物业费单价',
+        ),
+        propertyFeeUnitPriceCommercialL2BeforeCutoff: this.normalizeUnitPriceYuan(
+          beforeCutoffPrices?.propertyFeeUnitPriceCommercialL2BeforeCutoff,
+          '切换日前门面二楼物业费单价',
+        ),
+        billingAreaRules: this.serializeAreaRules(billingRules?.billingAreaRules),
+        billingPriceRules: this.serializePriceRules(billingRules?.billingPriceRules),
+        status: CommonStatus.ACTIVE,
+      }),
     );
+    const created = this.toView(saved);
+    const tenant = this.tenantService.get();
+    if (tenant?.userId && !tenant.allProjectsScope) {
+      const scopeRepo = this.projectRepo.manager.getRepository(UserProjectScopeEntity);
+      await scopeRepo.save(scopeRepo.create({ companyId, userId: tenant.userId, projectId: saved.id }));
+      tenant.projectScopes = [...new Set([...(tenant.projectScopes ?? []), saved.id])];
+    }
+    return created;
   }
 
   async list(companyId: number, page = 1, pageSize = 20) {
+    const allowed = this.tenantService.allowedProjectIds();
+    if (allowed && allowed.length === 0) {
+      return { list: [], total: 0, page, pageSize };
+    }
     const [list, total] = await this.projectRepo.findAndCount({
-      where: { companyId },
+      where: allowed ? { companyId, id: In(allowed) } : { companyId },
       order: { createdAt: 'DESC' },
       skip: (page - 1) * pageSize,
       take: pageSize,
@@ -138,6 +151,7 @@ export class ProjectService {
   async detail(companyId: number, id: number) {
     const project = await this.projectRepo.findOne({ where: { id, companyId } });
     if (!project) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目不存在');
+    this.tenantService.assertProjectAccess(id);
     return this.toView(project);
   }
 
@@ -160,6 +174,7 @@ export class ProjectService {
   ) {
     const project = await this.projectRepo.findOne({ where: { id, companyId } });
     if (!project) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目不存在');
+    this.tenantService.assertProjectAccess(id);
     if (patch.name) {
       if (patch.name.length > 50) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目名称不超过 50 字符');
@@ -217,7 +232,14 @@ export class ProjectService {
   }
 
   async findAllInScope(companyId: number): Promise<ProjectEntity[]> {
-    return this.projectRepo.find({ where: { companyId, status: CommonStatus.ACTIVE }, order: { name: 'ASC' } });
+    const allowed = this.tenantService.allowedProjectIds();
+    if (allowed && allowed.length === 0) return [];
+    return this.projectRepo.find({
+      where: allowed
+        ? { companyId, status: CommonStatus.ACTIVE, id: In(allowed) }
+        : { companyId, status: CommonStatus.ACTIVE },
+      order: { name: 'ASC' },
+    });
   }
 
   /** 下拉选项（轻量，供全局项目切换器） */

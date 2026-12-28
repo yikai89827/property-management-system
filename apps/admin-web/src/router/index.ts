@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory, RouteRecordRaw } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useProjectStore } from '@/stores/project';
 import { OTHER_FEE_MENU_ITEMS, PermissionCodes } from '@pms/shared';
 
 /** 静态路由（无需权限） */
@@ -258,6 +259,7 @@ router.beforeEach(async (to) => {
       await auth.fetchUserInfo();
     } catch {
       auth.logout();
+      useProjectStore().reset();
       return '/login';
     }
   }

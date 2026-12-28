@@ -219,6 +219,7 @@ export class CustomerService {
     if (!project) {
       throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '所属项目不存在');
     }
+    this.tenantService.assertProjectAccess(input.projectId);
 
     const houseAreaFen = yuanToFen(input.houseArea);
     if (houseAreaFen <= 0 || !Number.isFinite(input.houseArea)) {
@@ -644,7 +645,7 @@ export class CustomerService {
       .orderBy('c.createdAt', 'DESC')
       .skip((page - 1) * pageSize)
       .take(pageSize);
-    if (query.projectId) qb.andWhere('c.projectId = :projectId', { projectId: query.projectId });
+    this.tenantService.applyProjectScope(qb, 'c.projectId', query.projectId);
     if (query.roomNo) {
       const keyword = String(query.roomNo).trim();
       const candidates = roomNoLookupCandidates(keyword);
@@ -692,7 +693,7 @@ export class CustomerService {
       where: { companyId, personId: person.id },
       order: { projectId: 'ASC', roomNo: 'ASC' },
     });
-    const active = customers.filter((c) => !c.deletedAt);
+    const active = customers.filter((c) => !c.deletedAt && this.tenantService.canAccessProject(c.projectId));
     const projectIdList = [...new Set(active.map((c) => c.projectId))];
     const projects = projectIdList.length ? await this.projectRepo.find({ where: { id: In(projectIdList) } }) : [];
     const projectNameMap = new Map(projects.map((p) => [p.id, p.name]));
@@ -719,7 +720,7 @@ export class CustomerService {
             await this.customerRepo.find({
               where: { companyId, personId: customer.personId },
             })
-          ).filter((c) => !c.deletedAt && c.id !== customer.id)
+          ).filter((c) => !c.deletedAt && c.id !== customer.id && this.tenantService.canAccessProject(c.projectId))
         : [];
     const siblingProjectIds = [...new Set(siblings.map((c) => c.projectId))];
     const siblingProjects = siblingProjectIds.length
@@ -1416,6 +1417,7 @@ export class CustomerService {
   }
 
   async changeLogs(companyId: number, customerId: number, page = 1, pageSize = 20) {
+    await this.getOrThrow(companyId, customerId);
     const [list, total] = await this.changeLogRepo
       .createQueryBuilder('log')
       .where('log.companyId = :companyId', { companyId })
@@ -1436,6 +1438,7 @@ export class CustomerService {
     if (!customer || customer.deletedAt) {
       throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND, '客户档案不存在');
     }
+    this.tenantService.assertProjectAccess(customer.projectId);
     return customer;
   }
 
@@ -1443,6 +1446,7 @@ export class CustomerService {
    * 按房号查找客户：先精确/候选写法，再同项目模糊匹配（门面「15栋203204205」等）。
    */
   async getByRoomNo(companyId: number, projectId: number, roomNo: string): Promise<CustomerEntity> {
+    this.tenantService.assertProjectAccess(projectId);
     const input = String(roomNo ?? '').trim();
     if (!input) {
       throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);

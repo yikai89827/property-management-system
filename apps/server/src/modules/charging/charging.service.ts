@@ -191,6 +191,7 @@ export class ChargingService {
     const seqDate = new Date().toISOString().slice(0, 10);
     const directPost = await this.canDirectPost(companyId, userId);
 
+    this.tenantService.assertProjectAccess(input.projectId);
     const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
 
     return this.dataSource.transaction(async (manager) => {
@@ -895,7 +896,7 @@ export class ChargingService {
       qb.andWhere('r.createdAt <= :endTime', { endTime: end });
     }
     if (query.chargeType) qb.andWhere('r.chargeType = :chargeType', { chargeType: query.chargeType });
-    if (query.projectId) qb.andWhere('r.projectId = :projectId', { projectId: query.projectId });
+    this.tenantService.applyProjectScope(qb, 'r.projectId', query.projectId);
     if (query.roomNo) qb.andWhere("JSON_EXTRACT(r.snapshotJson, '$.roomNo') = :roomNo", { roomNo: query.roomNo });
     if (query.feeCategoryCode) {
       const category = await this.categoryRepo.findOne({ where: { companyId, code: query.feeCategoryCode } });
@@ -952,6 +953,7 @@ export class ChargingService {
     rows: Record<string, unknown>[];
   }) {
     const companyId = this.tenantService.requireCompanyId();
+    this.tenantService.assertProjectAccess(input.projectId);
     const methods = await this.methodRepo.find({ where: { companyId, enabled: true } });
     const methodByCode = new Map(methods.map((m) => [m.code.toUpperCase(), m.code]));
     const methodByName = new Map(methods.map((m) => [m.name, m.code]));
@@ -1031,6 +1033,7 @@ export class ChargingService {
   async receiptDetail(companyId: number, orderNo: string) {
     const receipt = await this.receiptRepo.findOne({ where: { companyId, orderNo } });
     if (!receipt) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不存在');
+    this.tenantService.assertProjectAccess(receipt.projectId);
     const items = await this.itemRepo.find({ where: { orderId: receipt.id } });
     const snapshot = JSON.parse(receipt.snapshotJson || '{}');
     const payerSnapshot = JSON.parse(receipt.payerSnapshot || '{}') as Record<string, unknown>;
@@ -1143,6 +1146,7 @@ export class ChargingService {
   async applyVoid(companyId: number, userId: number, orderNo: string, reason: string) {
     const receipt = await this.receiptRepo.findOne({ where: { companyId, orderNo } });
     if (!receipt) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不存在');
+    this.tenantService.assertProjectAccess(receipt.projectId);
     if (receipt.status !== ReceiptStatus.EFFECTIVE) {
       throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '仅已生效单据可申请作废');
     }
@@ -1191,6 +1195,7 @@ export class ChargingService {
     const result = await this.dataSource.transaction(async (manager) => {
       const receipt = await manager.findOne(ReceiptOrderEntity, { where: { companyId, orderNo } });
       if (!receipt) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不存在');
+      this.tenantService.assertProjectAccess(receipt.projectId);
       if (receipt.status !== ReceiptStatus.VOID_PENDING) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '单据不在「作废待确认」状态');
       }

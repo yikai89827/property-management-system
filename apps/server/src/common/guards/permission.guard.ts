@@ -31,34 +31,34 @@ export class PermissionGuard implements CanActivate {
       context.getClass(),
     ]);
     const requireCompanyAdmin = this.reflector.get<boolean>(COMPANY_ADMIN_KEY, context.getHandler());
-    if ((!required || required.length === 0) && !requireCompanyAdmin) return true;
-
     const request = context.switchToHttp().getRequest<Request>();
     const tenant = TenantContext.get();
-    if (!tenant?.userId) {
-      throw new BusinessException(ErrorCodes.UNAUTHORIZED, undefined, 401);
-    }
 
-    if (requireCompanyAdmin) {
-      const adminOk = await this.isCompanyAdmin(tenant.companyId, tenant.userId);
-      if (!adminOk) {
-        await this.writeDeniedLog(tenant.companyId, tenant.userId, request, 'company_admin');
-        throw new BusinessException(ErrorCodes.FORBIDDEN, undefined, 403);
-      }
-    }
-
-    if (required && required.length > 0) {
+    if (tenant?.userId && !tenant.isOwner) {
       const resolved = await this.permissionService.resolveForUser(tenant.companyId, tenant.userId);
-      const ok = required.every((p) => resolved.permissions.has(p));
-      if (!ok) {
-        await this.writeDeniedLog(tenant.companyId, tenant.userId, request, required.join(', '));
-        throw new BusinessException(ErrorCodes.FORBIDDEN, undefined, 403);
-      }
-      // 将数据范围写入请求上下文，供数据范围过滤器使用
       tenant.projectScopes = resolved.projectScopes;
       tenant.allProjectsScope = resolved.allProjectsScope;
+
+      if (requireCompanyAdmin) {
+        const adminOk = await this.isCompanyAdmin(tenant.companyId, tenant.userId);
+        if (!adminOk) {
+          await this.writeDeniedLog(tenant.companyId, tenant.userId, request, 'company_admin');
+          throw new BusinessException(ErrorCodes.FORBIDDEN, undefined, 403);
+        }
+      }
+
+      if (required && required.length > 0) {
+        const ok = required.every((p) => resolved.permissions.has(p));
+        if (!ok) {
+          await this.writeDeniedLog(tenant.companyId, tenant.userId, request, required.join(', '));
+          throw new BusinessException(ErrorCodes.FORBIDDEN, undefined, 403);
+        }
+      }
+      return true;
     }
-    return true;
+
+    if ((!required || required.length === 0) && !requireCompanyAdmin) return true;
+    throw new BusinessException(ErrorCodes.UNAUTHORIZED, undefined, 401);
   }
 
   private async isCompanyAdmin(companyId: number, userId: number): Promise<boolean> {

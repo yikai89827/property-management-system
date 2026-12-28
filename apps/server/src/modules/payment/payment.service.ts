@@ -121,7 +121,7 @@ export class PaymentService {
       .skip((page - 1) * pageSize)
       .take(pageSize);
     if (query.status) qb.andWhere('p.status = :status', { status: query.status });
-    if (narrowByProject) qb.andWhere('r.projectId = :projectId', { projectId: query.projectId });
+    this.tenantService.applyProjectScope(qb, 'r.projectId', narrowByProject ? query.projectId : undefined);
     if (orderNo) {
       // 完整单号走等值；短关键词仍模糊
       if (/^PM\S+$/i.test(orderNo) && orderNo.length >= 12) {
@@ -200,6 +200,7 @@ export class PaymentService {
         where: { id: record.receiptOrderId, companyId, status: ReceiptStatus.PENDING },
       });
       if (!order) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不是待确认状态');
+      this.tenantService.assertProjectAccess(order.projectId);
 
       const now = new Date().toISOString();
       record.status = PaymentStatus.SUCCESS;
@@ -270,6 +271,7 @@ export class PaymentService {
       if (!record) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款记录不存在');
       const order = await manager.findOne(ReceiptOrderEntity, { where: { id: record.receiptOrderId, companyId } });
       if (!order) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '收款单不存在');
+      this.tenantService.assertProjectAccess(order.projectId);
       if (order.status !== ReceiptStatus.PENDING) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '仅待确认单据可驳回');
       }

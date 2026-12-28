@@ -7,6 +7,7 @@ import {
   AdminInboxReadEntity,
 } from '../../database/entities/phase2-entities';
 import { PermissionService } from '../permission/permission.service';
+import { TenantService } from '../../common/tenant/tenant.service';
 import { AdminInboxHub } from './admin-inbox.hub';
 
 /** 待财务确认类消息默认受众：公司管理员 + 财务 */
@@ -27,6 +28,7 @@ export class AdminInboxService {
     private readonly readRepo: Repository<AdminInboxReadEntity>,
     private readonly hub: AdminInboxHub,
     private readonly permissionService: PermissionService,
+    private readonly tenantService: TenantService,
   ) {}
 
   /** 事务内或事务外写入站内消息；写入后 SSE 推送（延迟一拍，避开未提交事务） */
@@ -101,6 +103,7 @@ export class AdminInboxService {
   }
 
   async isVisibleToUser(m: AdminInboxMessageEntity, userId: number): Promise<boolean> {
+    if (m.projectId && !this.tenantService.canAccessProject(m.projectId)) return false;
     return this.matchesAudience(m.companyId, userId, this.parseAudience(m));
   }
 
@@ -113,6 +116,7 @@ export class AdminInboxService {
     const resolved = await this.permissionService.resolveForUser(companyId, userId);
     const roleCodes = new Set(resolved.roles.map((r) => r.code));
     return messages.filter((m) => {
+      if (m.projectId && !this.tenantService.canAccessProject(m.projectId)) return false;
       const audience = this.parseAudience(m);
       const roles = audience.roleCodes ?? [];
       const users = audience.userIds ?? [];

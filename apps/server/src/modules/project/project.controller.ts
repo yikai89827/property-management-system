@@ -127,8 +127,7 @@ export class ProjectController {
     return this.projectService.list(TenantContext.getCompanyId()!, Number(page ?? 1), Number(pageSize ?? 20));
   }
 
-  /** 全局项目切换器用的轻量选项（须放在 :id 之前） */
-  @RequirePermissions(PermissionCodes.PROJECT_VIEW)
+  /** 全局项目切换器用的轻量选项（须放在 :id 之前；按当前账号项目范围过滤） */
   @Get('options/all')
   options() {
     return this.projectService.options(TenantContext.getCompanyId()!);

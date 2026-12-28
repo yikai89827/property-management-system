@@ -275,6 +275,7 @@ function onProjectChange(id: number | null) {
 function handleLogout() {
   mobileMenuOpen.value = false;
   auth.logout();
+  projectStore.reset();
   router.push('/login');
 }
 
