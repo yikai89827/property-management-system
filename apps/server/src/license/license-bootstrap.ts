@@ -25,11 +25,9 @@ interface VerifyResult {
 }
 
 const GRACE_MS = 72 * 60 * 60 * 1000;
-const RECHECK_MS = 60 * 1000;
 const STATUS_RECHECK_MS = 30 * 1000;
 
 let lastOnlineCheckAt = 0;
-let recheckTimer: NodeJS.Timeout | null = null;
 let refreshInFlight: Promise<void> | null = null;
 
 function loadLocalEnv(): void {
@@ -83,14 +81,6 @@ async function verifyOnline(licenseKey: string, machineId: string): Promise<Veri
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError ?? '无法连接授权服务'));
-}
-
-function ensureRecheckTimer(): void {
-  if (recheckTimer) return;
-  recheckTimer = setInterval(() => {
-    void recheck();
-  }, RECHECK_MS);
-  recheckTimer.unref();
 }
 
 function applyTrial(machineId: string, message: string, restricted = false): void {
@@ -161,8 +151,6 @@ function applyLocalFile(file: SignedLicenseFile, machineId: string, offline: boo
       restricted: false,
       message: '未启用授权校验',
     });
-  } else {
-    ensureRecheckTimer();
   }
   return { ok: true, message };
 }
@@ -202,15 +190,6 @@ export async function activateLicense(licenseKey: string): Promise<{ ok: boolean
     if (shouldEnforceLicense()) applyTrial(machineId, '无法连接授权服务');
     return { ok: false, message };
   }
-}
-
-async function recheck(): Promise<void> {
-  const current = getLicenseState();
-  if (!current.enforced) return;
-  const stored = loadLicenseFile();
-  const key = current.licenseKey || stored?.payload.licenseKey;
-  if (!key) return;
-  await activateLicense(key);
 }
 
 function storedLicenseUsableForSync(file: SignedLicenseFile, machineId: string): string | null {
@@ -288,7 +267,6 @@ export async function bootstrapLicense(): Promise<void> {
   } else {
     console.log(`[license] ${result.message}`);
   }
-  ensureRecheckTimer();
 }
 
 export function getStoredLicenseSummary() {

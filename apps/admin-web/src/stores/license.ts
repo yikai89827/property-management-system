@@ -23,7 +23,7 @@ export const useLicenseStore = defineStore('license', {
       }
     },
     async assertExportPrint() {
-      if (!this.loaded) await this.load();
+      await this.load();
       if (!this.restricted) return true;
       ElMessage.warning('当前授权已停用导出和打印');
       return false;

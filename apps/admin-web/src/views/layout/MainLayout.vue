@@ -252,6 +252,7 @@ watch(
   () => route.fullPath,
   () => {
     if (isMobile.value) mobileMenuOpen.value = false;
+    void license.load();
   },
 );
 

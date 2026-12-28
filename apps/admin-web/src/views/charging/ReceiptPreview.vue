@@ -212,7 +212,8 @@ const PRINT_CSS = `
   }
 `;
 
-function print() {
+async function print() {
+  await license.load();
   if (restricted.value) {
     ElMessage.warning('当前授权已停用导出和打印');
     return;
