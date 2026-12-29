@@ -3,14 +3,15 @@
     <van-nav-bar title="缴费单据详情" left-arrow @click-left="$router.back()" />
     <div v-if="detail" class="receipt">
       <div v-if="trial" class="trial-watermark">试用版</div>
-      <h2 class="title">{{ detail.status === 'void' ? '缴费登记（已驳回）' : '收款单（电子收据）' }}</h2>
+      <h2 class="title">{{ ownerReceiptTitle }}</h2>
+      <div v-if="detail.status === 'void'" class="void-watermark">{{ detail.voidReason ? '已作废' : '已驳回' }}</div>
       <van-notice-bar
         v-if="detail.status === 'void' && detail.rejectReason"
         color="#ee0a24"
         background="#fff1f0"
         wrapable
         :scrollable="false"
-        :text="`驳回理由：${detail.rejectReason}`"
+        :text="detail.voidReason ? `作废原因：${detail.voidReason}` : `驳回理由：${detail.rejectReason}`"
       />
       <van-cell-group inset>
         <van-cell title="单据编号" :value="detail.orderNo" />
@@ -20,7 +21,11 @@
         <van-cell title="优惠金额" :value="`${Math.round((detail.discountAmount ?? 0) / 100)} 元`" />
         <van-cell title="押金抵扣" :value="`${Math.round((detail.depositDeduct ?? 0) / 100)} 元`" />
         <van-cell title="实收金额" :value="`${Math.round(detail.receivedAmount / 100)} 元`" value-class="strong" />
-        <van-cell title="状态" :value="statusLabels[detail.status] ?? detail.status" :value-class="detail.status === 'void' ? 'strong' : ''" />
+        <van-cell
+          title="状态"
+          :value="detail.status === 'void' && detail.voidReason ? '已作废' : (statusLabels[detail.status] ?? detail.status)"
+          :value-class="detail.status === 'void' ? 'strong' : ''"
+        />
         <van-cell
           v-if="detail.rejectReason"
           title="驳回理由"
@@ -39,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { http } from '@/api/request';
 
@@ -53,6 +58,10 @@ const statusLabels: Record<string, string> = {
   void: '已驳回',
   void_pending: '作废待确认',
 };
+const ownerReceiptTitle = computed(() => {
+  if (detail.value?.status !== 'void') return '收款单（电子收据）';
+  return detail.value?.voidReason ? '收款单（已作废）' : '缴费登记（已驳回）';
+});
 
 onMounted(async () => {
   detail.value = await http.get<never, Record<string, any>>(`/owner/receipts/${route.params.orderNo}`);
@@ -74,6 +83,16 @@ onMounted(async () => {
   font-size: 48px;
   font-weight: 800;
   color: rgba(196, 86, 86, 0.16);
+  transform: rotate(-18deg);
+  pointer-events: none;
+}
+.void-watermark {
+  position: absolute;
+  inset: 80px 0 auto;
+  text-align: center;
+  font-size: 48px;
+  font-weight: 800;
+  color: rgba(196, 86, 86, 0.22);
   transform: rotate(-18deg);
   pointer-events: none;
 }

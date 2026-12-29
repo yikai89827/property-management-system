@@ -601,6 +601,7 @@ export class OwnerService {
         status: r.status,
         paymentStatus: pay?.status ?? null,
         rejectReason,
+        voidReason: (r.voidReason || '').trim() || null,
       };
     });
   }

@@ -3,6 +3,7 @@
     <div ref="printAreaRef" class="receipt-print-area">
       <div v-for="copy in copies" :key="copy.key" class="receipt-copy" :class="{ 'copy-second': copy.key === 'finance' }">
         <div v-if="trial" class="trial-watermark">试用版</div>
+        <div v-if="voided" class="void-watermark">已作废</div>
         <div class="copy-badge">{{ copy.label }}</div>
         <h2 class="title">收款单</h2>
         <div class="grid">
@@ -91,6 +92,7 @@ const props = defineProps<{
     payeeName?: string;
     remark: string;
     houseStatus?: string;
+    status?: string;
   };
   payer: Record<string, any>;
   billingInfo?: Record<string, any> | null;
@@ -102,6 +104,7 @@ const printAreaRef = ref<HTMLElement | null>(null);
 const license = useLicenseStore();
 const trial = computed(() => license.trial);
 const restricted = computed(() => license.restricted);
+const voided = computed(() => props.order.status === 'void');
 const methodLabels = ref<Record<string, string>>({});
 onMounted(async () => {
   await license.load();
@@ -213,6 +216,11 @@ const PRINT_CSS = `
     font-size: 72px; font-weight: 800; color: rgba(196, 86, 86, 0.18); transform: rotate(-24deg);
     pointer-events: none; letter-spacing: 12px; z-index: 2;
   }
+  .void-watermark {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 84px; font-weight: 800; color: rgba(196, 86, 86, 0.28); transform: rotate(-24deg);
+    pointer-events: none; letter-spacing: 16px; z-index: 3;
+  }
   @media print {
     body { padding: 0; }
     .receipt-copy { max-width: none; margin-bottom: 0; }
@@ -313,6 +321,20 @@ async function print() {
   pointer-events: none;
   letter-spacing: 12px;
   z-index: 2;
+}
+.void-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 84px;
+  font-weight: 800;
+  color: rgba(196, 86, 86, 0.28);
+  transform: rotate(-24deg);
+  pointer-events: none;
+  letter-spacing: 16px;
+  z-index: 3;
 }
 .actions { margin-top: 16px; text-align: right; }
 .restrict-tip { margin-left: 8px; color: #c45656; font-size: 13px; }

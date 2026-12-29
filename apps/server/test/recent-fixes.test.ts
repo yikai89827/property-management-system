@@ -67,6 +67,8 @@ describe('近期修复：导入收款方式与收款单预览', () => {
     expect(src).toContain('计算依据');
     expect(src).not.toContain('feeStandardText');
     expect(src).not.toMatch(/>收费标准</);
+    expect(src).toContain('已作废');
+    expect(src).toContain('void-watermark');
   });
 
   it('关联业主检索按姓名或房号', () => {

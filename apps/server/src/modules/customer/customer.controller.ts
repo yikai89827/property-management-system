@@ -114,6 +114,7 @@ class UpdateCustomerDto {
   @IsOptional()
   @IsIn(Object.values(PropertyType))
   propertyType?: PropertyType;
+  @IsOptional() @IsNumber() paidMonths?: number;
   @IsOptional() @IsObject() ext?: Record<string, unknown>;
 }
 

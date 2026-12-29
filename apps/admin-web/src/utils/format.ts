@@ -145,6 +145,7 @@ export const CUSTOMER_FIELD_LABELS: Record<string, string> = {
   propertyType: '房屋性质',
   contractDate: '合同签约',
   feeStartDate: '物业费起始',
+  paidMonths: '已缴月数',
   decorateDate: '装修报备时间',
   deliveryDate: '交房时间',
   depositBalanceYuan: '装修押金余额',

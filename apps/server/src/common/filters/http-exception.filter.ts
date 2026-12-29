@@ -47,6 +47,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
       } else if (typeof code === 'number') {
         message = exception.message;
       }
+    } else if (isPayloadTooLarge(exception)) {
+      status = HttpStatus.PAYLOAD_TOO_LARGE;
+      code = 'PMS-1001';
+      message = '导入数据过大，请分批导入或联系管理员提高上限';
     }
 
     if (status >= 500) {
@@ -55,4 +59,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     response.status(status).json({ code, message, data });
   }
+}
+
+function isPayloadTooLarge(exception: unknown): boolean {
+  if (!exception || typeof exception !== 'object') return false;
+  const err = exception as { name?: string; type?: string; status?: number; statusCode?: number };
+  return (
+    err.name === 'PayloadTooLargeError' ||
+    err.type === 'entity.too.large' ||
+    err.status === 413 ||
+    err.statusCode === 413
+  );
 }

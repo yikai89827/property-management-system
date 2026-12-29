@@ -176,8 +176,23 @@ function label(map, key) {
   return map[key] || String(key);
 }
 
+const EXCEL_CELL_MAX = 32767;
+
+function clipExcelCell(value) {
+  if (typeof value !== 'string' || value.length <= EXCEL_CELL_MAX) return value;
+  return `${value.slice(0, EXCEL_CELL_MAX - 12)}…(已截断)`;
+}
+
+function clipExcelRows(rows) {
+  return rows.map((row) => {
+    const out = {};
+    for (const [k, v] of Object.entries(row)) out[k] = clipExcelCell(v);
+    return out;
+  });
+}
+
 function writeBook(fileName, sheetName, rows) {
-  const sheet = XLSX.utils.json_to_sheet(rows.length ? rows : [{ 说明: '无数据' }]);
+  const sheet = XLSX.utils.json_to_sheet(rows.length ? clipExcelRows(rows) : [{ 说明: '无数据' }]);
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, sheetName.slice(0, 31));
   const filePath = path.join(outDir, fileName);

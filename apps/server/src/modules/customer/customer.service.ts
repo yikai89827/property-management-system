@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import {
   AdminInboxType,
+  BuiltInRoles,
   ErrorCodes,
   FeeParameterCode,
   HouseStatus,
@@ -20,6 +21,12 @@ import {
 } from '@pms/shared';
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { CryptoService, isValidIdCard, isValidPhone, isValidPlateNo } from '../../common/crypto/crypto.service';
+import {
+  excelInstantToYmd,
+  excelSerialToYmd,
+  extractImportPhone,
+  pickImportValue,
+} from './customer-import.util';
 import { TenantService } from '../../common/tenant/tenant.service';
 import {
   CustomerChangeLogEntity,
@@ -30,7 +37,7 @@ import {
   ProjectEntity,
   VehiclePlateEntity,
 } from '../../database/entities/org-entities';
-import { ExtKeyRegistryEntity, UserEntity } from '../../database/entities/auth-entities';
+import { ExtKeyRegistryEntity, RoleEntity, UserEntity, UserRoleEntity } from '../../database/entities/auth-entities';
 import { PropertyFeeLedgerEntity, ReceiptOrderEntity } from '../../database/entities/charging-entities';
 import { FeeParameterService } from '../fee-parameter/fee-parameter.service';
 import { FeeCalculationService } from '../fee-calculation/fee-calculation.service';
@@ -89,6 +96,8 @@ export class CustomerService {
     @InjectRepository(PropertyFeeLedgerEntity) private readonly ledgerRepo: Repository<PropertyFeeLedgerEntity>,
     @InjectRepository(ExtKeyRegistryEntity) private readonly extKeyRepo: Repository<ExtKeyRegistryEntity>,
     @InjectRepository(UserEntity) private readonly userRepo: Repository<UserEntity>,
+    @InjectRepository(UserRoleEntity) private readonly userRoleRepo: Repository<UserRoleEntity>,
+    @InjectRepository(RoleEntity) private readonly roleRepo: Repository<RoleEntity>,
     private readonly tenantService: TenantService,
     private readonly feeParameterService: FeeParameterService,
     private readonly adminInboxService: AdminInboxService,
@@ -288,6 +297,59 @@ export class CustomerService {
     return this.toView(customer, project.name);
   }
 
+  private async userHasAdminRole(companyId: number, userId: number): Promise<boolean> {
+    const links = await this.userRoleRepo.find({ where: { companyId, userId } });
+    if (!links.length) return false;
+    const roles = await this.roleRepo.find({ where: { id: In(links.map((l) => l.roleId)) } });
+    return roles.some((r) => r.code === BuiltInRoles.COMPANY_ADMIN || r.code === BuiltInRoles.PROJECT_ADMIN);
+  }
+
+  private paidMonthsOf(ledgers: PropertyFeeLedgerEntity[]): number {
+    return ledgers
+      .filter((l) => l.status === LedgerStatus.EFFECTIVE || l.status === LedgerStatus.PENDING)
+      .reduce((sum, l) => sum + l.months, 0);
+  }
+
+  /** 管理员纠正累计已缴月数：只调整无收款单的期初台账，不能低于收款单已覆盖月数 */
+  private async applyAdminPaidMonths(
+    companyId: number,
+    userId: number,
+    customer: CustomerEntity,
+    raw: unknown,
+    trackable: Record<string, unknown>,
+  ) {
+    if (!(await this.userHasAdminRole(companyId, userId))) {
+      throw new BusinessException(ErrorCodes.FORBIDDEN, '仅管理员可修改已缴月数', 403);
+    }
+    const paidMonths = Math.floor(Number(raw));
+    if (!Number.isFinite(paidMonths) || paidMonths < 0) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '已缴月数须为 ≥0 的整数');
+    }
+    const ledgers = await this.ledgerRepo.find({ where: { companyId, customerId: customer.id } });
+    const current = this.paidMonthsOf(ledgers);
+    if (paidMonths === current) return;
+    const receiptPaid = this.paidMonthsOf(ledgers.filter((l) => l.receiptOrderId != null));
+    if (paidMonths < receiptPaid) {
+      throw new BusinessException(
+        ErrorCodes.VALIDATION_FAILED,
+        `已缴月数不能小于收款单已覆盖的 ${receiptPaid} 个月，请先作废对应收款单`,
+      );
+    }
+    const opening = ledgers.filter(
+      (l) =>
+        l.receiptOrderId == null && (l.status === LedgerStatus.EFFECTIVE || l.status === LedgerStatus.PENDING),
+    );
+    for (const row of opening) {
+      row.status = LedgerStatus.VOID;
+      await this.ledgerRepo.save(row);
+    }
+    const openingTarget = paidMonths - receiptPaid;
+    if (openingTarget > 0) {
+      await this.writeOpeningPaidMonths(companyId, customer, openingTarget);
+    }
+    trackable['paidMonths'] = paidMonths;
+  }
+
   /** 期初已缴月数：从物业费起始月起写一条 effective 台账（无收款单） */
   private async writeOpeningPaidMonths(companyId: number, customer: CustomerEntity, paidMonths: number) {
     const startMonth = FeeCalculationService.monthOf(customer.feeStartDate);
@@ -399,7 +461,7 @@ export class CustomerService {
         }
         failed.push({
           row: rowNo,
-          roomNo: String(raw['房号'] ?? raw['roomNo'] ?? ''),
+          roomNo: String(pickImportValue(raw, '房号', 'roomNo') ?? ''),
           reason,
         });
       }
@@ -415,26 +477,20 @@ export class CustomerService {
   }
 
   private mapImportRow(raw: Record<string, unknown>) {
-    const get = (...keys: string[]) => {
-      for (const k of keys) {
-        if (raw[k] !== undefined && raw[k] !== null && String(raw[k]).trim() !== '') return raw[k];
-      }
-      return undefined;
-    };
+    const get = (...keys: string[]) => pickImportValue(raw, ...keys);
 
     const projectIdRaw = get('项目编号', '项目ID', 'projectId');
     const projectName = String(get('项目名称', 'projectName') ?? '').trim();
     const roomNo = this.sanitizeRoomNo(String(get('房号', 'roomNo') ?? ''));
     const name = String(get('姓名', 'name') ?? '').trim();
-    const phone = String(get('手机号', '电话', 'phone') ?? '')
-      .trim()
-      .replace(/[\s-]/g, '');
-    const idCardRaw = String(get('身份证号', '身份证', 'idCard') ?? '')
+    const phoneRaw = get('手机号', '电话', 'phone');
+    const phone = extractImportPhone(phoneRaw);
+    const idCardRaw = String(get('身份证号', '身份证', '身份证号（选填）', 'idCard') ?? '')
       .trim()
       .toUpperCase();
     const idCard = idCardRaw || undefined;
-    const houseArea = Number(get('房屋面积', '合同面积', '面积', 'houseArea') ?? 0);
-    const immovableRaw = get('不动产权证面积', '不动产面积', 'immovableArea');
+    const houseArea = Number(get('房屋合同面积', '房屋面积', '合同面积', '面积', 'houseArea') ?? 0);
+    const immovableRaw = get('不动产权面积', '不动产权证面积', '不动产面积', 'immovableArea');
     const immovableArea =
       immovableRaw !== undefined && String(immovableRaw).trim() !== ''
         ? Number(immovableRaw)
@@ -470,6 +526,9 @@ export class CustomerService {
     if (!feeStartDate) missing.push('物业费起始日期');
     if (missing.length) {
       throw new Error(`必填项不完整：${missing.join('、')}（身份证、不动产权证面积可选；权证面积空则按合同面积）`);
+    }
+    if (!isValidPhone(phone)) {
+      throw new Error(`手机号格式不正确：${String(phoneRaw ?? phone)}`);
     }
     if (paidMonths < 0 || !Number.isFinite(paidMonths)) {
       throw new Error('已缴月数须为 ≥0 的整数');
@@ -521,18 +580,6 @@ export class CustomerService {
     return n;
   }
 
-  /** 瞬时时间 → 东八区日历日 YYYY-MM-DD（避免 ISO/UTC 截出前一天） */
-  private formatShanghaiDate(d: Date): string {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Shanghai',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(d);
-    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '01';
-    return `${get('year')}-${get('month')}-${get('day')}`;
-  }
-
   /**
    * 导入日期统一为 YYYY-MM-DD（东八区日历日）。
    * 注意：前端 XLSX cellDates 后经 JSON 会变成如 2022-12-31T16:00:00.000Z（实为北京时间 2023-01-01），
@@ -544,23 +591,23 @@ export class CustomerService {
       throw new Error('日期不能为空');
     }
     if (v instanceof Date && !Number.isNaN(v.getTime())) {
-      return this.formatShanghaiDate(v);
+      return excelInstantToYmd(v);
     }
     // Excel 序列日（含数字字符串 "44927"）
     const asNum = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : NaN;
     if (Number.isFinite(asNum) && asNum > 20000 && asNum < 80000) {
-      const epoch = Date.UTC(1899, 11, 30);
-      const d = new Date(epoch + Math.round(asNum) * 86400000);
-      const y = d.getUTCFullYear();
-      const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-      const day = String(d.getUTCDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
+      return excelSerialToYmd(asNum);
     }
     const raw = String(v).trim();
     // 中文日期 2023年1月1日
     const cn = raw.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/);
     if (cn) {
       return `${cn[1]}-${cn[2].padStart(2, '0')}-${cn[3].padStart(2, '0')}`;
+    }
+    // 先识别 ISO，避免把 2017-02-28T15:59:17.000Z 里的小数点替换掉
+    if (/^\d{4}-\d{1,2}-\d{1,2}[T\s]/.test(raw)) {
+      const d = new Date(raw);
+      if (!Number.isNaN(d.getTime())) return excelInstantToYmd(d);
     }
     const s = raw.replace(/\//g, '-').replace(/\./g, '-');
     // 纯日期 2023-1-1 / 2023-01-01（无时分秒）→ 按字面日历日，禁止再按 UTC 截断
@@ -572,11 +619,6 @@ export class CustomerService {
     const ym = s.match(/^(\d{4})-(\d{1,2})$/);
     if (ym) {
       return `${ym[1]}-${ym[2].padStart(2, '0')}-01`;
-    }
-    // 带时间的 ISO / 空格时间：按东八区取日历日（避免 2022-12-31T16:00:00.000Z → 截成 12-31）
-    if (/^\d{4}-\d{1,2}-\d{1,2}[T\s]/.test(s)) {
-      const d = new Date(s);
-      if (!Number.isNaN(d.getTime())) return this.formatShanghaiDate(d);
     }
     throw new Error(`无法识别的日期：${raw}`);
   }
@@ -1258,6 +1300,9 @@ export class CustomerService {
       deliveryDate: customer.deliveryDate,
       depositBalanceYuan: (customer.depositBalanceFen ?? 0) / 100,
       houseStatus: customer.houseStatus,
+      paidMonths: this.paidMonthsOf(
+        await this.ledgerRepo.find({ where: { companyId, customerId: customer.id } }),
+      ),
     };
     let requestedStatus: HouseStatus | undefined;
     for (const [key, value] of Object.entries(patch)) {
@@ -1268,7 +1313,7 @@ export class CustomerService {
         }
         continue;
       }
-      if (key === 'ext' || key === 'roomNo') continue;
+      if (key === 'ext' || key === 'roomNo' || key === 'paidMonths') continue;
       const handler = allowedFields[key];
       if (handler) handler(value);
     }
@@ -1343,6 +1388,10 @@ export class CustomerService {
 
     await this.customerRepo.save(customer);
 
+    if (patch.paidMonths !== undefined) {
+      await this.applyAdminPaidMonths(companyId, userId, customer, patch.paidMonths, trackable);
+    }
+
     const newSnapshot: Record<string, unknown> = {
       name: customer.name,
       phone: CryptoService.maskPhone(this.crypto.decrypt(customer.phoneEncrypted)),
@@ -1357,6 +1406,7 @@ export class CustomerService {
       decorateDate: customer.decorateDate,
       deliveryDate: customer.deliveryDate,
       depositBalanceYuan: (customer.depositBalanceFen ?? 0) / 100,
+      paidMonths: trackable['paidMonths'],
     };
     const changedAt = new Date().toISOString();
     for (const key of Object.keys(trackable)) {

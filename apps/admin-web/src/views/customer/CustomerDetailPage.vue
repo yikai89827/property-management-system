@@ -42,6 +42,7 @@
             </el-descriptions-item>
             <el-descriptions-item label="房屋状态">{{ statusLabels[detail.houseStatus] ?? detail.houseStatus }}</el-descriptions-item>
             <el-descriptions-item label="物业费起始">{{ detail.feeStartDate }}</el-descriptions-item>
+            <el-descriptions-item label="已缴月数">{{ feeStatus?.paidMonths ?? '—' }}</el-descriptions-item>
             <el-descriptions-item label="装修报备时间">{{ detail.decorateDate ?? '未报备' }}</el-descriptions-item>
             <el-descriptions-item label="交房时间">{{ detail.deliveryDate ? formatDate(detail.deliveryDate) : '未交房' }}</el-descriptions-item>
             <el-descriptions-item label="装修押金余额">{{ Math.round((detail.depositBalanceFen ?? 0) / 100) }} 元</el-descriptions-item>
@@ -278,6 +279,10 @@
         <el-form-item label="物业费起始" required>
           <el-date-picker v-model="editForm.feeStartDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
         </el-form-item>
+        <el-form-item v-if="canEditPaidMonths" label="已缴月数">
+          <el-input-number v-model="editForm.paidMonths" :min="0" :precision="0" :step="1" />
+          <span style="margin-left: 8px">个月</span>
+        </el-form-item>
         <el-form-item label="交房时间">
           <el-date-picker
             v-model="editForm.deliveryDate"
@@ -303,7 +308,7 @@
           <el-input-number v-model="editForm.depositBalanceYuan" :min="0" :precision="0" :step="100" />
           <span style="margin-left: 8px">元</span>
         </el-form-item>
-        <p class="status-tip edit-profile-tip">两面积均需维护；项目可按多个生效日分别切换合同/权证面积，并独立维护物业费单价节点。填写交房时间后，未交房会自动改为未装修。装修时间请在页面下方「装修报备」登记。</p>
+        <p class="status-tip edit-profile-tip">两面积均需维护；项目可按多个生效日分别切换合同/权证面积，并独立维护物业费单价节点。填写交房时间后，未交房会自动改为未装修。装修时间请在页面下方「装修报备」登记。已缴月数仅管理员可改，用于纠正期初台账；不能小于收款单已覆盖的月数。</p>
       </el-form>
       <template #footer>
         <el-button @click="editVisible = false">取消</el-button>
@@ -348,6 +353,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import {
+  BuiltInRoles,
   HOUSE_STATUS_LABELS,
   HOUSE_STATUS_OPTIONS,
   HouseStatus,
@@ -366,6 +372,11 @@ const route = useRoute();
 const auth = useAuthStore();
 const customerId = computed(() => Number(route.params.id));
 const canEditProfile = computed(() => auth.hasPermission(PermissionCodes.CUSTOMER_UPDATE));
+const canEditPaidMonths = computed(() =>
+  (auth.userInfo?.roles ?? []).some(
+    (r) => r.code === BuiltInRoles.COMPANY_ADMIN || r.code === BuiltInRoles.PROJECT_ADMIN,
+  ),
+);
 const canDecorate = computed(() => auth.hasPermission(PermissionCodes.CUSTOMER_DECORATE));
 const houseStatusOptions = HOUSE_STATUS_OPTIONS;
 const detail = ref<Record<string, any> | null>(null);
@@ -422,6 +433,7 @@ const editForm = reactive({
   houseArea: 0,
   immovableArea: 0 as number,
   feeStartDate: '',
+  paidMonths: 0,
   deliveryDate: '' as string | undefined,
   houseStatus: HouseStatus.UNDELIVERED as string,
   contractDate: '' as string | undefined,
@@ -484,6 +496,7 @@ function openEdit() {
       ? Number((detail.value.immovableAreaFen / 100).toFixed(2))
       : Number(((detail.value.houseAreaFen ?? 0) / 100).toFixed(2));
   editForm.feeStartDate = detail.value.feeStartDate ?? '';
+  editForm.paidMonths = Number(feeStatus.value?.paidMonths ?? 0);
   editForm.deliveryDate = detail.value.deliveryDate || undefined;
   editForm.houseStatus = normalizeHouseStatus(detail.value.houseStatus);
   if (editForm.deliveryDate && editForm.houseStatus === HouseStatus.UNDELIVERED) {
@@ -522,6 +535,7 @@ async function submitEdit() {
       houseArea: editForm.houseArea,
       immovableArea: editForm.immovableArea,
       feeStartDate: editForm.feeStartDate,
+      ...(canEditPaidMonths.value ? { paidMonths: editForm.paidMonths } : {}),
       deliveryDate: editForm.deliveryDate || '',
       houseStatus: editForm.houseStatus,
       contractDate: editForm.contractDate || '',

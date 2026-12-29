@@ -102,7 +102,7 @@
     >
       <el-alert type="info" :closable="false" show-icon class="import-tip-alert">
         <template #title>
-          请先下载模板，按列填写后上传。必填：房号、姓名、手机号、合同面积、物业费起始日期。不动产权证面积可空，空则按合同面积。另支持「已缴月数」、交房时间与装修押金余额作为期初台账；未填项目时使用当前顶部项目。失败行会给出具体原因，可下载失败清单。
+          请先下载模板，按列填写后上传。必填：房号、姓名、手机号、合同面积、物业费起始日期。也支持台账列名如「房屋合同面积」「不动产权面积」「身份证号（选填）」。不动产权证面积可空，空则按合同面积。另支持「已缴月数」、交房时间与装修押金余额作为期初台账；未填项目时使用当前顶部项目。失败行会给出具体原因，可下载失败清单。
         </template>
       </el-alert>
 
@@ -623,10 +623,32 @@ function clearImportFile() {
 
 /** 是否像日期列名（排除「装修押金余额」等金额列，避免把 0/2096 误当成 Excel 日期序列） */
 function looksLikeDateHeader(key: string): boolean {
-  if (/押金|余额|金额|费用|月数|面积|单价|元/i.test(key)) return false;
+  const k = key.replace(/\s+/g, '');
+  if (/押金|余额|金额|月数|面积|单价/i.test(k)) return false;
+  // 「物业费起始日期」含「费用」，不能按金额列排除
+  if (/费用/i.test(k) && !/起始日期|起始时间/.test(k)) return false;
   return /日期|时间|交房时间|交房日期|装修日期|装修时间|合同日期|起始日期|feeStart|decorateDate|deliveryDate|contractDate/i.test(
-    key,
+    k,
   );
+}
+
+function excelSerialToYmd(serial: number): string {
+  const epoch = Date.UTC(1899, 11, 30);
+  const dt = new Date(epoch + Math.round(serial) * 86400000);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** SheetJS cellDates 常把日历日写成前一日 15:59:17，按最接近的 Excel 序列日还原 */
+function excelInstantToYmd(dt: Date): string {
+  const serial = Math.round((dt.getTime() - Date.UTC(1899, 11, 30)) / 86400000);
+  if (serial > 20000 && serial < 80000) return excelSerialToYmd(serial);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 /**
@@ -637,19 +659,11 @@ function looksLikeDateHeader(key: string): boolean {
 function excelCellToYmd(v: unknown, header = ''): unknown {
   if (v === undefined || v === null || v === '') return v;
   if (v instanceof Date && !Number.isNaN(v.getTime())) {
-    const y = v.getFullYear();
-    const m = String(v.getMonth() + 1).padStart(2, '0');
-    const d = String(v.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    return excelInstantToYmd(v);
   }
   // 仅序列号转日期；小整数（0、已缴月数、押金元）一律原样保留
   if (typeof v === 'number' && Number.isFinite(v) && v > 20000 && v < 80000 && looksLikeDateHeader(header)) {
-    const epoch = Date.UTC(1899, 11, 30);
-    const dt = new Date(epoch + Math.round(v) * 86400000);
-    const y = dt.getUTCFullYear();
-    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(dt.getUTCDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    return excelSerialToYmd(v);
   }
   if (typeof v === 'string') {
     const s = v.trim();
@@ -666,10 +680,7 @@ function excelCellToYmd(v: unknown, header = ''): unknown {
       if (/^\d{4}-\d{2}-\d{2}T/.test(s) || /^\d{4}-\d{2}-\d{2} /.test(s)) {
         const dt = new Date(s);
         if (!Number.isNaN(dt.getTime())) {
-          const y = dt.getFullYear();
-          const m = String(dt.getMonth() + 1).padStart(2, '0');
-          const d = String(dt.getDate()).padStart(2, '0');
-          return `${y}-${m}-${d}`;
+          return excelInstantToYmd(dt);
         }
       }
     }
@@ -731,7 +742,7 @@ async function submitImport() {
       defaultProjectId: pid,
       confirmProfile: importConfirmProfile.value,
       rows: importRows.value,
-    });
+    }, { timeout: 120000 });
     ElMessage.success(`导入完成：成功 ${importResult.value.successCount}，失败 ${importResult.value.failedCount}`);
     if (importResult.value.failedCount > 0) {
       ElMessage.warning('部分行导入失败，请查看失败原因或下载失败清单');
@@ -842,7 +853,7 @@ async function submitDecorateImport() {
       defaultProjectId: pid,
       autoMarkDelivered: decorateAutoDeliver.value,
       rows: decorateRows.value,
-    });
+    }, { timeout: 120000 });
     ElMessage.success(
       `报备导入完成：成功 ${decorateImportResult.value.successCount}，失败 ${decorateImportResult.value.failedCount}`,
     );

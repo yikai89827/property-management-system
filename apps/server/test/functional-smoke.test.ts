@@ -148,6 +148,13 @@ describe('功能测试 / 冒烟测试', () => {
       token,
     );
     expect(byName.json.data.list.some((c) => c.id === customerId)).toBe(true);
+
+    const patched = await api<{ id: number }>('PATCH', `/customers/${customerId}`, token, {
+      paidMonths: 6,
+    });
+    expect(patched.json.code).toBe(0);
+    const fee = await api<{ paidMonths: number }>('GET', `/fees/fee-status?customerId=${customerId}`, token);
+    expect(fee.json.data.paidMonths).toBe(6);
   });
 
   it('软删后可用同一编号重建车库和充电桩', async () => {
@@ -184,6 +191,81 @@ describe('功能测试 / 冒烟测试', () => {
     expect(pileAgain.json.code).toBe(0);
     expect(pileAgain.json.data.code).toBe('P-01');
   });
+
+  it('客户导入识别台账列名且大体量请求不被拒', async () => {
+    const imported = await api<{
+      successCount: number;
+      failedCount: number;
+      failed: { reason: string }[];
+    }>('POST', '/customers/import', token, {
+      defaultProjectId: projectId,
+      confirmProfile: true,
+      rows: [
+        {
+          房号: '2-201',
+          姓名: '台账户',
+          手机号: '13900001111',
+          '身份证号（选填）': '',
+          '房屋性质\n（住房/门面一楼/门面二楼）': '住房',
+          房屋合同面积: 88.5,
+          不动产权面积: 87.2,
+          物业费起始日期: '2017-02-28T15:59:17.000Z',
+          已缴月数: 0,
+          交房时间: '2017-02-28T15:59:17.000Z',
+          '房屋状态\n（未装修/已装修）': '已装修',
+          '住户类型（业主/租户）': '业主',
+        },
+      ],
+    });
+    expect(imported.status).toBe(201);
+    expect(imported.json.code).toBe(0);
+    expect(imported.json.data.failed).toEqual([]);
+    expect(imported.json.data.successCount).toBe(1);
+
+    const listed = await api<{ list: { id: number; roomNo: string; deliveryDate?: string | null }[] }>(
+      'GET',
+      `/customers?projectId=${projectId}&keyword=2-201&page=1&pageSize=20`,
+      token,
+    );
+    const row = listed.json.data.list.find((c) => c.roomNo === '2-201');
+    expect(row).toBeTruthy();
+    expect(row?.deliveryDate).toBe('2017-03-01');
+    const detail = await api<{ feeStartDate?: string; houseAreaFen?: number }>(
+      'GET',
+      `/customers/${row!.id}`,
+      token,
+    );
+    expect(detail.json.data.feeStartDate).toBe('2017-03-01');
+    expect(detail.json.data.houseAreaFen).toBe(8850);
+
+    const bulkyRows = Array.from({ length: 430 }, (_, i) => ({
+      项目编号: projectId,
+      项目名称: '冒烟测试小区',
+      房号: `9-${i + 1}`,
+      姓名: `大体量${i + 1}`,
+      手机号: `139${String(10000000 + i).padStart(8, '0')}`,
+      '身份证号（选填）': '',
+      '房屋性质\n（住房/门面一楼/门面二楼）': '住房',
+      房屋合同面积: 80.12,
+      不动产权面积: 79.56,
+      物业费起始日期: '2018-01-01',
+      已缴月数: 0,
+      交房时间: '2017-12-20',
+      装修押金余额: 0,
+      '房屋状态\n（未装修/已装修）': '已装修',
+      '住户类型（业主/租户）': '业主',
+      合同日期: '2016-12-15',
+      装修日期: '2018-03-01',
+    }));
+    expect(JSON.stringify({ defaultProjectId: projectId, rows: bulkyRows }).length).toBeGreaterThan(100_000);
+    const bulky = await api<{ successCount: number; failedCount: number }>('POST', '/customers/import', token, {
+      defaultProjectId: projectId,
+      rows: bulkyRows,
+    });
+    expect(bulky.status).not.toBe(413);
+    expect(bulky.json.code).toBe(0);
+    expect(bulky.json.data.successCount).toBe(430);
+  }, 60000);
 
   it('其他缴费导入无法识别的收款方式会失败', async () => {
     const imported = await api<{ successCount: number; failed: { reason: string }[] }>(
