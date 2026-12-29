@@ -54,8 +54,9 @@ describe('客户导入：台账列名、手机号与日期', () => {
 
   it('服务端提高 JSON 体积上限以承接整本台账导入', () => {
     const main = readFileSync(path.resolve(__dirname, '../src/main.ts'), 'utf8');
-    expect(main).toContain("json({ limit: '10mb' })");
+    expect(main).toContain("useBodyParser('json', { limit: '10mb' })");
     expect(main).toContain('bodyParser: false');
+    expect(main).not.toContain("from 'express'");
   });
 
   it('ISO 日期解析先于小数点替换', () => {
