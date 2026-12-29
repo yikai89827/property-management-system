@@ -69,6 +69,7 @@ describe('近期修复：导入收款方式与收款单预览', () => {
     expect(src).not.toMatch(/>收费标准</);
     expect(src).toContain('已作废');
     expect(src).toContain('void-watermark');
+    expect(src.replace(/\r\n/g, '\n')).toContain('.receipt-preview {\n  background: #fff;\n  color: #111;');
   });
 
   it('关联业主检索按姓名或房号', () => {

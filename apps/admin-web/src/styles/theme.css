@@ -40,6 +40,25 @@ html.dark .el-card {
   --el-card-bg-color: var(--pms-surface);
 }
 
+/* 白底收款单始终用深色字，避免暗色主题浅字落在纸面上 */
+.receipt-preview,
+.receipt-print-area,
+.receipt-copy {
+  color: #111;
+  background: #fff;
+}
+.receipt-copy .title,
+.receipt-copy .grid,
+.receipt-copy .items th,
+.receipt-copy .items td,
+.receipt-copy .sign-row {
+  color: #111;
+}
+.receipt-copy .basis,
+.receipt-copy .remark {
+  color: #222;
+}
+
 html.pms-license-restricted .receipt-print-area,
 html.pms-license-restricted .receipt-preview {
   position: relative;
