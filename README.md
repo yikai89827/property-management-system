@@ -127,16 +127,17 @@ bash deploy/restore-pms.sh /opt/pms/backup/pms-20261210-103000.tar.gz
 开发机打包前后端部署 zip：
 
 ```powershell
-pnpm pack:release
-# 或双击仓库根目录 打包部署包.bat
+pnpm pack:release   # 完整部署包，含 node_modules
+pnpm pack:update    # 更新包；依赖未变时不含 node_modules
+# 或双击仓库根目录 打包部署包.bat / 打包更新包.bat
 ```
 
-产物在 `release/pms-release.zip`。拷到目标机解压后：
+完整包在 `release/pms-release.zip`，更新包在 `release/pms-update.zip`。首次部署解压完整包后：
 
 - Windows：双击 `一键部署.bat`
 - Linux：`bash 一键部署.sh`
 
-脚本会检查/安装 Node.js 20、安装后端依赖、生成 `.env` 并启动。管理端默认 `http://本机IP/`（80 不可用时为 `http://本机IP:8080/`），业主端 `/h5/`。升级时保留 `app/server/data` 与 `app/server/.env`。
+以后更新把 `pms-update.zip` 放到原部署目录，再运行 `更新.bat` / `bash update.sh`。不要解压后替换整个 `app` 文件夹。脚本会保留 `app/server/data`（含授权文件 `license.lic`）、`app/server/.env` 与已有 `node_modules`。业务库缺失时启动会拒绝自动新建空库。目标机先安装 Node.js 22 安装版。脚本会检查 Node.js 22、安装后端依赖、生成 `.env` 并启动。管理端默认 `http://本机IP/`（80 不可用时为 `http://本机IP:8080/`），业主端 `/h5/`。日常可双击 `启动.bat` / `停止.bat` / `备份.bat` / `还原.bat`。还原请选清空之前、库文件更大的那份备份，并同时恢复同一次备份里的 `.env`。
 
 ## 生产部署注意
 

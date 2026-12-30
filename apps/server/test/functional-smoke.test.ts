@@ -267,6 +267,66 @@ describe('功能测试 / 冒烟测试', () => {
     expect(bulky.json.data.successCount).toBe(430);
   }, 60000);
 
+  it('同一人同电话可分别导入门面一楼与二楼', async () => {
+    const imported = await api<{
+      successCount: number;
+      failedCount: number;
+      failed: { reason: string }[];
+    }>('POST', '/customers/import', token, {
+      defaultProjectId: projectId,
+      rows: [
+        {
+          房号: 'MD-01',
+          姓名: '门面业主',
+          手机号: '13700001111',
+          房屋性质: '门面一楼',
+          房屋合同面积: 40,
+          不动产权面积: 40,
+          物业费起始日期: '2020-01-01',
+        },
+        {
+          房号: 'MD-01',
+          姓名: '门面业主',
+          手机号: '13700001111',
+          房屋性质: '门面二楼',
+          房屋合同面积: 40,
+          不动产权面积: 40,
+          物业费起始日期: '2020-01-01',
+        },
+      ],
+    });
+    expect(imported.json.code).toBe(0);
+    expect(imported.json.data.failed).toEqual([]);
+    expect(imported.json.data.successCount).toBe(2);
+
+    const listed = await api<{ list: { id: number; roomNo: string; propertyType?: string }[] }>(
+      'GET',
+      `/customers?projectId=${projectId}&keyword=MD-01&page=1&pageSize=20`,
+      token,
+    );
+    const floors = listed.json.data.list.filter((c) => c.roomNo === 'MD-01');
+    expect(floors).toHaveLength(2);
+    expect(new Set(floors.map((c) => c.propertyType))).toEqual(new Set(['COMMERCIAL_L1', 'COMMERCIAL_L2']));
+
+    const ambiguous = await api<{ candidates?: { id: number }[] }>(
+      'POST',
+      '/fees/preview/property',
+      token,
+      { projectId: String(projectId), roomNo: 'MD-01' },
+    );
+    expect(ambiguous.json.code).not.toBe(0);
+    expect(ambiguous.json.data?.candidates?.length).toBe(2);
+
+    const picked = await api<{ customer: { id: number; propertyType: string } }>(
+      'POST',
+      '/fees/preview/property',
+      token,
+      { projectId: String(projectId), roomNo: 'MD-01', customerId: floors[0].id },
+    );
+    expect(picked.json.code).toBe(0);
+    expect(picked.json.data.customer.id).toBe(floors[0].id);
+  });
+
   it('其他缴费导入无法识别的收款方式会失败', async () => {
     const imported = await api<{ successCount: number; failed: { reason: string }[] }>(
       'POST',

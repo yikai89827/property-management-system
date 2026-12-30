@@ -31,7 +31,10 @@ http.interceptors.response.use(
         if (window.location.hash !== '#/login') window.location.hash = '#/login';
         return Promise.reject(body);
       }
-      ElMessage.error(body.message || '操作失败');
+      const candidates = body.data && typeof body.data === 'object' ? (body.data as { candidates?: unknown }).candidates : undefined;
+      if (!Array.isArray(candidates) || candidates.length < 2) {
+        ElMessage.error(body.message || '操作失败');
+      }
       return Promise.reject(body);
     }
     return body;
@@ -43,7 +46,10 @@ http.interceptors.response.use(
       localStorage.removeItem('pms_access_token');
       window.location.hash = '#/login';
     }
-    ElMessage.error(message);
+    const candidates = body?.data && typeof body.data === 'object' ? body.data.candidates : undefined;
+    if (!Array.isArray(candidates) || candidates.length < 2) {
+      ElMessage.error(message);
+    }
     return Promise.reject(body ?? error);
   },
 );

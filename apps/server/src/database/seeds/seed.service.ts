@@ -67,6 +67,33 @@ export class SeedService implements OnModuleInit {
       this.logger.warn(`sequence_daily migrate skipped: ${String(e)}`);
     }
 
+    // 0.05 客户档案唯一键：同项目同房号允许房屋性质不同（门面一楼/二楼）
+    try {
+      await this.dataSource.query(
+        `UPDATE customer SET property_type = 'COMMERCIAL_L1' WHERE property_type = 'COMMERCIAL'`,
+      );
+      const indexes: { name: string; unique: number }[] = await this.dataSource.query(`PRAGMA index_list('customer')`);
+      for (const idx of indexes) {
+        if (!idx.unique) continue;
+        const cols: { name: string }[] = await this.dataSource.query(`PRAGMA index_info('${idx.name}')`);
+        const names = cols.map((c) => c.name);
+        const isOldRoomUnique =
+          names.length === 3 &&
+          names.includes('company_id') &&
+          names.includes('project_id') &&
+          names.includes('room_no');
+        if (isOldRoomUnique) {
+          await this.dataSource.query(`DROP INDEX IF EXISTS "${idx.name}"`);
+          this.logger.log(`customer: dropped old unique index ${idx.name}`);
+        }
+      }
+      await this.dataSource.query(
+        `CREATE UNIQUE INDEX IF NOT EXISTS IDX_customer_company_project_room_type ON customer (company_id, project_id, room_no, property_type)`,
+      );
+    } catch (e) {
+      this.logger.warn(`customer room unique migrate skipped: ${String(e)}`);
+    }
+
     // 0.1 公司表升级：登录空闲超时（分钟）
     try {
       const companyCols: { name: string }[] = await this.dataSource.query(`PRAGMA table_info('company')`);

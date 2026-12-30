@@ -17,6 +17,7 @@
       <el-descriptions title="客户信息" :column="4" border>
         <el-descriptions-item label="姓名">{{ previewData.customer.name }}</el-descriptions-item>
         <el-descriptions-item label="房号">{{ previewData.customer.roomNo }}</el-descriptions-item>
+        <el-descriptions-item label="房屋性质">{{ propertyTypeLabel(previewData.customer.propertyType) }}</el-descriptions-item>
         <el-descriptions-item label="面积">{{ (previewData.customer.houseAreaFen / 100).toFixed(2) }}㎡</el-descriptions-item>
         <el-descriptions-item label="状态">{{ previewData.customer.houseStatusLabel }}</el-descriptions-item>
         <el-descriptions-item label="物业费起始">{{ previewData.customer.feeStartDate ?? '—' }}</el-descriptions-item>
@@ -115,16 +116,23 @@
         @close="receiptVisible = false"
       />
     </el-dialog>
+    <RoomCustomerPickDialog
+      v-model="pickVisible"
+      :candidates="candidates"
+      @confirm="confirmPick"
+      @cancel="cancelPick"
+    />
   </el-card>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
   DISCOUNT_TYPE_LABELS,
   DiscountType,
   FEE_ITEM_LABELS,
+  PROPERTY_TYPE_LABELS,
   parseVacantDiscountPolicy,
   vacantDiscountPeriodHint,
   VacantDiscountPolicy,
@@ -132,17 +140,37 @@ import {
 } from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
+import { useRoomCustomerPick } from '@/composables/useRoomCustomerPick';
 import ReceiptPreview from './ReceiptPreview.vue';
+import RoomCustomerPickDialog from './RoomCustomerPickDialog.vue';
 
 const feeItemLabels = FEE_ITEM_LABELS;
 const discountLabels = DISCOUNT_TYPE_LABELS;
 const { projectName, requireProjectId } = useCurrentProject({
   onChange: () => {
     previewData.value = null;
+    resetCustomerId();
   },
 });
+const {
+  customerId,
+  pickVisible,
+  candidates,
+  resetCustomerId,
+  rememberCustomerId,
+  askPick,
+  confirmPick,
+  cancelPick,
+} = useRoomCustomerPick();
+function propertyTypeLabel(type?: string) {
+  return PROPERTY_TYPE_LABELS[type as keyof typeof PROPERTY_TYPE_LABELS] ?? type ?? '—';
+}
 const methods = ref<{ code: string; name: string }[]>([]);
 const roomNo = ref('');
+watch(roomNo, () => {
+  resetCustomerId();
+  previewData.value = null;
+});
 const feeEndMonth = ref('');
 const loading = ref(false);
 const charging = ref(false);
@@ -245,6 +273,7 @@ async function fetchPreview(endMonth?: string) {
   return http.post<never, Record<string, any>>('/fees/preview/delivery', {
     projectId: String(pid),
     roomNo: roomNo.value,
+    customerId: customerId.value,
     feeEndMonth: endMonth || undefined,
   });
 }
@@ -255,10 +284,17 @@ async function preview() {
     const data = await fetchPreview();
     if (!data) return;
     previewData.value = data;
+    rememberCustomerId(data.customer?.id);
     feeEndMonth.value = data.feeEndMonth || data.defaultFeeEndMonth || '';
     form.deductYuan = 0;
     syncVacantPeriod();
-  } catch {
+  } catch (err) {
+    const picked = await askPick(err);
+    if (picked) {
+      loading.value = false;
+      await preview();
+      return;
+    }
     previewData.value = null;
   } finally {
     loading.value = false;
@@ -272,12 +308,18 @@ async function onFeeEndMonthChange() {
     const data = await fetchPreview(feeEndMonth.value);
     if (!data) return;
     previewData.value = data;
+    rememberCustomerId(data.customer?.id);
     syncVacantPeriod();
     if (form.discountType === DiscountType.VACANT && !vacantAllowedForRange.value) {
       form.discountYuan = 0;
     }
-  } catch {
-    // 拦截器已提示
+  } catch (err) {
+    const picked = await askPick(err);
+    if (picked) {
+      loading.value = false;
+      await onFeeEndMonthChange();
+      return;
+    }
   } finally {
     loading.value = false;
   }
@@ -310,6 +352,7 @@ async function submit() {
     const data = await http.post<never, Record<string, any>>('/charges/delivery', {
       projectId: String(pid),
       roomNo: roomNo.value,
+      customerId: customerId.value ?? previewData.value?.customer?.id,
       feeEndMonth: feeEndMonth.value || undefined,
       discountType: form.discountType || undefined,
       discountAmount: form.discountYuan > 0 ? yuanToFen(form.discountYuan) : undefined,
@@ -361,6 +404,7 @@ async function submit() {
     );
     previewData.value = null;
     roomNo.value = '';
+    resetCustomerId();
     feeEndMonth.value = '';
     vacantPeriod.value = null;
   } catch {

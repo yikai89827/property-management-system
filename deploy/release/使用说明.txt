@@ -1,29 +1,55 @@
 物业管理系统 部署包
 
-一、拷贝
-把 zip 拷到目标电脑，解压到例如 D:\pms 或 /opt/pms。
+一、准备
+目标机先安装 Node.js 22 的 Windows x64 安装版，勾选 Add to PATH。
+下载：https://nodejs.org/
+安装后重新打开命令行，执行 node -v，应显示 v22.x.x。
 
-二、一键部署
+二、拷贝
+首次部署用完整包 pms-release.zip，解压到例如 D:\pms-release。
+以后更新用更新包 pms-update.zip，放到原部署目录后双击「更新.bat」。不要换新路径。
+不要用资源管理器把 zip 解压后替换整个 app 文件夹。zip 里没有业务库，替换 app 会把 app\server\data 和 .env 一起删掉。
+
+三、一键部署
 Windows：双击「一键部署.bat」
 Linux：  bash 一键部署.sh
+更新：把 pms-update.zip 放到原部署目录，Windows 双击「更新.bat」，Linux 执行 bash update.sh
 
 脚本会：
-1. 检查本机 Node.js 20+，没有则下载便携版到 runtime\node
+1. 检查本机已安装的 Node.js 22
 2. 安装后端运行依赖
 3. 首次部署生成随机密钥和 .env
 4. 启动后端和网站入口
 
-三、访问
+四、访问
 部署结束后窗口会打印地址，一般为：
   管理端  http://本机IP:8080/   （若 80 端口可用则是 http://本机IP/）
   业主端  http://本机IP:8080/h5/
 初始账号：admin / admin123
 登录后到「系统配置」填写 License。
 
-四、日常
+五、日常
 启动：启动.bat  或  bash start.sh
 停止：停止.bat  或  bash stop.sh
-业务数据在 app\server\data\ ，升级时请保留该目录和 app\server\.env
+备份：备份.bat  或  bash backup.sh
+还原：还原.bat  或  bash restore.sh
+备份结果在 backup\pms-时间戳\ 和 backup\pms-时间戳.zip，内含数据库、.env、授权文件 license.lic 和各模块 Excel。
+业务数据在 app\server\data\ ，授权文件是 app\server\data\license.lic。升级时请保留该目录、app\server\.env 和 app\server\node_modules。
+依赖未变化时，更新包不含 node_modules。
 
-五、注意
-Windows 打包的 zip 默认可直接在 Windows x64 目标机使用。若拷到 Linux，一键部署会检测并重新安装匹配本机的后端依赖（需要能访问 npm）。
+还原前先停止服务。Windows 双击「还原.bat」，按列表选择清空之前、库文件更大的那份备份，输入 YES。
+还原会写回 app\server\data\pms.db、同备份里的 .env 和 license.lic，并删除 pms.db-wal / pms.db-shm。
+当前被清空的库会先暂存到 backup\pre-restore-时间戳\。
+若最新备份是清空之后打的，不要用它，改选更早、更大的一份。
+.env 必须和这份库是同一次备份，否则加密的手机号、身份证无法解密。
+
+
+六、守护（开机自启、崩溃拉起）
+管理员运行：安装守护.bat
+卸载守护：卸载守护.bat
+手动停止后不会被守护自动拉起；再运行 启动.bat 后恢复守护。
+升级部署包后请再运行一次 安装守护.bat，以便守护脚本同步最新逻辑。
+
+七、注意
+Windows 打包的 zip 已包含按 Node.js 22 编译好的后端依赖。目标机只需安装 Node.js 22 安装版，不要删除 app\server\node_modules，不要在客户机执行 npm install，也不需要安装 Python。
+业务库缺失时，启动和一键部署都会拒绝自动新建空库。请先还原备份。

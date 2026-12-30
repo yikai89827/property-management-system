@@ -86,6 +86,12 @@
           <el-button type="primary" size="large" :loading="charging" native-type="submit">提交缴费</el-button>
         </el-form-item>
       </el-form>
+      <RoomCustomerPickDialog
+        v-model="pickVisible"
+        :candidates="candidates"
+        @confirm="confirmPick"
+        @cancel="cancelPick"
+      />
     </el-card>
 
     <el-card style="margin-top: 16px">
@@ -222,17 +228,29 @@ import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/const
 import { http } from '@/api/request';
 import { useAuthStore } from '@/stores/auth';
 import { useCurrentProject } from '@/composables/useCurrentProject';
+import { useRoomCustomerPick } from '@/composables/useRoomCustomerPick';
 import { formatDateTime } from '@/utils/format';
 import ReceiptPreview from './ReceiptPreview.vue';
+import RoomCustomerPickDialog from './RoomCustomerPickDialog.vue';
 
 const route = useRoute();
 const auth = useAuthStore();
 const { projectName, requireProjectId } = useCurrentProject({
   onChange: () => {
+    resetCustomerId();
     void loadList();
     void loadParkingOptions();
   },
 });
+const {
+  customerId,
+  pickVisible,
+  candidates,
+  resetCustomerId,
+  askPick,
+  confirmPick,
+  cancelPick,
+} = useRoomCustomerPick();
 
 const categoryCode = computed(() => String(route.params.categoryCode ?? '').toUpperCase());
 const categoryName = computed(
@@ -328,6 +346,7 @@ async function submit() {
     const data = await http.post<never, Record<string, any>>('/charges/other', {
       projectId: String(pid),
       roomNo: roomNo.value || undefined,
+      customerId: customerId.value,
       feeCategoryCode: categoryCode.value,
       amount: yuanToFen(amountYuan.value),
       discountAmount: discountYuan.value > 0 ? yuanToFen(discountYuan.value) : undefined,
@@ -368,6 +387,7 @@ async function submit() {
         : `缴费成功，单据编号 ${data.orderNo}`,
     );
     roomNo.value = '';
+    resetCustomerId();
     parkingSpaceId.value = undefined;
     payerName.value = '';
     payerPhone.value = '';
@@ -377,8 +397,13 @@ async function submit() {
     amountYuan.value = 100;
     discountYuan.value = 0;
     await loadList();
-  } catch {
-    /* interceptor */
+  } catch (err) {
+    const picked = await askPick(err);
+    if (picked) {
+      charging.value = false;
+      await submit();
+      return;
+    }
   } finally {
     charging.value = false;
   }
@@ -516,6 +541,10 @@ async function searchCustomers(keyword: string) {
     customerOptions.value = [];
   }
 }
+
+watch(roomNo, () => {
+  resetCustomerId();
+});
 
 watch(
   () => categoryCode.value,

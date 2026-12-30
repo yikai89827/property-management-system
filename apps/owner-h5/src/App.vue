@@ -11,13 +11,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { onMounted, ref } from 'vue';
 import { useTheme } from './theme';
 import { http } from './api/request';
 
 const { mode, isDark, toggle } = useTheme();
-const route = useRoute();
 const trial = ref(false);
 const restricted = ref(false);
 
@@ -35,13 +33,6 @@ async function loadLicenseStatus() {
 onMounted(() => {
   void loadLicenseStatus();
 });
-
-watch(
-  () => route.fullPath,
-  () => {
-    void loadLicenseStatus();
-  },
-);
 </script>
 
 <style>

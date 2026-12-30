@@ -18,11 +18,12 @@
     "restore": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/restore-pms.ps1",
     "publish:prod": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/publish.ps1",
     "pack:release": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/pack-release.ps1",
+    "pack:update": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/pack-release.ps1 -Update",
     "publish:license": "powershell -NoProfile -ExecutionPolicy Bypass -File ./deploy/publish-license.ps1",
     "obfuscate:server": "node ./scripts/obfuscate-server.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "devDependencies": {
     "javascript-obfuscator": "^5.12.1"

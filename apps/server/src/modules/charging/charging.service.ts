@@ -189,6 +189,7 @@ export class ChargingService {
   async chargeDelivery(input: {
     projectId: number;
     roomNo: string;
+    customerId?: number;
     discountType?: DiscountType;
     discountAmount?: number;
     depositDeduct?: number;
@@ -204,7 +205,9 @@ export class ChargingService {
     const directPost = await this.canDirectPost(companyId, userId);
 
     this.tenantService.assertProjectAccess(input.projectId);
-    const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
+    const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo, {
+      customerId: input.customerId,
+    });
 
     return this.dataSource.transaction(async (manager) => {
       // ① 客户与项目（事务内按已解析档案复查，房号支持栋号/连号宽松匹配）
@@ -480,6 +483,7 @@ export class ChargingService {
   async chargeProperty(input: {
     projectId: number;
     roomNo: string;
+    customerId?: number;
     months: number;
     startMonth: string;
     discountType?: DiscountType;
@@ -494,7 +498,9 @@ export class ChargingService {
     const prefix = process.env.RECEIPT_NO_PREFIX ?? 'PM';
     const seqDate = new Date().toISOString().slice(0, 10);
     const directPost = await this.canDirectPost(companyId, userId);
-    const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
+    const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo, {
+      customerId: input.customerId,
+    });
 
     return this.dataSource.transaction(async (manager) => {
       const customer = await manager.findOne(CustomerEntity, {
@@ -736,6 +742,8 @@ export class ChargingService {
   async chargeOther(input: {
     projectId: number;
     roomNo?: string;
+    customerId?: number;
+    propertyType?: string;
     feeCategoryCode: string;
     amount: number;
     discountAmount?: number;
@@ -916,6 +924,8 @@ export class ChargingService {
     input: {
       projectId: number;
       roomNo?: string;
+      customerId?: number;
+      propertyType?: string;
       payerKind?: string;
       payerName?: string;
       payerPhone?: string;
@@ -930,7 +940,10 @@ export class ChargingService {
       if (!input.roomNo?.trim()) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '住房缴费请填写房号');
       }
-      const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo);
+      const resolved = await this.customerService.getByRoomNo(companyId, input.projectId, input.roomNo, {
+        customerId: input.customerId,
+        propertyType: input.propertyType,
+      });
       const customer = await manager.findOne(CustomerEntity, { where: { id: resolved.id, companyId } });
       if (!customer || customer.deletedAt) throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
       return {
@@ -1175,15 +1188,19 @@ export class ChargingService {
         const paymentMethodCode = methodByCode.get(methodRaw.toUpperCase()) ?? methodByName.get(methodRaw);
         if (!paymentMethodCode) throw new Error(`收款方式无法识别：${methodRaw}`);
 
+        const propertyTypeRaw = String(get(row, '房屋性质', '物业类型', 'propertyType') ?? '').trim();
         let linkedCustomerId: number | undefined;
         if (linkedRoomNo) {
-          const linked = await this.customerService.getByRoomNo(companyId, input.projectId, linkedRoomNo);
+          const linked = await this.customerService.getByRoomNo(companyId, input.projectId, linkedRoomNo, {
+            propertyType: propertyTypeRaw || undefined,
+          });
           linkedCustomerId = linked.id;
         }
 
         await this.chargeOther({
           projectId: input.projectId,
           roomNo: roomNo || undefined,
+          propertyType: propertyTypeRaw || undefined,
           feeCategoryCode: input.feeCategoryCode,
           amount: yuanToFen(amountYuan),
           discountAmount: discountYuan > 0 ? yuanToFen(discountYuan) : undefined,

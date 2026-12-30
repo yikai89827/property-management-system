@@ -2,16 +2,40 @@
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AppServer = Join-Path $Root 'app\server'
-$RuntimeNode = Join-Path $Root 'runtime\node\node.exe'
 $PidDir = Join-Path $Root 'run'
 $LogDir = Join-Path $Root 'logs'
 $EnvFile = Join-Path $AppServer '.env'
 
 function Get-NodeExe {
-  if (Test-Path $RuntimeNode) { return $RuntimeNode }
+  $candidates = @(
+    (Join-Path $env:ProgramFiles 'nodejs\node.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'nodejs\node.exe')
+  )
   $cmd = Get-Command node -ErrorAction SilentlyContinue
-  if ($cmd) { return $cmd.Source }
-  throw '未找到 Node.js，请先运行 一键部署.bat'
+  if ($cmd) { $candidates = @($cmd.Source) + $candidates }
+  foreach ($exe in $candidates) {
+    if (-not $exe -or -not (Test-Path $exe)) { continue }
+    $ver = & $exe -v
+    if ($ver -match '^v22\.') { return $exe }
+  }
+  throw '未找到 Node.js 22，请先安装 Windows x64 安装版并重新打开窗口'
+}
+
+function Test-NativeDeps([string]$nodeExe) {
+  if (-not (Test-Path (Join-Path $AppServer 'node_modules\better-sqlite3'))) { return $false }
+  Push-Location $AppServer
+  try {
+    $probe = & $nodeExe -e "try{require('better-sqlite3');require('@pms/shared');process.stdout.write('ok')}catch(e){process.exit(1)}"
+    return ($probe -eq 'ok')
+  } catch {
+    return $false
+  } finally {
+    Pop-Location
+  }
+}
+
+function Install-NativeDeps([string]$nodeExe) {
+  throw '后端依赖无法加载。请重新解压完整部署包，保留 app\server\node_modules。客户机只需 Node.js 22，不要执行 npm install，也不需要安装 Python。'
 }
 
 function Get-EnvValue([string]$key, [string]$default) {
@@ -64,7 +88,32 @@ function Start-ApiServer([string]$nodeExe, [int]$apiPort) {
 }
 
 New-Item -ItemType Directory -Path $PidDir, $LogDir -Force | Out-Null
+$manualStopFlag = Join-Path $PidDir 'manual-stop.flag'
+if (Test-Path $manualStopFlag) {
+  Write-Host '当前为手动停止状态，守护不会自动拉起。重新启动请运行 启动.bat'
+  exit 0
+}
 $node = Get-NodeExe
+if (-not (Test-NativeDeps $node)) {
+  Write-Host '后端依赖与当前 Node 版本不匹配，正在按本机 Node 重新安装...' -ForegroundColor Yellow
+  Install-NativeDeps $node
+}
+
+$dbRel = Get-EnvValue 'DATABASE_PATH' './data/pms.db'
+if ([IO.Path]::IsPathRooted($dbRel)) {
+  $dbPath = $dbRel
+} else {
+  $dbPath = Join-Path $AppServer ($dbRel -replace '^\./', '')
+}
+if (-not (Test-Path $dbPath)) {
+  if ($env:PMS_ALLOW_NEW_DB -eq '1') {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $dbPath) -Force | Out-Null
+    Write-Host '首次部署：将创建新的业务库' -ForegroundColor Yellow
+  } else {
+    throw "未找到业务库 $dbPath。为避免自动生成空库，已停止启动。请运行 还原.bat，从 backup 里清空前的备份恢复。"
+  }
+}
+
 $apiPort = [int](Get-EnvValue 'PORT' '3000')
 
 Stop-PidFile (Join-Path $PidDir 'server.pid')
@@ -127,6 +176,19 @@ if (Test-Path $EnvFile) {
     Start-Sleep -Seconds 1
     Start-ApiServer $node $apiPort
   }
+}
+
+if ($env:PMS_FROM_WATCH -eq '1' -and (Test-Path $manualStopFlag)) {
+  & (Join-Path $Root 'stop.ps1')
+  exit 0
+}
+
+$watch = Get-ScheduledTask -TaskName 'PMS-Watch' -ErrorAction SilentlyContinue
+if ($watch -and $watch.State -eq 'Disabled') {
+  try {
+    Enable-ScheduledTask -TaskName 'PMS-Watch' | Out-Null
+    Write-Host '已重新启用守护任务 PMS-Watch'
+  } catch {}
 }
 
 Write-Host ''

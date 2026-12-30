@@ -25,7 +25,8 @@ interface VerifyResult {
 }
 
 const GRACE_MS = 72 * 60 * 60 * 1000;
-const STATUS_RECHECK_MS = 30 * 1000;
+/** 联网复检最短间隔：首页进入后校验一次，之后 6 小时内不再打授权服务 */
+const STATUS_RECHECK_MS = 6 * 60 * 60 * 1000;
 
 let lastOnlineCheckAt = 0;
 let refreshInFlight: Promise<void> | null = null;

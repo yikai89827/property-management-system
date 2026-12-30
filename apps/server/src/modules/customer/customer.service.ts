@@ -14,6 +14,7 @@ import {
   normalizeHouseStatus,
   normalizeRoomNo,
   PropertyType,
+  PROPERTY_TYPE_LABELS,
   normalizePropertyType,
   ResidentType,
   roomNoLookupCandidates,
@@ -240,19 +241,8 @@ export class CustomerService {
     }
 
     const roomNo = this.sanitizeRoomNo(input.roomNo);
-    const exists = await this.customerRepo.findOne({
-      where: { companyId, projectId: input.projectId, roomNo },
-    });
-    if (exists && !exists.deletedAt) {
-      throw new BusinessException(ErrorCodes.ROOM_NO_DUP);
-    }
-    const sameProject = await this.customerRepo.find({ where: { companyId, projectId: input.projectId } });
-    const dupNorm = sameProject.find(
-      (c) => !c.deletedAt && c.roomNo !== roomNo && normalizeRoomNo(c.roomNo) === normalizeRoomNo(roomNo),
-    );
-    if (dupNorm) {
-      throw new BusinessException(ErrorCodes.ROOM_NO_DUP, `房号与已有档案「${dupNorm.roomNo}」重复`);
-    }
+    const propertyType = normalizePropertyType(input.propertyType);
+    await this.assertRoomTypeAvailable(companyId, input.projectId, roomNo, propertyType);
 
     const person = await this.ensurePerson(companyId, {
       name: input.name,
@@ -261,7 +251,6 @@ export class CustomerService {
     });
     const extJson = input.ext ? await this.validateExt(companyId, input.ext) : undefined;
     const residentType = input.residentType ?? ResidentType.OWNER;
-    const propertyType = normalizePropertyType(input.propertyType);
 
     const depositBalanceFen =
       input.depositBalanceYuan != null && Number.isFinite(input.depositBalanceYuan)
@@ -295,6 +284,36 @@ export class CustomerService {
       await this.writeOpeningPaidMonths(companyId, customer, input.paidMonths);
     }
     return this.toView(customer, project.name);
+  }
+
+  /**
+   * 同项目下「规范化房号 + 房屋性质」才算重复。
+   * 姓名、电话相同不拦；同一人可分别建门面一楼、门面二楼档案。
+   */
+  private async assertRoomTypeAvailable(
+    companyId: number,
+    projectId: number,
+    roomNo: string,
+    propertyType: PropertyType | string | undefined,
+    excludeId?: number,
+  ) {
+    const type = normalizePropertyType(propertyType);
+    const norm = normalizeRoomNo(roomNo);
+    const sameProject = await this.customerRepo.find({ where: { companyId, projectId } });
+    const hit = sameProject.find(
+      (c) =>
+        !c.deletedAt &&
+        c.id !== excludeId &&
+        normalizeRoomNo(c.roomNo) === norm &&
+        normalizePropertyType(c.propertyType) === type,
+    );
+    if (hit) {
+      const label = PROPERTY_TYPE_LABELS[type] ?? type;
+      throw new BusinessException(
+        ErrorCodes.ROOM_NO_DUP,
+        `该房号下已存在「${label}」档案（${hit.roomNo}）`,
+      );
+    }
   }
 
   private async userHasAdminRole(companyId: number, userId: number): Promise<boolean> {
@@ -1118,12 +1137,10 @@ export class CustomerService {
         if (!startDate) throw new Error('装修开始日期必填（可用原「装修时间」列）');
         const endDate = endRaw != null && String(endRaw).trim() !== '' ? this.normalizeImportDate(endRaw, true) : undefined;
 
-        const customer = await this.customerRepo.findOne({
-          where: { companyId, projectId, roomNo },
+        const propertyTypeRaw = String(get('房屋性质', '物业类型', 'propertyType') ?? '').trim();
+        const customer = await this.getByRoomNo(companyId, projectId, roomNo, {
+          propertyType: propertyTypeRaw || undefined,
         });
-        if (!customer || customer.deletedAt) {
-          throw new Error(`未找到客户：项目 ${projectId} 房号 ${roomNo}`);
-        }
 
         await this.createDecorateFiling(
           companyId,
@@ -1323,29 +1340,17 @@ export class CustomerService {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '房号不能为空');
       }
       if (roomNo !== customer.roomNo) {
-        const exists = await this.customerRepo.findOne({
-          where: { companyId, projectId: customer.projectId, roomNo },
-        });
-        if (exists && exists.id !== customer.id && !exists.deletedAt) {
-          throw new BusinessException(ErrorCodes.ROOM_NO_DUP);
-        }
-        const sameProject = await this.customerRepo.find({
-          where: { companyId, projectId: customer.projectId },
-        });
-        const dupNorm = sameProject.find(
-          (c) =>
-            !c.deletedAt &&
-            c.id !== customer.id &&
-            c.roomNo !== roomNo &&
-            normalizeRoomNo(c.roomNo) === normalizeRoomNo(roomNo),
-        );
-        if (dupNorm) {
-          throw new BusinessException(ErrorCodes.ROOM_NO_DUP, `房号与已有档案「${dupNorm.roomNo}」重复`);
-        }
         trackable['roomNo'] = roomNo;
         customer.roomNo = roomNo;
       }
     }
+    await this.assertRoomTypeAvailable(
+      companyId,
+      customer.projectId,
+      customer.roomNo,
+      customer.propertyType,
+      customer.id,
+    );
 
     const beforeStatus = customer.houseStatus as HouseStatus;
     let nextStatus = requestedStatus ?? normalizeHouseStatus(beforeStatus);
@@ -1518,37 +1523,82 @@ export class CustomerService {
 
   /**
    * 按房号查找客户：先精确/候选写法，再同项目模糊匹配（门面「15栋203204205」等）。
+   * 同房号多套（如门面一楼/二楼）时须指定 customerId 或房屋性质，避免收费串档。
    */
-  async getByRoomNo(companyId: number, projectId: number, roomNo: string): Promise<CustomerEntity> {
+  async getByRoomNo(
+    companyId: number,
+    projectId: number,
+    roomNo: string,
+    opts?: { customerId?: number; propertyType?: string },
+  ): Promise<CustomerEntity> {
     this.tenantService.assertProjectAccess(projectId);
+    const customerId = Number(opts?.customerId);
+    if (Number.isFinite(customerId) && customerId > 0) {
+      const customer = await this.getOrThrow(companyId, customerId);
+      if (customer.projectId !== projectId) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '客户档案不属于当前项目');
+      }
+      const inputRoom = String(roomNo ?? '').trim();
+      if (inputRoom && !isRoomNoMatch(customer.roomNo, inputRoom) && customer.roomNo !== inputRoom) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '所选档案与房号不一致，请重新查询');
+      }
+      return customer;
+    }
+
     const input = String(roomNo ?? '').trim();
     if (!input) {
       throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
     }
 
-    const candidates = roomNoLookupCandidates(input);
-    for (const candidate of candidates) {
-      const hit = await this.customerRepo.findOne({ where: { companyId, projectId, roomNo: candidate } });
-      if (hit && !hit.deletedAt) return hit;
+    let matches = await this.listCustomersByRoomNo(companyId, projectId, input);
+    if (opts?.propertyType) {
+      const want = this.parsePropertyType(String(opts.propertyType));
+      matches = matches.filter((c) => normalizePropertyType(c.propertyType) === want);
     }
-
-    const inProject = await this.customerRepo.find({
-      where: { companyId, projectId },
-      order: { id: 'ASC' },
-    });
-    const matches = inProject.filter((c) => !c.deletedAt && isRoomNoMatch(c.roomNo, input));
     if (matches.length === 1) return matches[0];
     if (matches.length > 1) {
-      const rooms = matches.map((m) => m.roomNo).join('、');
       throw new BusinessException(
         ErrorCodes.VALIDATION_FAILED,
-        `房号「${input}」匹配到多套档案（${rooms}），请输入完整房号`,
+        `房号「${input}」对应 ${matches.length} 套档案，请选择房屋性质`,
+        undefined,
+        {
+          candidates: matches.map((c) => {
+            const propertyType = normalizePropertyType(c.propertyType);
+            return {
+              id: c.id,
+              roomNo: c.roomNo,
+              name: c.name,
+              propertyType,
+              propertyTypeLabel: PROPERTY_TYPE_LABELS[propertyType] ?? propertyType,
+            };
+          }),
+        },
       );
     }
+    const candidates = roomNoLookupCandidates(input);
     throw new BusinessException(
       ErrorCodes.ROOM_NO_NOT_FOUND,
       `该房号不存在客户档案（已尝试：${candidates.slice(0, 4).join(' / ')}${candidates.length > 4 ? '…' : ''}）`,
     );
+  }
+
+  /** 同项目按房号列出未删除档案（精确候选优先，其次模糊匹配） */
+  private async listCustomersByRoomNo(
+    companyId: number,
+    projectId: number,
+    roomNo: string,
+  ): Promise<CustomerEntity[]> {
+    const input = String(roomNo ?? '').trim();
+    if (!input) return [];
+    const inProject = await this.customerRepo.find({
+      where: { companyId, projectId },
+      order: { id: 'ASC' },
+    });
+    const live = inProject.filter((c) => !c.deletedAt);
+    const candidates = roomNoLookupCandidates(input);
+    const exact = live.filter((c) => candidates.includes(c.roomNo) || c.roomNo === input);
+    if (exact.length) return exact;
+    return live.filter((c) => isRoomNoMatch(c.roomNo, input));
   }
 
   /** 导入/新建时清洗房号：去空白，保留用户栋号写法 */

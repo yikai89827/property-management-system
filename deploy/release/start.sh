@@ -7,14 +7,20 @@ LOG_DIR="$ROOT/logs"
 ENV_FILE="$APP_SERVER/.env"
 mkdir -p "$PID_DIR" "$LOG_DIR"
 
-if [[ -x "$ROOT/runtime/node/bin/node" ]]; then
-  NODE="$ROOT/runtime/node/bin/node"
-elif command -v node >/dev/null 2>&1; then
+if command -v node >/dev/null 2>&1 && [[ "$(node -v)" == v22.* ]]; then
   NODE="$(command -v node)"
 else
-  echo "未找到 Node.js，请先运行 bash 一键部署.sh"
+  echo "未找到 Node.js 22，请先安装后再启动"
   exit 1
 fi
+
+ensure_native_deps() {
+  if (cd "$APP_SERVER" && "$NODE" -e "require('better-sqlite3'); require('@pms/shared')" >/dev/null 2>&1); then
+    return
+  fi
+  echo "后端依赖无法加载。请重新解压完整部署包，保留 app/server/node_modules，不要在目标机执行 npm install。"
+  exit 1
+}
 
 env_value() {
   local key="$1"
@@ -61,6 +67,24 @@ start_api() {
     exit 1
   fi
 }
+
+ensure_native_deps
+
+DB_REL="$(env_value DATABASE_PATH './data/pms.db')"
+if [[ "$DB_REL" == /* ]]; then
+  DB_PATH="$DB_REL"
+else
+  DB_PATH="$APP_SERVER/${DB_REL#./}"
+fi
+if [[ ! -f "$DB_PATH" ]]; then
+  if [[ "${PMS_ALLOW_NEW_DB:-}" == "1" ]]; then
+    mkdir -p "$(dirname "$DB_PATH")"
+    echo "首次部署：将创建新的业务库"
+  else
+    echo "未找到业务库 $DB_PATH。为避免自动生成空库，已停止启动。请执行 bash restore.sh，从 backup 里清空前的备份恢复。"
+    exit 1
+  fi
+fi
 
 API_PORT="$(env_value PORT 3000)"
 

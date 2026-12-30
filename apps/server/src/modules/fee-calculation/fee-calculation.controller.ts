@@ -35,6 +35,10 @@ class PreviewDto {
 
   @IsOptional()
   @IsNumber()
+  customerId?: number;
+
+  @IsOptional()
+  @IsNumber()
   months?: number;
 
   /** 续费起缴月 YYYY-MM（预缴可自选） */
@@ -70,7 +74,9 @@ export class FeeCalculationController {
   @Post('preview/delivery')
   async previewDelivery(@Body() dto: PreviewDto) {
     const projectId = Number(dto.projectId);
-    const customer = await this.customerService.getByRoomNo(this.companyId(), projectId, dto.roomNo);
+    const customer = await this.customerService.getByRoomNo(this.companyId(), projectId, dto.roomNo, {
+      customerId: dto.customerId,
+    });
     const ledgers = await this.ledgerRepo.find({ where: { companyId: this.companyId(), customerId: customer.id } });
     const ctx = await this.feeCalculationService.resolveParameters(
       this.companyId(),
@@ -133,7 +139,9 @@ export class FeeCalculationController {
   @Post('preview/property')
   async previewProperty(@Body() dto: PreviewDto) {
     const projectId = Number(dto.projectId);
-    const customer = await this.customerService.getByRoomNo(this.companyId(), projectId, dto.roomNo);
+    const customer = await this.customerService.getByRoomNo(this.companyId(), projectId, dto.roomNo, {
+      customerId: dto.customerId,
+    });
     const ledgers = await this.ledgerRepo.find({ where: { companyId: this.companyId(), customerId: customer.id } });
     const ctx = await this.feeCalculationService.resolveParameters(
       this.companyId(),

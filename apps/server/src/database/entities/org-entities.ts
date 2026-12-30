@@ -126,7 +126,7 @@ export class PersonEntity {
 }
 
 @Entity('customer')
-@Index(['companyId', 'projectId', 'roomNo'], { unique: true })
+@Index(['companyId', 'projectId', 'roomNo', 'propertyType'], { unique: true })
 @Index(['companyId', 'projectId', 'name'])
 @Index(['companyId', 'projectId', 'phoneBlindIndex'])
 @Index(['companyId', 'personId'])

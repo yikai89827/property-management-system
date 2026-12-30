@@ -131,6 +131,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
+import { useLicenseStore } from '@/stores/license';
 import { useThemeStore } from '@/stores/theme';
 import { formatDateTime } from '@/utils/format';
 
@@ -369,6 +370,7 @@ onMounted(async () => {
   if (!projectStore.loaded) await projectStore.loadOptions();
   await load();
   window.addEventListener('resize', onResize);
+  void useLicenseStore().refreshAfterHome();
 });
 
 onUnmounted(() => {

@@ -33,7 +33,6 @@
           登 录
         </el-button>
       </el-form>
-      <p v-if="trial" class="trial-tip">{{ restricted ? '试用版（已停用导出和打印）' : '试用版' }}</p>
     </el-card>
   </div>
 </template>
@@ -51,8 +50,6 @@ const router = useRouter();
 const auth = useAuthStore();
 const theme = useThemeStore();
 const loading = ref(false);
-const trial = ref(false);
-const restricted = ref(false);
 const remember = ref(false);
 const captchaRequired = ref(false);
 const captchaId = ref('');
@@ -90,16 +87,6 @@ onMounted(async () => {
     clearRememberedLogin();
   }
   await syncCaptchaRequired();
-  void http
-    .get<never, { trial?: boolean; restricted?: boolean }>('/license/status', { timeout: 4000 })
-    .then((status) => {
-      trial.value = !!status.trial;
-      restricted.value = !!status.restricted;
-    })
-    .catch(() => {
-      trial.value = false;
-      restricted.value = false;
-    });
 });
 
 async function handleLogin() {
@@ -185,5 +172,4 @@ async function handleLogin() {
   justify-content: flex-start;
   margin: -4px 0 14px;
 }
-.trial-tip { color: #c45656; font-weight: 700; margin: 12px 0 0; }
 </style>

@@ -2,19 +2,13 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP_SERVER="$ROOT/app/server"
-RUNTIME_NODE="$ROOT/runtime/node"
-NODE_VER="v20.18.1"
 
 step() { echo "==> $1"; }
 
 need_node() {
-  if [[ -x "$RUNTIME_NODE/bin/node" ]]; then
-    echo "$RUNTIME_NODE/bin/node"
-    return
-  fi
   if command -v node >/dev/null 2>&1; then
     major="$(node -v | sed 's/^v//' | cut -d. -f1)"
-    if [[ "$major" -ge 20 ]]; then
+    if [[ "$major" -eq 22 ]]; then
       command -v node
       return
     fi
@@ -22,36 +16,15 @@ need_node() {
   echo ""
 }
 
-install_node() {
-  step "下载 Node.js $NODE_VER"
-  arch="$(uname -m)"
-  case "$arch" in
-    x86_64|amd64) node_arch=x64 ;;
-    aarch64|arm64) node_arch=arm64 ;;
-    *) echo "不支持的架构: $arch"; exit 1 ;;
-  esac
-  mkdir -p "$ROOT/runtime"
-  tmp="$(mktemp -d)"
-  curl -fsSL "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-linux-${node_arch}.tar.xz" -o "$tmp/node.tar.xz"
-  tar -xJf "$tmp/node.tar.xz" -C "$tmp"
-  rm -rf "$RUNTIME_NODE"
-  mv "$tmp/node-${NODE_VER}-linux-${node_arch}" "$RUNTIME_NODE"
-  rm -rf "$tmp"
-}
-
 echo
 echo "========================================"
 echo "  物业管理系统 一键部署"
 echo "========================================"
 
-step "检查 / 安装 Node.js"
+step "检查 Node.js"
 NODE="$(need_node)"
 if [[ -z "$NODE" ]]; then
-  install_node
-  NODE="$(need_node)"
-fi
-if [[ -z "$NODE" ]]; then
-  echo "Node.js 安装失败，请先安装 Node.js 20+"
+  echo "请先安装 Node.js 22，然后重新运行本脚本"
   exit 1
 fi
 echo "  node = $NODE ($($NODE -v))"
@@ -66,16 +39,25 @@ fi
 if [[ "$deps_ok" -eq 1 ]]; then
   echo "  已存在可用依赖，跳过安装"
 else
-  if [[ -d "$APP_SERVER/node_modules" ]]; then
-    echo "  当前依赖与本机不匹配，重新安装"
-    rm -rf "$APP_SERVER/node_modules"
-  fi
-  (cd "$APP_SERVER" && "$NPM" install --omit=dev --no-fund --no-audit)
+  echo "后端依赖无法加载。请使用完整部署包，不要删除 app/server/node_modules，也不要在目标机执行 npm install。"
+  exit 1
 fi
 
 step "准备数据目录与环境配置"
 mkdir -p "$APP_SERVER/data" "$ROOT/logs" "$ROOT/backup" "$ROOT/run"
 ENV_FILE="$APP_SERVER/.env"
+DB_PATH="$APP_SERVER/data/pms.db"
+has_backup=0
+for backup_item in "$ROOT/backup"/pms-*; do
+  if [[ -e "$backup_item" ]]; then
+    has_backup=1
+    break
+  fi
+done
+if [[ "$has_backup" -eq 1 && ! -f "$DB_PATH" ]]; then
+  echo "检测到历史备份，但业务库 app/server/data/pms.db 不存在。这不是新装，请先执行 bash restore.sh，不要重新一键部署。"
+  exit 1
+fi
 if [[ ! -f "$ENV_FILE" ]]; then
   lan="$(hostname -I 2>/dev/null | awk '{print $1}')"
   lan="${lan:-127.0.0.1}"
@@ -109,6 +91,9 @@ if command -v firewall-cmd >/dev/null 2>&1; then
 fi
 
 step "启动服务"
+if [[ ! -f "$DB_PATH" ]]; then
+  export PMS_ALLOW_NEW_DB=1
+fi
 bash "$ROOT/start.sh"
 
 echo

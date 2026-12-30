@@ -4,39 +4,24 @@ $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AppServer = Join-Path $Root 'app\server'
-$RuntimeNode = Join-Path $Root 'runtime\node'
 $DataDir = Join-Path $AppServer 'data'
 $EnvFile = Join-Path $AppServer '.env'
-$NodeVer = 'v20.18.1'
 
 function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 
 function Get-NodeExe {
-  $portable = Join-Path $RuntimeNode 'node.exe'
-  if (Test-Path $portable) { return $portable }
+  $candidates = @(
+    (Join-Path $env:ProgramFiles 'nodejs\node.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'nodejs\node.exe')
+  )
   $cmd = Get-Command node -ErrorAction SilentlyContinue
-  if ($cmd) {
-    $ver = & $cmd.Source -v
-    if ($ver -match '^v(\d+)' -and [int]$Matches[1] -ge 20) { return $cmd.Source }
+  if ($cmd) { $candidates = @($cmd.Source) + $candidates }
+  foreach ($exe in $candidates) {
+    if (-not $exe -or -not (Test-Path $exe)) { continue }
+    $ver = & $exe -v
+    if ($ver -match '^v22\.') { return $exe }
   }
   return $null
-}
-
-function Install-PortableNode {
-  Write-Step "下载 Node.js $NodeVer 便携版"
-  $zip = Join-Path $env:TEMP "node-$NodeVer-win-x64.zip"
-  $url = "https://nodejs.org/dist/$NodeVer/node-$NodeVer-win-x64.zip"
-  Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-  $extract = Join-Path $env:TEMP "node-$NodeVer-extract"
-  if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-  New-Item -ItemType Directory -Path $extract | Out-Null
-  tar -xf $zip -C $extract
-  $inner = Get-ChildItem $extract | Select-Object -First 1
-  if (Test-Path $RuntimeNode) { Remove-Item $RuntimeNode -Recurse -Force }
-  New-Item -ItemType Directory -Path (Split-Path $RuntimeNode) -Force | Out-Null
-  Move-Item $inner.FullName $RuntimeNode
-  Remove-Item $zip -Force -ErrorAction SilentlyContinue
-  Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 function New-Hex([int]$bytes) {
@@ -60,13 +45,11 @@ Write-Host '========================================' -ForegroundColor Cyan
 Write-Host '  物业管理系统 一键部署' -ForegroundColor Cyan
 Write-Host '========================================' -ForegroundColor Cyan
 
-Write-Step '检查 / 安装 Node.js'
+Write-Step '检查 Node.js'
 $node = Get-NodeExe
 if (-not $node) {
-  Install-PortableNode
-  $node = Get-NodeExe
+  throw '请先安装 Node.js 22 的 Windows x64 安装版，并勾选 Add to PATH。下载：https://nodejs.org/ 安装后重新打开窗口再运行本脚本。'
 }
-if (-not $node) { throw 'Node.js 安装失败，请先安装 Node.js 20 或以上' }
 Write-Host ("  node = {0} ({1})" -f $node, (& $node -v))
 
 Write-Step '安装后端运行依赖'
@@ -76,8 +59,8 @@ $depsOk = $false
 if (Test-Path (Join-Path $AppServer 'node_modules')) {
   Push-Location $AppServer
   try {
-    & $node -e "require('better-sqlite3'); require('@pms/shared')" 2>$null
-    $depsOk = ($LASTEXITCODE -eq 0)
+    $probe = & $node -e "try{require('better-sqlite3');require('@pms/shared');process.stdout.write('ok')}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(1)}"
+    $depsOk = ($probe -eq 'ok')
   } catch {
     $depsOk = $false
   } finally {
@@ -87,24 +70,19 @@ if (Test-Path (Join-Path $AppServer 'node_modules')) {
 if ($depsOk) {
   Write-Host '  已存在可用依赖，跳过安装'
 } else {
-  $mod = Join-Path $AppServer 'node_modules'
-  if (Test-Path $mod) {
-    Write-Host '  当前依赖与本机不匹配，重新安装'
-    Remove-Item $mod -Recurse -Force
-  }
-  Push-Location $AppServer
-  try {
-    & $npmCmd install --omit=dev --no-fund --no-audit
-    if ($LASTEXITCODE -ne 0) { throw "npm install 失败，exit=$LASTEXITCODE" }
-  } finally {
-    Pop-Location
-  }
+  throw '后端依赖无法加载。请使用完整部署包，不要删除 app\server\node_modules，也不要在客户机执行 npm install。客户机只需安装 Node.js 22，无需 Python。'
 }
 
 Write-Step '准备数据目录与环境配置'
 New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $Root 'logs') -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $Root 'backup') -Force | Out-Null
+$dbPath = Join-Path $DataDir 'pms.db'
+$backupRoot = Join-Path $Root 'backup'
+$hasBackup = @(Get-ChildItem -Path $backupRoot -Filter 'pms-*' -ErrorAction SilentlyContinue).Count -gt 0
+if ($hasBackup -and -not (Test-Path $dbPath)) {
+  throw '检测到历史备份，但业务库 app\server\data\pms.db 不存在。这不是新装，请先运行 还原.bat，不要重新一键部署，以免生成空库。'
+}
 if (-not (Test-Path $EnvFile)) {
   $lan = Get-LanIp
   $envBody = @"
@@ -145,6 +123,8 @@ foreach ($port in 80, 8080) {
 }
 
 Write-Step '启动服务'
+Remove-Item (Join-Path $Root 'run\manual-stop.flag') -Force -ErrorAction SilentlyContinue
+if (-not (Test-Path $dbPath)) { $env:PMS_ALLOW_NEW_DB = '1' }
 & (Join-Path $Root 'start.ps1')
 
 Write-Host ''

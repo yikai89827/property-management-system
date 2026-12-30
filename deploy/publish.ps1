@@ -64,19 +64,29 @@ if ($confirm -notin @('y', 'Y', 'yes', 'YES')) {
 
 $stage = Join-Path $env:TEMP 'pms-publish-stage'
 $tgz = Join-Path $env:TEMP 'pms-deploy.tgz'
-Write-Host '==> Packing source (skip node_modules/.git/.env/dist/local db)' -ForegroundColor Green
+Write-Host '==> Packing source (skip deps/build/local artifacts)' -ForegroundColor Green
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
 
 $robolog = Join-Path $env:TEMP 'pms-robocopy.log'
+# 根目录 release/backup 必须用完整路径排除；/XD backup 会误伤 apps/server/src/modules/backup
+$excludeDirs = @(
+  'node_modules', '.git', '.pnpm-store', 'dist', 'coverage', 'build',
+  'apps\server\data', 'apps\admin-web\dist', 'apps\owner-h5\dist', 'packages\shared\dist',
+  '.cursor', 'agent-transcripts', '.codeartsdoer', '.arts', '.security',
+  (Join-Path $Root 'release'),
+  (Join-Path $Root 'backup'),
+  'pre-restore-*'
+)
+$excludeFiles = @(
+  '*.db', '*.db-shm', '*.db-wal', '*.sqlite', '*.sqlite3',
+  '.env', '.env.local', '.env.development', '*.pem', '*.log',
+  '*.zip', '*.tgz', '*.tar.gz', '.tmp_*'
+)
 $robArgs = @(
   $Root, $stage, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/nc', '/ns', '/np',
-  '/XD', 'node_modules', '.git', '.pnpm-store', 'dist',
-  'apps\server\data', 'apps\admin-web\dist', 'apps\owner-h5\dist', 'packages\shared\dist',
-  '.cursor', 'agent-transcripts',
-  '/XF', '*.db', '*.db-shm', '*.db-wal', '.env', '.env.local', '.env.development', '*.pem', '*.log',
-  "/LOG:$robolog"
-)
+  '/XD'
+) + $excludeDirs + @('/XF') + $excludeFiles + @("/LOG:$robolog")
 & robocopy @robArgs | Out-Null
 $rc = $LASTEXITCODE
 if ($rc -ge 8) {

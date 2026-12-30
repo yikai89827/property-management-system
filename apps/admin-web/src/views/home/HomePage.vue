@@ -198,6 +198,7 @@ import { CanvasRenderer } from 'echarts/renderers';
 import { BuiltInRoles, FEE_ITEM_LABELS, FeeItemCode, PermissionCodes } from '@pms/shared';
 import { http } from '@/api/request';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { useThemeStore } from '@/stores/theme';
 import FinanceWorkbench from './FinanceWorkbench.vue';
 import { useCurrentProject } from '@/composables/useCurrentProject';
@@ -932,6 +933,7 @@ watch([compareMode, compareChartType], async () => {
 onMounted(async () => {
   await load();
   window.addEventListener('resize', onResize);
+  if (!showFinanceWorkbench.value) void useLicenseStore().refreshAfterHome();
 });
 
 onUnmounted(() => {

@@ -24,6 +24,7 @@
       />
       <el-descriptions title="计费信息卡" :column="4" border>
         <el-descriptions-item label="业主">{{ customerInfo?.name ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="房屋性质">{{ PROPERTY_TYPE_LABELS[customerInfo?.propertyType as keyof typeof PROPERTY_TYPE_LABELS] ?? customerInfo?.propertyType ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="交房时间">{{ customerInfo?.deliveryDate ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="装修时间">{{ customerInfo?.decorateDate ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="押金余额">
@@ -136,15 +137,22 @@
     <el-dialog v-model="receiptVisible" title="续费成功 - 收款单打印预览" width="780">
       <ReceiptPreview v-if="receipt" :order="receipt" :payer="receiptPayer" :billing-info="receiptBilling" @close="receiptVisible = false" />
     </el-dialog>
+    <RoomCustomerPickDialog
+      v-model="pickVisible"
+      :candidates="candidates"
+      @confirm="confirmPick"
+      @cancel="cancelPick"
+    />
   </el-card>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
   DISCOUNT_TYPE_LABELS,
   DiscountType,
+  PROPERTY_TYPE_LABELS,
   parseVacantDiscountPolicy,
   vacantDiscountPeriodHint,
   VacantDiscountPolicy,
@@ -152,17 +160,35 @@ import {
 } from '@pms/shared';
 import { http } from '@/api/request';
 import { useCurrentProject } from '@/composables/useCurrentProject';
+import { useRoomCustomerPick } from '@/composables/useRoomCustomerPick';
 import ReceiptPreview from './ReceiptPreview.vue';
+import RoomCustomerPickDialog from './RoomCustomerPickDialog.vue';
 
 const discountLabels = DISCOUNT_TYPE_LABELS;
 const { projectName, requireProjectId } = useCurrentProject({
   onChange: () => {
     billingInfo.value = null;
     customerInfo.value = null;
+    resetCustomerId();
   },
 });
+const {
+  customerId,
+  pickVisible,
+  candidates,
+  resetCustomerId,
+  rememberCustomerId,
+  askPick,
+  confirmPick,
+  cancelPick,
+} = useRoomCustomerPick();
 const methods = ref<{ code: string; name: string }[]>([]);
 const roomNo = ref('');
+watch(roomNo, () => {
+  resetCustomerId();
+  billingInfo.value = null;
+  customerInfo.value = null;
+});
 const loading = ref(false);
 const charging = ref(false);
 const billingInfo = ref<Record<string, any> | null>(null);
@@ -294,6 +320,7 @@ async function fetchPreview(opts?: { startMonth?: string; months?: number }) {
   return http.post<never, { customer: Record<string, any>; billingInfo: Record<string, any> }>('/fees/preview/property', {
     projectId: String(pid),
     roomNo: roomNo.value,
+    customerId: customerId.value,
     startMonth: opts?.startMonth,
     months: opts?.months,
   });
@@ -306,6 +333,7 @@ async function preview() {
     const data = await fetchPreview();
     if (!data) return;
     customerInfo.value = data.customer;
+    rememberCustomerId(data.customer?.id);
     billingInfo.value = data.billingInfo;
     startMonth.value = data.billingInfo.suggestedStartMonth || data.billingInfo.feeStartMonth;
     const rem = Number(data.billingInfo.remainingMonths) || 0;
@@ -315,7 +343,13 @@ async function preview() {
     syncVacantPeriod();
     // 用自动填好的起止再拉一次金额，保证信息卡与表单一致
     await refreshPreviewAmount();
-  } catch {
+  } catch (err) {
+    const picked = await askPick(err);
+    if (picked) {
+      loading.value = false;
+      await preview();
+      return;
+    }
     billingInfo.value = null;
     customerInfo.value = null;
   } finally {
@@ -330,6 +364,7 @@ async function refreshPreviewAmount() {
     const data = await fetchPreview({ startMonth: startMonth.value, months: months.value });
     if (!data) return;
     customerInfo.value = data.customer;
+    rememberCustomerId(data.customer?.id);
     billingInfo.value = data.billingInfo;
     // 保持表单起止为主；信息卡展示表单值（模板已用 startMonth/endMonth）
     syncVacantPeriod();
@@ -363,6 +398,7 @@ async function submit() {
     const data = await http.post<never, Record<string, any>>('/charges/property', {
       projectId: String(pid),
       roomNo: roomNo.value,
+      customerId: customerId.value ?? customerInfo.value?.id,
       months: months.value,
       startMonth: startMonth.value,
       discountType: form.discountType || undefined,
@@ -409,6 +445,7 @@ async function submit() {
     billingInfo.value = null;
     customerInfo.value = null;
     roomNo.value = '';
+    resetCustomerId();
   } catch {
     // PMS-4005 已缴清 / PMS-4006 月数不合法 等由拦截器回显
   } finally {

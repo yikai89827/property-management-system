@@ -35,6 +35,10 @@ class DeliveryChargeDto {
   roomNo!: string;
 
   @IsOptional()
+  @IsNumber()
+  customerId?: number;
+
+  @IsOptional()
   @IsIn(Object.values(DiscountType))
   discountType?: DiscountType;
 
@@ -82,6 +86,10 @@ class OtherChargeDto {
   @IsOptional()
   @IsString()
   roomNo?: string;
+
+  @IsOptional()
+  @IsNumber()
+  customerId?: number;
 
   @IsString()
   feeCategoryCode!: string;
@@ -156,6 +164,7 @@ export class ChargingController {
     return this.chargingService.chargeDelivery({
       projectId: Number(dto.projectId),
       roomNo: dto.roomNo,
+      customerId: dto.customerId,
       discountType: dto.discountType,
       discountAmount: dto.discountAmount,
       depositDeduct: dto.depositDeduct,
@@ -174,6 +183,7 @@ export class ChargingController {
     return this.chargingService.chargeProperty({
       projectId: Number(dto.projectId),
       roomNo: dto.roomNo,
+      customerId: dto.customerId,
       months: dto.months,
       startMonth: dto.startMonth,
       discountType: dto.discountType,
@@ -193,6 +203,7 @@ export class ChargingController {
     return this.chargingService.chargeOther({
       projectId: Number(dto.projectId),
       roomNo: dto.roomNo,
+      customerId: dto.customerId,
       feeCategoryCode: dto.feeCategoryCode,
       amount: dto.amount,
       discountAmount: dto.discountAmount,

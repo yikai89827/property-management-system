@@ -23,11 +23,7 @@ class ActivateLicenseDto {
 @ApiTags('license')
 @Controller('license')
 export class LicenseController {
-  @Public()
-  @Get('status')
-  async status() {
-    applyLocalLicenseState();
-    void refreshLicenseState(false);
+  private buildStatus() {
     const state = getLicenseState();
     const stored = getStoredLicenseSummary();
     return {
@@ -43,6 +39,22 @@ export class LicenseController {
       message: state.message,
       hasLicense: !!stored,
     };
+  }
+
+  /** 只读本地授权状态，不访问授权服务器 */
+  @Public()
+  @Get('status')
+  status() {
+    applyLocalLicenseState();
+    return this.buildStatus();
+  }
+
+  /** 登录进入首页后再联网校验；冷却期内直接返回本地状态 */
+  @Post('refresh')
+  async refresh() {
+    await refreshLicenseState(false);
+    applyLocalLicenseState();
+    return this.buildStatus();
   }
 
   @ApiBearerAuth()
