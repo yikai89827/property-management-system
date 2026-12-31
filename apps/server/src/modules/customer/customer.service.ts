@@ -373,6 +373,14 @@ export class CustomerService {
   private async writeOpeningPaidMonths(companyId: number, customer: CustomerEntity, paidMonths: number) {
     const startMonth = FeeCalculationService.monthOf(customer.feeStartDate);
     const endMonth = FeeCalculationService.addMonths(startMonth, paidMonths - 1);
+    const paidRange = FeeCalculationService.ledgerDateRange(
+      startMonth,
+      endMonth,
+      customer.feeStartDate,
+      null,
+      null,
+      paidMonths,
+    );
     const pt = normalizePropertyType(customer.propertyType);
     const unitCode =
       pt === PropertyType.COMMERCIAL_L2
@@ -397,6 +405,8 @@ export class CustomerService {
         receiptOrderId: null,
         startMonth,
         endMonth,
+        startDate: paidRange.startDate,
+        endDate: paidRange.endDate,
         months: paidMonths,
         unitPriceSnapshot: unitPrice,
         areaSnapshot: customer.houseArea,

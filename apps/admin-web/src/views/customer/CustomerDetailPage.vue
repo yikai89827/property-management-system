@@ -171,9 +171,9 @@
         <el-card>
           <template #header>2. 计费总览（本房源一体）</template>
           <el-descriptions :column="2" border v-if="feeStatus">
-            <el-descriptions-item label="计费起始月">{{ feeStatus.feeStartMonth }}</el-descriptions-item>
-            <el-descriptions-item label="计费截止月">
-              {{ feeStatus.feeEndMonth }}
+            <el-descriptions-item label="计费起始日">{{ feeStatus.billableFromDate || feeStatus.feeStartDate || feeStatus.feeStartMonth }}</el-descriptions-item>
+            <el-descriptions-item label="计费截止日">
+              {{ feeStatus.billableToDate || feeStatus.feeEndMonth }}
               <el-tag size="small" type="info" style="margin-left: 6px">
                 {{ feeStatus.billingPeriodMode === 'BY_MONTH' ? '按月' : '按年' }}
               </el-tag>
@@ -187,13 +187,20 @@
             <el-descriptions-item label="累计欠费月份">
               <el-tag :type="feeStatus.arrearsMonths > 0 ? 'danger' : 'success'">{{ feeStatus.arrearsMonths }}</el-tag>
             </el-descriptions-item>
+            <el-descriptions-item label="欠费区间">
+              {{
+                feeStatus.unpaidStartDate && feeStatus.unpaidEndDate
+                  ? `${feeStatus.unpaidStartDate} ~ ${feeStatus.unpaidEndDate}`
+                  : '—'
+              }}
+            </el-descriptions-item>
             <el-descriptions-item label="欠费金额">
               <span class="amount">{{ Math.round(feeStatus.arrearsAmount / 100) }} 元</span>
             </el-descriptions-item>
           </el-descriptions>
-          <el-divider>已缴月段（跟房源，转售后仍保留）</el-divider>
+          <el-divider>已缴区间（跟房源，转售后仍保留）</el-divider>
           <el-tag v-for="(l, i) in activePaidLedgers" :key="i" type="info" style="margin: 0 8px 8px 0">
-            {{ l.startMonth }} ~ {{ l.endMonth }}（{{ l.months }}个月）
+            {{ l.startDate || l.startMonth }} ~ {{ l.endDate || l.endMonth }}（{{ l.months }}个月）
           </el-tag>
           <el-empty v-if="!activePaidLedgers.length" description="暂无缴费台账" :image-size="48" />
         </el-card>

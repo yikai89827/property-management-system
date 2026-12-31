@@ -58,6 +58,16 @@ class DeliveryChargeDto {
   @IsString()
   feeEndMonth?: string;
 
+  /** 物业费起始日 YYYY-MM-DD，可改 */
+  @IsOptional()
+  @IsString()
+  feeStartDate?: string;
+
+  /** 物业费截止日 YYYY-MM-DD，可改 */
+  @IsOptional()
+  @IsString()
+  feeEndDate?: string;
+
   /** 空置优惠起月 YYYY-MM */
   @IsOptional()
   @IsString()
@@ -70,12 +80,22 @@ class DeliveryChargeDto {
 }
 
 class PropertyChargeDto extends DeliveryChargeDto {
+  @IsOptional()
   @IsInt()
   @Min(1)
-  months!: number;
+  months?: number;
 
+  @IsOptional()
   @IsString()
-  startMonth!: string;
+  startMonth?: string;
+
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @IsOptional()
+  @IsString()
+  endDate?: string;
 }
 
 class OtherChargeDto {
@@ -174,6 +194,8 @@ export class ChargingController {
       depositDeduct: dto.depositDeduct,
       paymentMethodCode: dto.paymentMethodCode,
       feeEndMonth: dto.feeEndMonth,
+      feeStartDate: dto.feeStartDate,
+      feeEndDate: dto.feeEndDate,
       vacantStartMonth: dto.vacantStartMonth,
       vacantEndMonth: dto.vacantEndMonth,
     });
@@ -190,6 +212,8 @@ export class ChargingController {
       customerId: dto.customerId,
       months: dto.months,
       startMonth: dto.startMonth,
+      startDate: dto.startDate,
+      endDate: dto.endDate,
       discountType: dto.discountType,
       discountAmount: dto.discountAmount,
       depositDeduct: dto.depositDeduct,

@@ -153,8 +153,31 @@ describe('功能测试 / 冒烟测试', () => {
       paidMonths: 6,
     });
     expect(patched.json.code).toBe(0);
-    const fee = await api<{ paidMonths: number }>('GET', `/fees/fee-status?customerId=${customerId}`, token);
+    const fee = await api<{
+      paidMonths: number;
+      billableFromDate?: string;
+      paidLedgers?: { startDate?: string; endDate?: string }[];
+    }>('GET', `/fees/fee-status?customerId=${customerId}`, token);
     expect(fee.json.data.paidMonths).toBe(6);
+    expect(fee.json.data.billableFromDate).toBe('2026-01-01');
+    expect(fee.json.data.paidLedgers?.[0]?.startDate).toBe('2026-01-01');
+    expect(fee.json.data.paidLedgers?.[0]?.endDate).toBe('2026-06-30');
+
+    const preview = await api<{ billingInfo: { feeStartDate: string; feeEndDate: string; calcBasis: string } }>(
+      'POST',
+      '/fees/preview/property',
+      token,
+      {
+        projectId: String(projectId),
+        roomNo: '1-101',
+        customerId,
+        startDate: '2026-07-01',
+        endDate: '2026-12-31',
+      },
+    );
+    expect(preview.json.code).toBe(0);
+    expect(preview.json.data.billingInfo.feeStartDate).toBe('2026-07-01');
+    expect(preview.json.data.billingInfo.feeEndDate).toBe('2026-12-31');
   });
 
   it('软删后可用同一编号重建车库和充电桩', async () => {

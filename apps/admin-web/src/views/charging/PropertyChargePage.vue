@@ -40,9 +40,12 @@
             {{ customerInfo?.depositDeductAllowed ? '有装修日期可抵扣' : '无装修日期不可抵扣' }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="计费总区间">{{ billingInfo.billableFromMonth }} ~ {{ billingInfo.billableToMonth }}</el-descriptions-item>
-        <el-descriptions-item label="本次起缴月">{{ startMonth || billingInfo.feeStartMonth }}</el-descriptions-item>
-        <el-descriptions-item label="本次截止月">{{ endMonth || billingInfo.feeEndMonth }}</el-descriptions-item>
+        <el-descriptions-item label="计费总区间">{{ billingInfo.billableFromDate || billingInfo.billableFromMonth }} ~ {{ billingInfo.billableToDate || billingInfo.billableToMonth }}</el-descriptions-item>
+        <el-descriptions-item label="本次起始日">{{ startDate || billingInfo.feeStartDate }}</el-descriptions-item>
+        <el-descriptions-item label="本次截止日">{{ endDate || billingInfo.feeEndDate }}</el-descriptions-item>
+        <el-descriptions-item v-if="billingInfo.unpaidStartDate" label="欠费区间">
+          {{ billingInfo.unpaidStartDate }} ~ {{ billingInfo.unpaidEndDate || billingInfo.billableToDate }}
+        </el-descriptions-item>
         <el-descriptions-item label="累计计费月数">{{ billingInfo.totalBillableMonths }}</el-descriptions-item>
         <el-descriptions-item label="已缴费月数">{{ billingInfo.paidMonths }}</el-descriptions-item>
         <el-descriptions-item label="累计欠费月份">
@@ -68,25 +71,25 @@
       </el-descriptions>
 
       <el-form inline style="margin-top: 16px" class="renew-form">
-        <el-form-item label="起缴月" required>
+        <el-form-item label="起始日" required>
           <el-date-picker
-            v-model="startMonth"
-            type="month"
-            value-format="YYYY-MM"
+            v-model="startDate"
+            type="date"
+            value-format="YYYY-MM-DD"
             :clearable="false"
             @change="onRangeChange"
           />
         </el-form-item>
-        <el-form-item label="截止月" required>
+        <el-form-item label="截止日" required>
           <el-date-picker
-            v-model="endMonth"
-            type="month"
-            value-format="YYYY-MM"
+            v-model="endDate"
+            type="date"
+            value-format="YYYY-MM-DD"
             :clearable="false"
-            @change="onEndMonthChange"
+            @change="onEndDateChange"
           />
         </el-form-item>
-        <el-form-item label="续费月数" required>
+        <el-form-item label="覆盖月数">
           <el-input-number v-model="months" :min="1" :max="120" @change="onMonthsChange" />
         </el-form-item>
         <el-form-item label="优惠类型">
@@ -194,8 +197,10 @@ const charging = ref(false);
 const billingInfo = ref<Record<string, any> | null>(null);
 const customerInfo = ref<Record<string, any> | null>(null);
 const months = ref(1);
-const startMonth = ref('');
-const endMonth = ref('');
+const startDate = ref('');
+const endDate = ref('');
+const startMonth = computed(() => (startDate.value ? startDate.value.slice(0, 7) : ''));
+const endMonth = computed(() => (endDate.value ? endDate.value.slice(0, 7) : ''));
 const vacantPeriod = ref<[string, string] | null>(null);
 const receiptVisible = ref(false);
 const receipt = ref<Record<string, any> | null>(null);
@@ -209,15 +214,32 @@ function addMonths(ym: string, delta: number): string {
   return `${String(Math.floor(total / 12)).padStart(4, '0')}-${String((total % 12) + 1).padStart(2, '0')}`;
 }
 
-function monthDiffInclusive(start: string, end: string): number {
-  const [sy, sm] = start.split('-').map(Number);
-  const [ey, em] = end.split('-').map(Number);
-  return ey * 12 + em - (sy * 12 + sm) + 1;
+function addDays(ymd: string, delta: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function addMonthsYmd(ymd: string, n: number): string {
+  const [y0, m0, d0] = ymd.split('-').map(Number);
+  const total = y0 * 12 + (m0 - 1) + n;
+  const y = Math.floor(total / 12);
+  const m = (total % 12) + 1;
+  const dim = new Date(y, m, 0).getDate();
+  const d = Math.min(d0, dim);
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function billingMonthsFromDateRange(start: string, end: string): number {
+  if (!start || !end || end < start) return 1;
+  let n = 1;
+  while (n < 120 && addDays(addMonthsYmd(start, n), -1) < end) n += 1;
+  return n;
 }
 
 function syncEndFromMonths() {
-  if (!startMonth.value || !months.value) return;
-  endMonth.value = addMonths(startMonth.value, months.value - 1);
+  if (!startDate.value || !months.value) return;
+  endDate.value = addDays(addMonthsYmd(startDate.value, months.value), -1);
 }
 
 function lastVacantEligibleMonth(): string | null {
@@ -278,24 +300,28 @@ function onMonthsChange() {
 }
 
 function onRangeChange() {
-  syncEndFromMonths();
+  if (startDate.value && endDate.value && endDate.value >= startDate.value) {
+    months.value = billingMonthsFromDateRange(startDate.value, endDate.value);
+  } else {
+    syncEndFromMonths();
+  }
   syncVacantPeriod();
   void refreshPreviewAmount();
 }
 
-function onEndMonthChange() {
-  if (!startMonth.value || !endMonth.value) return;
-  const diff = monthDiffInclusive(startMonth.value, endMonth.value);
-  if (diff < 1) {
-    ElMessage.warning('截止月不能早于起缴月');
-    endMonth.value = startMonth.value;
-    months.value = 1;
-  } else if (diff > 120) {
+function onEndDateChange() {
+  if (!startDate.value || !endDate.value) return;
+  if (endDate.value < startDate.value) {
+    ElMessage.warning('截止日不能早于起始日');
+    endDate.value = startDate.value;
+  }
+  const diff = billingMonthsFromDateRange(startDate.value, endDate.value);
+  if (diff > 120) {
     ElMessage.warning('单次续费最多 120 个月');
     months.value = 120;
     syncEndFromMonths();
   } else {
-    months.value = diff;
+    months.value = Math.max(1, diff);
   }
   syncVacantPeriod();
   void refreshPreviewAmount();
@@ -311,7 +337,7 @@ function onDiscountTypeChange() {
   }
 }
 
-async function fetchPreview(opts?: { startMonth?: string; months?: number }) {
+async function fetchPreview(opts?: { startDate?: string; endDate?: string; startMonth?: string; months?: number }) {
   const pid = requireProjectId();
   if (!pid || !roomNo.value) {
     if (pid && !roomNo.value) ElMessage.warning('请输入房号');
@@ -321,6 +347,8 @@ async function fetchPreview(opts?: { startMonth?: string; months?: number }) {
     projectId: String(pid),
     roomNo: roomNo.value,
     customerId: customerId.value,
+    startDate: opts?.startDate,
+    endDate: opts?.endDate,
     startMonth: opts?.startMonth,
     months: opts?.months,
   });
@@ -335,11 +363,12 @@ async function preview() {
     customerInfo.value = data.customer;
     rememberCustomerId(data.customer?.id);
     billingInfo.value = data.billingInfo;
-    startMonth.value = data.billingInfo.suggestedStartMonth || data.billingInfo.feeStartMonth;
+    startDate.value = data.billingInfo.suggestedStartDate || data.billingInfo.feeStartDate;
+    endDate.value = data.billingInfo.suggestedEndDate || data.billingInfo.feeEndDate;
     const rem = Number(data.billingInfo.remainingMonths) || 0;
     const suggested = Number(data.billingInfo.suggestedMonths);
     months.value = suggested > 0 ? suggested : rem > 0 ? Math.min(rem, 12) : 12;
-    syncEndFromMonths();
+    if (!endDate.value) syncEndFromMonths();
     syncVacantPeriod();
     // 用自动填好的起止再拉一次金额，保证信息卡与表单一致
     await refreshPreviewAmount();
@@ -361,7 +390,7 @@ async function refreshPreviewAmount() {
   if (!roomNo.value || !startMonth.value || !months.value) return;
   loading.value = true;
   try {
-    const data = await fetchPreview({ startMonth: startMonth.value, months: months.value });
+    const data = await fetchPreview({ startDate: startDate.value, endDate: endDate.value });
     if (!data) return;
     customerInfo.value = data.customer;
     rememberCustomerId(data.customer?.id);
@@ -381,8 +410,8 @@ async function refreshPreviewAmount() {
 async function submit() {
   const pid = requireProjectId();
   if (!pid) return;
-  if (!months.value || !startMonth.value || !form.paymentMethodCode) {
-    ElMessage.warning('请填写续费月数、起缴月与收款方式');
+  if (!startDate.value || !endDate.value || !form.paymentMethodCode) {
+    ElMessage.warning('请填写起始日、截止日与收款方式');
     return;
   }
   if (form.discountType === DiscountType.VACANT && !vacantAllowedForRange.value) {
@@ -401,6 +430,8 @@ async function submit() {
       customerId: customerId.value ?? customerInfo.value?.id,
       months: months.value,
       startMonth: startMonth.value,
+      startDate: startDate.value,
+      endDate: endDate.value,
       discountType: form.discountType || undefined,
       discountAmount: form.discountYuan > 0 ? yuanToFen(form.discountYuan) : undefined,
       depositDeduct: form.deductYuan > 0 ? yuanToFen(form.deductYuan) : undefined,

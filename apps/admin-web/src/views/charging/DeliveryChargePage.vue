@@ -22,7 +22,7 @@
         <el-descriptions-item label="状态">{{ previewData.customer.houseStatusLabel }}</el-descriptions-item>
         <el-descriptions-item label="物业费起始">{{ previewData.customer.feeStartDate ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="装修报备时间">{{ previewData.customer.decorateDate ?? '未报备' }}</el-descriptions-item>
-        <el-descriptions-item label="计费区间">{{ previewData.feeStartMonth }} ~ {{ previewData.feeEndMonth }}</el-descriptions-item>
+        <el-descriptions-item label="计费区间">{{ previewData.feeStartDate || previewData.feeStartMonth }} ~ {{ previewData.feeEndDate || previewData.feeEndMonth }}</el-descriptions-item>
         <el-descriptions-item label="欠费月数">{{ previewData.arrearsMonths }}</el-descriptions-item>
         <el-descriptions-item label="空置优惠资格">
           <el-tag :type="vacantAllowedForRange ? 'success' : 'warning'">
@@ -47,15 +47,24 @@
       <div class="total">合计应交：<span>{{ Math.round(previewData.totalReceivable / 100) }}</span> 元</div>
 
       <el-form inline style="margin-top: 16px">
-        <el-form-item label="物业费截止月" required>
+        <el-form-item label="物业费起始日" required>
           <el-date-picker
-            v-model="feeEndMonth"
-            type="month"
-            value-format="YYYY-MM"
+            v-model="feeStartDate"
+            type="date"
+            value-format="YYYY-MM-DD"
             :clearable="false"
-            @change="onFeeEndMonthChange"
+            @change="onFeeRangeChange"
           />
-          <span class="hint">默认年底，少数业主可改为次年某月（如买房后缴一年至次年同月前）</span>
+        </el-form-item>
+        <el-form-item label="物业费截止日" required>
+          <el-date-picker
+            v-model="feeEndDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :clearable="false"
+            @change="onFeeRangeChange"
+          />
+          <span class="hint">可改到具体日期，例如统一收到当年 12 月 31 日</span>
         </el-form-item>
         <el-form-item label="优惠类型">
           <el-select v-model="form.discountType" clearable style="width: 140px" @change="onDiscountTypeChange">
@@ -171,7 +180,9 @@ watch(roomNo, () => {
   resetCustomerId();
   previewData.value = null;
 });
-const feeEndMonth = ref('');
+const feeStartDate = ref('');
+const feeEndDate = ref('');
+const feeEndMonth = computed(() => (feeEndDate.value ? feeEndDate.value.slice(0, 7) : ''));
 const loading = ref(false);
 const charging = ref(false);
 const previewData = ref<Record<string, any> | null>(null);
@@ -194,7 +205,7 @@ function monthDiffInclusive(start: string, end: string): number {
   return ye * 12 + me - (ys * 12 + ms) + 1;
 }
 
-const billingStart = computed(() => String(previewData.value?.feeStartMonth || ''));
+const billingStart = computed(() => String(feeStartDate.value || previewData.value?.feeStartMonth || '').slice(0, 7));
 const billingMonths = computed(() => Math.max(1, Number(previewData.value?.arrearsMonths) || 1));
 
 function lastVacantEligibleMonth(): string | null {
@@ -213,7 +224,7 @@ function lastVacantEligibleMonth(): string | null {
 
 function syncVacantPeriod() {
   const start = billingStart.value;
-  const end = String(previewData.value?.feeEndMonth || feeEndMonth.value || '');
+  const end = String(feeEndMonth.value || previewData.value?.feeEndMonth || '');
   if (!start || !end) {
     vacantPeriod.value = null;
     return;
@@ -264,7 +275,7 @@ function onDiscountTypeChange() {
   }
 }
 
-async function fetchPreview(endMonth?: string) {
+async function fetchPreview(opts?: { feeStartDate?: string; feeEndDate?: string; feeEndMonth?: string }) {
   const pid = requireProjectId();
   if (!pid || !roomNo.value) {
     if (pid && !roomNo.value) ElMessage.warning('请输入房号');
@@ -274,7 +285,9 @@ async function fetchPreview(endMonth?: string) {
     projectId: String(pid),
     roomNo: roomNo.value,
     customerId: customerId.value,
-    feeEndMonth: endMonth || undefined,
+    feeStartDate: opts?.feeStartDate,
+    feeEndDate: opts?.feeEndDate,
+    feeEndMonth: opts?.feeEndMonth,
   });
 }
 
@@ -285,7 +298,8 @@ async function preview() {
     if (!data) return;
     previewData.value = data;
     rememberCustomerId(data.customer?.id);
-    feeEndMonth.value = data.feeEndMonth || data.defaultFeeEndMonth || '';
+    feeStartDate.value = data.feeStartDate || data.customer?.feeStartDate || '';
+    feeEndDate.value = data.feeEndDate || data.defaultFeeEndDate || '';
     form.deductYuan = 0;
     syncVacantPeriod();
   } catch (err) {
@@ -301,11 +315,15 @@ async function preview() {
   }
 }
 
-async function onFeeEndMonthChange() {
-  if (!feeEndMonth.value || !roomNo.value) return;
+async function onFeeRangeChange() {
+  if (!feeStartDate.value || !feeEndDate.value || !roomNo.value) return;
+  if (feeEndDate.value < feeStartDate.value) {
+    ElMessage.warning('截止日期不能早于起始日期');
+    feeEndDate.value = feeStartDate.value;
+  }
   loading.value = true;
   try {
-    const data = await fetchPreview(feeEndMonth.value);
+    const data = await fetchPreview({ feeStartDate: feeStartDate.value, feeEndDate: feeEndDate.value });
     if (!data) return;
     previewData.value = data;
     rememberCustomerId(data.customer?.id);
@@ -317,7 +335,7 @@ async function onFeeEndMonthChange() {
     const picked = await askPick(err);
     if (picked) {
       loading.value = false;
-      await onFeeEndMonthChange();
+      await onFeeRangeChange();
       return;
     }
   } finally {
@@ -353,6 +371,8 @@ async function submit() {
       projectId: String(pid),
       roomNo: roomNo.value,
       customerId: customerId.value ?? previewData.value?.customer?.id,
+      feeStartDate: feeStartDate.value || undefined,
+      feeEndDate: feeEndDate.value || undefined,
       feeEndMonth: feeEndMonth.value || undefined,
       discountType: form.discountType || undefined,
       discountAmount: form.discountYuan > 0 ? yuanToFen(form.discountYuan) : undefined,
@@ -373,6 +393,8 @@ async function submit() {
       ...(data as Record<string, any>).billingInfo,
       feeStartMonth: snap.feeStartMonth ?? previewData.value?.feeStartMonth,
       feeEndMonth: snap.feeEndMonth ?? previewData.value?.feeEndMonth,
+      feeStartDate: snap.feeStartDate ?? previewData.value?.feeStartDate ?? feeStartDate.value,
+      feeEndDate: snap.feeEndDate ?? previewData.value?.feeEndDate ?? feeEndDate.value,
       months: snap.months ?? previewData.value?.arrearsMonths,
       unitPriceSnapshot: snap.unitPriceFen,
       unitPriceLabel: snap.unitPriceLabel,
@@ -405,7 +427,8 @@ async function submit() {
     previewData.value = null;
     roomNo.value = '';
     resetCustomerId();
-    feeEndMonth.value = '';
+    feeStartDate.value = '';
+    feeEndDate.value = '';
     vacantPeriod.value = null;
   } catch {
     // PMS-4001/4002/4003/4004 由拦截器回显

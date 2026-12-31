@@ -27,7 +27,7 @@
               <td class="basis">{{ item.calcBasis }}</td>
               <td class="num">{{ Math.round(item.amount / 100) }}</td>
             </tr>
-            <tr v-if="billingInfo?.feeStartMonth">
+            <tr v-if="billingInfo?.feeStartDate || billingInfo?.feeStartMonth">
               <td class="fee-name">计费区间</td>
               <td class="basis">{{ billingIntervalText }}</td>
               <td class="num">—</td>
@@ -126,7 +126,9 @@ const discountLabels = DISCOUNT_TYPE_LABELS;
 const months = computed(() => props.billingInfo?.months ?? '');
 const billingIntervalText = computed(() => {
   const info = props.billingInfo;
-  if (!info?.feeStartMonth || !info?.feeEndMonth) return '';
+  const start = info?.feeStartDate || info?.feeStartMonth;
+  const end = info?.feeEndDate || info?.feeEndMonth;
+  if (!start || !end) return '';
   const mo = info.months != null && info.months !== '' ? `${info.months}个月` : '';
   const priceLabel = String(info.unitPriceLabel || props.payer?.unitPriceLabel || '').trim();
   const priceFen = Number(info.unitPriceSnapshot);
@@ -136,9 +138,7 @@ const billingIntervalText = computed(() => {
       ? `单价 ${(priceFen / 100).toFixed(2)}元/㎡/月`
       : '';
   const extras = [mo, price].filter(Boolean).join('，');
-  return extras
-    ? `${info.feeStartMonth} 至 ${info.feeEndMonth}（${extras}）`
-    : `${info.feeStartMonth} 至 ${info.feeEndMonth}`;
+  return extras ? `${start} 至 ${end}（${extras}）` : `${start} 至 ${end}`;
 });
 const copies = [
   { key: 'customer', label: '客户联（正联）' },

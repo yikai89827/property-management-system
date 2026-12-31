@@ -315,13 +315,14 @@ export class OwnerService {
       feeEndMonth,
     );
     const areaBasis = billingAreaBasisFrom(customer, project);
+    const unpaidStartDate = FeeCalculationService.nextUnpaidStartDate(customer.feeStartDate, ledgers);
+    const billableToDate = FeeCalculationService.billableToDate(customer.feeStartDate, feeEndMonth);
     const arrearsAmount =
       remainingMonths > 0
-        ? this.feeCalculationService.calcPropertyFeeMonthsWithProration(
+        ? this.feeCalculationService.calcPropertyFeeByDateRange(
             areaBasis,
-            unpaidStart,
-            remainingMonths,
-            customer.feeStartDate,
+            unpaidStartDate,
+            billableToDate,
             ctx,
           ).amount
         : 0;
@@ -347,12 +348,17 @@ export class OwnerService {
       areaCutoffDate: project?.areaCutoffDate ?? null,
       billingAreaFen: resolveBillingAreaFen(
         areaBasis,
-        FeeCalculationService.lastDayOfMonth(feeEndMonth),
+        billableToDate,
       ),
       feeStartMonth,
+      feeStartDate: String(customer.feeStartDate).slice(0, 10),
       /** 续费起缴月：最早未缴月（勿与物业费起始月混淆） */
       earliestUnpaidMonth: unpaidStart,
+      unpaidStartDate,
       feeEndMonth,
+      feeEndDate: billableToDate,
+      billableFromDate: String(customer.feeStartDate).slice(0, 10),
+      billableToDate,
       totalBillableMonths,
       paidMonths,
       remainingMonths,
@@ -365,7 +371,24 @@ export class OwnerService {
       latestRejected: recentReceipts.find((r) => r.status === ReceiptStatus.VOID && r.rejectReason) ?? null,
       paidLedgers: ledgers
         .filter((l) => l.status === LedgerStatus.EFFECTIVE || l.status === LedgerStatus.PENDING)
-        .map((l) => ({ startMonth: l.startMonth, endMonth: l.endMonth, months: l.months, status: l.status })),
+        .map((l) => {
+          const range = FeeCalculationService.ledgerDateRange(
+            l.startMonth,
+            l.endMonth,
+            customer.feeStartDate,
+            l.startDate,
+            l.endDate,
+            l.months,
+          );
+          return {
+            startMonth: l.startMonth,
+            endMonth: l.endMonth,
+            startDate: range.startDate,
+            endDate: range.endDate,
+            months: l.months,
+            status: l.status,
+          };
+        }),
     };
   }
 
@@ -415,12 +438,8 @@ export class OwnerService {
         new Date(),
         customer.feeStartDate,
       );
-      // 起缴月以服务端最早未缴月为准，避免前端误传「物业费起始月」导致重叠拦截
-      const startMonth = this.feeCalculationService.earliestUnpaidMonth(
-        customer.feeStartDate,
-        ledgers,
-        asOfMonth,
-      );
+      const startDate = FeeCalculationService.nextUnpaidStartDate(customer.feeStartDate, ledgers);
+      const startMonth = FeeCalculationService.monthOf(startDate);
       const totalBillableMonths = this.feeCalculationService.totalBillableMonthsAsOf(
         customer.feeStartDate,
         asOfMonth,
@@ -433,28 +452,26 @@ export class OwnerService {
       if (input.months > remainingMonths) {
         throw new BusinessException(ErrorCodes.CHARGE_MONTHS_INVALID);
       }
-      if (FeeCalculationService.hasOverlap(startMonth, input.months, ledgers)) {
+      const endDate = FeeCalculationService.periodEndAfterMonths(startDate, input.months);
+      if (FeeCalculationService.hasDateOverlap(startDate, endDate, ledgers, customer.feeStartDate)) {
         const hasPending = ledgers.some((l) => l.status === LedgerStatus.PENDING);
         throw new BusinessException(
           ErrorCodes.DUPLICATE_PAYMENT,
           hasPending
             ? '已有缴费登记待物业确认，请等待确认或驳回后再提交'
-            : '该月段已缴纳，请刷新后重试',
+            : '该区间已缴纳，请刷新后重试',
         );
       }
 
-      const endMonth = FeeCalculationService.addMonths(startMonth, input.months - 1);
+      const covered = FeeCalculationService.monthsFromDateRange(startDate, endDate);
+      const endMonth = covered.endMonth;
       const project = await manager.findOne(ProjectEntity, { where: { id: customer.projectId } });
       const areaBasis = billingAreaBasisFrom(customer, project);
-      const billingAreaFen = resolveBillingAreaFen(
+      const billingAreaFen = resolveBillingAreaFen(areaBasis, endDate);
+      const calcItem = this.feeCalculationService.calcPropertyFeeByDateRange(
         areaBasis,
-        FeeCalculationService.lastDayOfMonth(endMonth),
-      );
-      const calcItem = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-        areaBasis,
-        startMonth,
-        input.months,
-        customer.feeStartDate,
+        startDate,
+        endDate,
         ctx,
       );
       const receivable = calcItem.amount;
@@ -494,6 +511,8 @@ export class OwnerService {
             declaredTradeNo: tradeNo || undefined,
             feeStartMonth: startMonth,
             feeEndMonth: endMonth,
+            feeStartDate: startDate,
+            feeEndDate: endDate,
             months: input.months,
             houseAreaFen: customer.houseArea,
             immovableAreaFen: customer.immovableArea ?? null,
@@ -525,6 +544,8 @@ export class OwnerService {
           receiptOrderId: orderId,
           startMonth,
           endMonth,
+          startDate,
+          endDate,
           months: input.months,
           unitPriceSnapshot: ctx.unitPrice,
           areaSnapshot: billingAreaFen,

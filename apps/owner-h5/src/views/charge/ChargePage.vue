@@ -13,7 +13,8 @@
         <van-cell title="小区" :value="arrears.projectName || '—'" />
         <van-cell title="房号" :value="arrears.roomNo || '—'" />
         <van-cell title="剩余应交月数" :value="`${arrears.remainingMonths} 个月`" />
-        <van-cell title="最早未缴月" :value="startMonthDisplay" />
+        <van-cell title="本次起始日" :value="arrears.unpaidStartDate || startMonthDisplay" />
+        <van-cell title="计费截止日" :value="arrears.feeEndDate || arrears.feeEndMonth || '—'" />
         <van-field v-model="months" type="digit" label="缴纳月数" placeholder="不超过剩余应交月数" />
         <van-field
           v-model="orderTail"

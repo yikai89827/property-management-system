@@ -155,6 +155,13 @@ export class PropertyFeeLedgerEntity {
   @Column({ name: 'end_month' })
   endMonth!: string;
 
+  /** YYYY-MM-DD；新缴费写入，期初台账可空并由起始日还原 */
+  @Column({ name: 'start_date', type: 'text', nullable: true })
+  startDate?: string | null;
+
+  @Column({ name: 'end_date', type: 'text', nullable: true })
+  endDate?: string | null;
+
   @Column({ name: 'months' })
   months!: number;
 

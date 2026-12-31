@@ -25,8 +25,12 @@
       </van-cell-group>
 
       <van-cell-group inset v-if="arrears.remainingMonths > 0" style="margin-top: 12px">
-        <van-cell title="计费起始月" :value="arrears.feeStartMonth" />
-        <van-cell title="计费截止月" :value="arrears.feeEndMonth ?? '—'" />
+        <van-cell title="计费起始日" :value="arrears.billableFromDate || arrears.feeStartDate || arrears.feeStartMonth" />
+        <van-cell title="计费截止日" :value="arrears.billableToDate || arrears.feeEndDate || arrears.feeEndMonth || '—'" />
+        <van-cell
+          title="欠费区间"
+          :value="arrears.unpaidStartDate && arrears.feeEndDate ? `${arrears.unpaidStartDate} ~ ${arrears.feeEndDate}` : '—'"
+        />
         <van-cell title="累计计费月数" :value="`${arrears.totalBillableMonths} 个月`" />
         <van-cell title="累计已缴费月数" :value="`${arrears.paidMonths} 个月`" />
         <van-cell title="累计欠费月份" :value="`${arrears.remainingMonths} 个月`" />

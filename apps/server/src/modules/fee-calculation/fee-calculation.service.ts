@@ -435,6 +435,21 @@ export class FeeCalculationService {
     return this.calcPropertyFee(areaFen, months, { ...ctx, unitPrice });
   }
 
+  /** 按可改的起止日计物业费；未传日期时回落到月段 + 首月按天 */
+  calcPropertyFeeForPeriod(
+    areaFenOrBasis: number | BillingAreaBasis,
+    feeStartDate: string,
+    ctx: ParameterContext,
+    period: { startDate?: string; endDate?: string; startMonth?: string; months?: number },
+  ): FeeCalcResult {
+    if (FeeCalculationService.isYmd(period.startDate) && FeeCalculationService.isYmd(period.endDate)) {
+      return this.calcPropertyFeeByDateRange(areaFenOrBasis, period.startDate, period.endDate, ctx);
+    }
+    const startMonth = period.startMonth || FeeCalculationService.monthOf(feeStartDate);
+    const months = period.months ?? 0;
+    return this.calcPropertyFeeMonthsWithProration(areaFenOrBasis, startMonth, months, feeStartDate, ctx);
+  }
+
   static parseYmd(date: string): { y: number; m: number; d: number } | null {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date.slice(0, 10));
     if (!m) return null;
@@ -448,6 +463,184 @@ export class FeeCalculationService {
     return `${month}-${String(d).padStart(2, '0')}`;
   }
 
+  static isYmd(value?: string | null): value is string {
+    return !!FeeCalculationService.parseYmd(String(value ?? '').slice(0, 10));
+  }
+
+  static addDays(ymd: string, delta: number): string {
+    const parsed = FeeCalculationService.parseYmd(ymd);
+    if (!parsed) return ymd;
+    const dt = new Date(Date.UTC(parsed.y, parsed.m - 1, parsed.d + delta));
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  /** 日期加 N 个月；目标月没有该日时落到月末。 */
+  static addMonthsYmd(ymd: string, n: number): string {
+    const parsed = FeeCalculationService.parseYmd(ymd);
+    if (!parsed) return ymd;
+    const total = parsed.y * 12 + (parsed.m - 1) + n;
+    const y = Math.floor(total / 12);
+    const m = (total % 12) + 1;
+    const dim = FeeCalculationService.daysInMonth(y, m);
+    const d = Math.min(parsed.d, dim);
+    return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  /**
+   * 从起始日起覆盖 N 个整月后的截止日。
+   * 例：2023-03-08 起 12 个月 → 2024-03-07；起始日为 1 号、6 个月 → 6 月 30 日。
+   */
+  static periodEndAfterMonths(startDate: string, months: number): string {
+    if (!FeeCalculationService.isYmd(startDate) || months <= 0) {
+      return FeeCalculationService.isYmd(startDate) ? FeeCalculationService.addDays(startDate, -1) : startDate;
+    }
+    return FeeCalculationService.addDays(FeeCalculationService.addMonthsYmd(startDate, months), -1);
+  }
+
+  /** 计费截止月对应的周年截止日：起始月到 asOfMonth 共 N 个月。 */
+  static billableToDate(feeStartDate: string, asOfMonth: string): string {
+    const start = String(feeStartDate || '').slice(0, 10);
+    const months = Math.max(0, FeeCalculationService.monthDiff(FeeCalculationService.monthOf(start), asOfMonth) + 1);
+    return FeeCalculationService.periodEndAfterMonths(start, months);
+  }
+
+  static billingMonthsFromDateRange(startDate: string, endDate: string): number {
+    if (!FeeCalculationService.isYmd(startDate) || !FeeCalculationService.isYmd(endDate) || endDate < startDate) {
+      return 0;
+    }
+    let months = 1;
+    while (months < 120 && FeeCalculationService.periodEndAfterMonths(startDate, months) < endDate) {
+      months += 1;
+    }
+    return months;
+  }
+
+  /**
+   * 台账对应自然日起止。
+   * 新台账优先用已存日期；期初月段按起始日周年还原：3 月 8 日起 12 个月截止到次年 3 月 7 日。
+   */
+  static ledgerDateRange(
+    startMonth: string,
+    endMonth: string,
+    feeStartDate: string,
+    storedStartDate?: string | null,
+    storedEndDate?: string | null,
+    months?: number,
+  ): { startDate: string; endDate: string } {
+    if (FeeCalculationService.isYmd(storedStartDate) && FeeCalculationService.isYmd(storedEndDate)) {
+      return { startDate: storedStartDate.slice(0, 10), endDate: storedEndDate.slice(0, 10) };
+    }
+    const startYm = String(startMonth || '').slice(0, 7);
+    const endYm = String(endMonth || startYm).slice(0, 7);
+    const feeStart = String(feeStartDate || '').slice(0, 10);
+    const feeStartMonth = FeeCalculationService.monthOf(feeStart);
+    const startDay = Number(feeStart.slice(8, 10)) || 1;
+    const [sy, sm] = startYm.split('-').map(Number);
+    const startDim = FeeCalculationService.daysInMonth(sy, sm);
+    const clampedStartDay = Math.min(Math.max(startDay, 1), startDim);
+    const startDate =
+      startYm === feeStartMonth && startDay > 1 && FeeCalculationService.isYmd(feeStart)
+        ? feeStart
+        : startDay > 1
+          ? `${startYm}-${String(clampedStartDay).padStart(2, '0')}`
+          : `${startYm}-01`;
+    const monthCount =
+      months && months > 0 ? months : Math.max(0, FeeCalculationService.monthDiff(startYm, endYm) + 1);
+    return {
+      startDate,
+      endDate: FeeCalculationService.periodEndAfterMonths(startDate, monthCount),
+    };
+  }
+
+  static monthsFromDateRange(
+    startDate: string,
+    endDate: string,
+  ): { startMonth: string; endMonth: string; months: number } {
+    const startMonth = FeeCalculationService.monthOf(startDate);
+    const months = FeeCalculationService.billingMonthsFromDateRange(startDate, endDate);
+    return {
+      startMonth,
+      endMonth: months > 0 ? FeeCalculationService.addMonths(startMonth, months - 1) : startMonth,
+      months,
+    };
+  }
+
+  static paidThroughDate(
+    feeStartDate: string,
+    ledgers: Array<{
+      startMonth: string;
+      endMonth: string;
+      startDate?: string | null;
+      endDate?: string | null;
+      months?: number;
+      status?: string;
+    }>,
+  ): string | null {
+    let max: string | null = null;
+    for (const ledger of ledgers.filter((x) => x.status === 'effective' || x.status === 'pending')) {
+      const range = FeeCalculationService.ledgerDateRange(
+        ledger.startMonth,
+        ledger.endMonth,
+        feeStartDate,
+        ledger.startDate,
+        ledger.endDate,
+        ledger.months,
+      );
+      if (!max || range.endDate > max) max = range.endDate;
+    }
+    return max;
+  }
+
+  static nextUnpaidStartDate(
+    feeStartDate: string,
+    ledgers: Array<{
+      startMonth: string;
+      endMonth: string;
+      startDate?: string | null;
+      endDate?: string | null;
+      months?: number;
+      status?: string;
+    }>,
+  ): string {
+    const paidThrough = FeeCalculationService.paidThroughDate(feeStartDate, ledgers);
+    if (!paidThrough) return String(feeStartDate).slice(0, 10);
+    return FeeCalculationService.addDays(paidThrough, 1);
+  }
+
+  static defaultChargeStartDate(feeStartDate: string, unpaidMonth: string): string {
+    return FeeCalculationService.ledgerDateRange(unpaidMonth, unpaidMonth, feeStartDate).startDate;
+  }
+
+  static hasDateOverlap(
+    startDate: string,
+    endDate: string,
+    ledgers: Array<{
+      startMonth: string;
+      endMonth: string;
+      startDate?: string | null;
+      endDate?: string | null;
+      months?: number;
+      status?: string;
+    }>,
+    feeStartDate: string,
+  ): boolean {
+    for (const ledger of ledgers.filter((x) => x.status === 'effective' || x.status === 'pending')) {
+      const range = FeeCalculationService.ledgerDateRange(
+        ledger.startMonth,
+        ledger.endMonth,
+        feeStartDate,
+        ledger.startDate,
+        ledger.endDate,
+        ledger.months,
+      );
+      if (startDate <= range.endDate && endDate >= range.startDate) return true;
+    }
+    return false;
+  }
+
   /**
    * 交房四项费用：物业费按起始日~截止月末按天精确（可双面积）；
    * 装修管理费/垃圾清运仍按合同面积。
@@ -457,19 +650,22 @@ export class FeeCalculationService {
     arrearsMonths: number,
     ctx: ParameterContext,
     feeStartDate?: string,
+    range?: { startDate: string; endDate: string },
   ): FeeCalcResult[] {
     const basis = this.toAreaBasis(areaFenOrBasis);
     const contractArea = basis.contractAreaFen;
     const property =
-      feeStartDate && arrearsMonths > 0
-        ? this.calcPropertyFeeMonthsWithProration(
-            basis,
-            FeeCalculationService.monthOf(feeStartDate),
-            arrearsMonths,
-            feeStartDate,
-            ctx,
-          )
-        : this.calcPropertyFee(contractArea, arrearsMonths, ctx);
+      range && FeeCalculationService.isYmd(range.startDate) && FeeCalculationService.isYmd(range.endDate)
+        ? this.calcPropertyFeeByDateRange(basis, range.startDate, range.endDate, ctx)
+        : feeStartDate && arrearsMonths > 0
+          ? this.calcPropertyFeeMonthsWithProration(
+              basis,
+              FeeCalculationService.monthOf(feeStartDate),
+              arrearsMonths,
+              feeStartDate,
+              ctx,
+            )
+          : this.calcPropertyFee(contractArea, arrearsMonths, ctx);
     return [
       this.calcDepositDeposit(ctx),
       this.calcDecorationMgmt(contractArea, ctx),

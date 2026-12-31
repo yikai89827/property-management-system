@@ -101,6 +101,46 @@ describe('费用计算引擎（住房口径）', () => {
     expect(property.amount).toBe(Math.round((mayPart + 12000) / 100) * 100);
   });
 
+  it('台账月段按周年还原为自然日起止', () => {
+    expect(FeeCalculationService.ledgerDateRange('2023-03', '2026-02', '2023-03-08', null, null, 36)).toEqual({
+      startDate: '2023-03-08',
+      endDate: '2026-03-07',
+    });
+    expect(FeeCalculationService.periodEndAfterMonths('2023-03-08', 12)).toBe('2024-03-07');
+    expect(FeeCalculationService.nextUnpaidStartDate('2023-03-08', [
+      { startMonth: '2023-03', endMonth: '2026-02', months: 36, status: LedgerStatus.EFFECTIVE },
+    ])).toBe('2026-03-08');
+    expect(FeeCalculationService.defaultChargeStartDate('2023-03-08', '2026-03')).toBe('2026-03-08');
+    expect(FeeCalculationService.monthsFromDateRange('2026-03-01', '2026-12-31')).toEqual({
+      startMonth: '2026-03',
+      endMonth: '2026-12',
+      months: 10,
+    });
+    expect(FeeCalculationService.monthsFromDateRange('2026-03-08', '2027-03-07')).toEqual({
+      startMonth: '2026-03',
+      endMonth: '2027-02',
+      months: 12,
+    });
+    expect(FeeCalculationService.ledgerDateRange('2026-01', '2026-06', '2026-01-01', null, null, 6)).toEqual({
+      startDate: '2026-01-01',
+      endDate: '2026-06-30',
+    });
+  });
+
+  it('自定义起止日按天计到 12 月 31 日', () => {
+    const item = service.calcPropertyFeeForPeriod(10000, '2023-03-08', ctx, {
+      startDate: '2023-03-08',
+      endDate: '2023-12-31',
+    });
+    expect(item.calcBasis).toContain('2023-03-08~2023-12-31');
+    expect(item.calcBasis).toContain('8~31日');
+    const later = service.calcPropertyFeeForPeriod(10000, '2023-03-08', ctx, {
+      startDate: '2026-03-01',
+      endDate: '2026-12-31',
+    });
+    expect(later.amount).toBe(service.calcPropertyFee(10000, 10, ctx).amount);
+  });
+
   it('同一切换日可单独使用切换日前单价', () => {
     const basis = {
       contractAreaFen: 10000,
@@ -232,6 +272,18 @@ describe('月段推导与重叠校验', () => {
   it('月段重叠校验：新月段与既有 pending+effective 重叠返回 true', () => {
     expect(FeeCalculationService.hasOverlap('2026-06', 3, fakeLedgers)).toBe(true);
     expect(FeeCalculationService.hasOverlap('2026-07', 3, fakeLedgers)).toBe(false);
+  });
+
+  it('周年截止后次日可续缴，按日判断重叠', () => {
+    const ledgers = [
+      { startMonth: '2023-03', endMonth: '2026-02', months: 36, status: LedgerStatus.EFFECTIVE },
+    ];
+    expect(
+      FeeCalculationService.hasDateOverlap('2026-03-01', '2026-03-07', ledgers, '2023-03-08'),
+    ).toBe(true);
+    expect(
+      FeeCalculationService.hasDateOverlap('2026-03-08', '2027-03-07', ledgers, '2023-03-08'),
+    ).toBe(false);
   });
 
   it('月份运算 addMonths / monthDiff', () => {

@@ -195,6 +195,8 @@ export class ChargingService {
     depositDeduct?: number;
     paymentMethodCode: string;
     feeEndMonth?: string;
+    feeStartDate?: string;
+    feeEndDate?: string;
     vacantStartMonth?: string;
     vacantEndMonth?: string;
   }): Promise<ChargeResult> {
@@ -249,27 +251,44 @@ export class ChargingService {
         new Date(),
         customer.feeStartDate,
       );
-      const feeEndMonth =
-        input.feeEndMonth && /^\d{4}-\d{2}$/.test(input.feeEndMonth) ? input.feeEndMonth : defaultEndMonth;
-      const feeStartMonth = FeeCalculationService.monthOf(customer.feeStartDate);
-      if (FeeCalculationService.monthDiff(feeStartMonth, feeEndMonth) < 0) {
-        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '物业费截止月不能早于起始月');
+      const customStart = FeeCalculationService.isYmd(input.feeStartDate);
+      const customEnd =
+        FeeCalculationService.isYmd(input.feeEndDate) ||
+        !!(input.feeEndMonth && /^\d{4}-\d{2}$/.test(input.feeEndMonth));
+      let feeStartDate = customStart
+        ? String(input.feeStartDate).slice(0, 10)
+        : String(customer.feeStartDate).slice(0, 10);
+      let feeEndDate = FeeCalculationService.isYmd(input.feeEndDate)
+        ? String(input.feeEndDate).slice(0, 10)
+        : input.feeEndMonth && /^\d{4}-\d{2}$/.test(input.feeEndMonth)
+          ? FeeCalculationService.lastDayOfMonth(input.feeEndMonth)
+          : FeeCalculationService.billableToDate(customer.feeStartDate, defaultEndMonth);
+      if (!customStart && !customEnd) {
+        feeStartDate = FeeCalculationService.nextUnpaidStartDate(customer.feeStartDate, ledgers);
+        feeEndDate = FeeCalculationService.billableToDate(customer.feeStartDate, defaultEndMonth);
       }
-      const arrearsMonths = this.feeCalculationService.arrearsMonthsFor(customer, ledgers, feeEndMonth);
+      if (feeEndDate < feeStartDate) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '物业费截止日期不能早于起始日期');
+      }
+      const covered = FeeCalculationService.monthsFromDateRange(feeStartDate, feeEndDate);
+      const feeStartMonth = covered.startMonth;
+      const feeEndMonth = covered.endMonth;
+      const arrearsMonths = covered.months;
+      if (arrearsMonths > 0 && FeeCalculationService.hasDateOverlap(feeStartDate, feeEndDate, ledgers, customer.feeStartDate)) {
+        throw new BusinessException(ErrorCodes.FEE_ALREADY_PAID, '所选日期与已缴/预占区间重叠');
+      }
       this.assertVacantDiscountAllowed(customer, input.discountType, {
         startMonth: feeStartMonth,
         months: Math.max(1, arrearsMonths || 1),
       });
       const areaBasis = billingAreaBasisFrom(customer, project);
-      const billingAreaFen = resolveBillingAreaFen(
-        areaBasis,
-        FeeCalculationService.lastDayOfMonth(feeEndMonth),
-      );
+      const billingAreaFen = resolveBillingAreaFen(areaBasis, feeEndDate);
       const items = this.feeCalculationService.calcDeliveryFees(
         areaBasis,
         arrearsMonths,
         ctx,
-        customer.feeStartDate,
+        feeStartDate,
+        { startDate: feeStartDate, endDate: feeEndDate },
       );
       const receivable = items.reduce((s, i) => s + i.amount, 0);
       const appliedPrice = appliedUnitPriceFromCalc(
@@ -305,11 +324,8 @@ export class ChargingService {
       const now = new Date().toISOString();
       const payeeName = (await manager.findOne(UserEntity, { where: { id: userId } }))?.realName ?? '收费员';
       // 实缴区间以欠费月数为准，不等于预览「计费截止月」
-      const startMonth = FeeCalculationService.monthOf(customer.feeStartDate);
-      const paidEndMonth =
-        arrearsMonths > 0
-          ? FeeCalculationService.addMonths(startMonth, arrearsMonths - 1)
-          : startMonth;
+      const startMonth = feeStartMonth;
+      const paidEndMonth = arrearsMonths > 0 ? feeEndMonth : feeStartMonth;
       const vacantPeriod = this.resolveVacantPeriod(
         input.discountType,
         input.vacantStartMonth,
@@ -355,6 +371,8 @@ export class ChargingService {
             items,
             feeStartMonth: startMonth,
             feeEndMonth: paidEndMonth,
+            feeStartDate,
+            feeEndDate,
             asOfFeeEndMonth: feeEndMonth,
             months: arrearsMonths,
             houseAreaFen: customer.houseArea,
@@ -404,6 +422,8 @@ export class ChargingService {
             receiptOrderId: orderId,
             startMonth,
             endMonth: paidEndMonth,
+            startDate: feeStartDate,
+            endDate: feeEndDate,
             months: arrearsMonths,
             unitPriceSnapshot: appliedPrice.unitPriceFen,
             areaSnapshot: billingAreaFen,
@@ -469,6 +489,8 @@ export class ChargingService {
         billingInfo: {
           feeStartMonth: startMonth,
           feeEndMonth: paidEndMonth,
+          feeStartDate,
+          feeEndDate,
           months: arrearsMonths,
           houseAreaSnapshot: billingAreaFen,
           unitPriceSnapshot: appliedPrice.unitPriceFen,
@@ -484,8 +506,10 @@ export class ChargingService {
     projectId: number;
     roomNo: string;
     customerId?: number;
-    months: number;
-    startMonth: string;
+    months?: number;
+    startMonth?: string;
+    startDate?: string;
+    endDate?: string;
     discountType?: DiscountType;
     discountAmount?: number;
     depositDeduct?: number;
@@ -509,10 +533,6 @@ export class ChargingService {
       if (!customer || customer.deletedAt) throw new BusinessException(ErrorCodes.ROOM_NO_NOT_FOUND);
       const project = await manager.findOne(ProjectEntity, { where: { id: input.projectId, companyId } });
       if (!project) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '项目不存在');
-      this.assertVacantDiscountAllowed(customer, input.discountType, {
-        startMonth: input.startMonth,
-        months: input.months,
-      });
       this.assertDepositDeductAllowed(companyId, customer, input.depositDeduct);
 
       // 允许预缴：月数 1～120，仅校验与已缴/预占月段不重叠（可缴到明年）
@@ -533,32 +553,47 @@ export class ChargingService {
       );
       const paidMonths = this.feeCalculationService.paidMonths(ledgers);
       const remainingMonths = Math.max(0, totalBillableMonths - paidMonths);
-      if (!Number.isInteger(input.months) || input.months <= 0 || input.months > 120) {
+      const startDate = FeeCalculationService.isYmd(input.startDate)
+        ? String(input.startDate).slice(0, 10)
+        : input.startMonth && /^\d{4}-\d{2}$/.test(input.startMonth)
+          ? FeeCalculationService.defaultChargeStartDate(customer.feeStartDate, input.startMonth)
+          : FeeCalculationService.nextUnpaidStartDate(customer.feeStartDate, ledgers);
+      const endDate = FeeCalculationService.isYmd(input.endDate)
+        ? String(input.endDate).slice(0, 10)
+        : input.months
+          ? FeeCalculationService.periodEndAfterMonths(startDate, input.months)
+          : FeeCalculationService.billableToDate(customer.feeStartDate, asOfMonth);
+      if (endDate < startDate) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '物业费截止日期不能早于起始日期');
+      }
+      const covered = FeeCalculationService.monthsFromDateRange(startDate, endDate);
+      const startMonth = covered.startMonth;
+      const endMonth = covered.endMonth;
+      const months = covered.months;
+      if (!Number.isInteger(months) || months <= 0 || months > 120) {
         throw new BusinessException(ErrorCodes.CHARGE_MONTHS_INVALID, '续费月数须为 1～120 的整数');
       }
-      if (FeeCalculationService.hasOverlap(input.startMonth, input.months, ledgers)) {
-        throw new BusinessException(ErrorCodes.FEE_ALREADY_PAID, '所选月段与已缴/预占月段重叠');
+      if (FeeCalculationService.hasDateOverlap(startDate, endDate, ledgers, customer.feeStartDate)) {
+        throw new BusinessException(ErrorCodes.FEE_ALREADY_PAID, '所选日期与已缴/预占区间重叠');
       }
-
-      const endMonth = FeeCalculationService.addMonths(input.startMonth, input.months - 1);
+      this.assertVacantDiscountAllowed(customer, input.discountType, {
+        startMonth,
+        months,
+      });
       const vacantPeriod = this.resolveVacantPeriod(
         input.discountType,
         input.vacantStartMonth,
         input.vacantEndMonth,
-        input.startMonth,
+        startMonth,
         endMonth,
       );
       const areaBasis = billingAreaBasisFrom(customer, project);
-      const billingAreaFen = resolveBillingAreaFen(
+      const billingAreaFen = resolveBillingAreaFen(areaBasis, endDate);
+      const calcItem = this.feeCalculationService.calcPropertyFeeForPeriod(
         areaBasis,
-        FeeCalculationService.lastDayOfMonth(endMonth),
-      );
-      const calcItem = this.feeCalculationService.calcPropertyFeeMonthsWithProration(
-        areaBasis,
-        input.startMonth,
-        input.months,
         customer.feeStartDate,
         ctx,
+        { startDate, endDate, startMonth, months },
       );
       const appliedPrice = appliedUnitPriceFromCalc(calcItem, ctx.unitPrice);
       const receivable = calcItem.amount;
@@ -619,11 +654,13 @@ export class ChargingService {
             houseStatus: customer.houseStatus,
             houseStatusLabel: HOUSE_STATUS_LABELS[customer.houseStatus as keyof typeof HOUSE_STATUS_LABELS] ?? '',
             orderNo,
-            feeStartMonth: input.startMonth,
+            feeStartMonth: startMonth,
             feeEndMonth: endMonth,
+            feeStartDate: startDate,
+            feeEndDate: endDate,
             totalBillableMonths,
             paidMonths,
-            remainingMonthsAfter: remainingMonths - input.months,
+            remainingMonthsAfter: remainingMonths - months,
             houseAreaFen: customer.houseArea,
             immovableAreaFen: customer.immovableArea ?? null,
             areaCutoffDate: project.areaCutoffDate ?? null,
@@ -668,9 +705,11 @@ export class ChargingService {
           companyId,
           customerId: customer.id,
           receiptOrderId: orderId,
-          startMonth: input.startMonth,
+          startMonth,
           endMonth,
-          months: input.months,
+          startDate,
+          endDate,
+          months,
           unitPriceSnapshot: appliedPrice.unitPriceFen,
           areaSnapshot: billingAreaFen,
           status: directPost ? LedgerStatus.EFFECTIVE : LedgerStatus.PENDING,
@@ -701,7 +740,7 @@ export class ChargingService {
             projectId: input.projectId,
             type: AdminInboxType.STAFF_CHARGE_SUBMIT,
             title: '物业费续费待财务确认',
-            content: `${project.name} ${customer.roomNo} ${customer.name} 续费 ${input.months} 个月（${input.startMonth}~${endMonth}）¥${formatYuanInt(received)}，单号 ${orderNo}（登记人 ${payeeName}）`,
+            content: `${project.name} ${customer.roomNo} ${customer.name} 续费 ${months} 个月（${startDate}~${endDate}）¥${formatYuanInt(received)}，单号 ${orderNo}（登记人 ${payeeName}）`,
             linkPath: `/payment-confirm?orderNo=${encodeURIComponent(orderNo)}`,
             bizRef: `receipt:${orderId}`,
             audience: { roleCodes: FINANCE_CONFIRM_AUDIENCE_ROLES },
@@ -723,9 +762,11 @@ export class ChargingService {
         status: directPost ? ReceiptStatus.EFFECTIVE : ReceiptStatus.PENDING,
         payerSnapshot: JSON.parse((receipt as ReceiptOrderEntity).payerSnapshot || '{}'),
         billingInfo: {
-          feeStartMonth: input.startMonth,
+          feeStartMonth: startMonth,
           feeEndMonth: endMonth,
-          months: input.months,
+          feeStartDate: startDate,
+          feeEndDate: endDate,
+          months,
           totalBillableMonths,
           paidMonths,
           remainingMonths,
@@ -1326,11 +1367,28 @@ export class ChargingService {
       items.map((i) => i.calcBasisSnapshot).filter(Boolean).join('；');
     const houseAreaSnapshot =
       Number(payerSnapshot.houseAreaFen) || ledger?.areaSnapshot || customer?.houseArea || undefined;
+    const snapshotStartDate = String(payerSnapshot.feeStartDate ?? '').slice(0, 10);
+    const snapshotEndDate = String(payerSnapshot.feeEndDate ?? '').slice(0, 10);
+    const derivedRange =
+      feeStartMonth && feeEndMonth
+        ? FeeCalculationService.ledgerDateRange(
+            feeStartMonth,
+            feeEndMonth,
+            customer?.feeStartDate || snapshotStartDate || `${feeStartMonth}-01`,
+            ledger?.startDate,
+            ledger?.endDate,
+            months,
+          )
+        : null;
     const billingInfo =
       feeStartMonth && feeEndMonth
         ? {
             feeStartMonth,
             feeEndMonth,
+            feeStartDate: FeeCalculationService.isYmd(snapshotStartDate)
+              ? snapshotStartDate
+              : derivedRange?.startDate,
+            feeEndDate: FeeCalculationService.isYmd(snapshotEndDate) ? snapshotEndDate : derivedRange?.endDate,
             months,
             houseAreaSnapshot,
             unitPriceSnapshot,
