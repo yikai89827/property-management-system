@@ -182,51 +182,55 @@ const receivedAmountUpper = computed(() => amountFenToChineseUpper(props.order.r
 
 const PRINT_CSS = `
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 16px; font-family: "Microsoft YaHei", SimSun, sans-serif; color: #111; background: #fff; }
+  @page { size: A4 portrait; margin: 6mm 8mm; }
+  html, body { margin: 0; padding: 0; }
+  body { padding: 8px; font-family: "Microsoft YaHei", SimSun, sans-serif; color: #111; background: #fff; }
+  .receipt-print-area { width: 100%; }
   .receipt-copy {
     position: relative;
     border: 1px solid #222;
-    padding: 20px 24px 16px;
-    margin: 0 auto 16px;
-    max-width: 780px;
+    padding: 8px 12px 6px;
+    margin: 0 0 6px;
+    max-width: none;
     page-break-inside: avoid;
+    break-inside: avoid;
     color: #111;
     background: #fff;
   }
-  .copy-second { border-style: dashed; page-break-before: always; }
+  .copy-second { border-style: dashed; page-break-before: auto; break-before: auto; }
   .copy-badge {
-    position: absolute; top: 12px; right: 16px; font-size: 13px; font-weight: 700;
-    color: #b42318; border: 1px solid #b42318; padding: 2px 8px;
+    position: absolute; top: 6px; right: 10px; font-size: 11px; font-weight: 700;
+    color: #b42318; border: 1px solid #b42318; padding: 1px 6px;
   }
-  .title { text-align: center; letter-spacing: 8px; margin: 0 0 8px; font-size: 22px; color: #111; font-weight: 700; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px; margin: 12px 0; font-size: 14px; color: #111; }
+  .title { text-align: center; letter-spacing: 6px; margin: 0 0 4px; font-size: 16px; color: #111; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; margin: 6px 0; font-size: 12px; color: #111; }
   .full { grid-column: span 2; }
   .strong { font-weight: bold; }
   .amount-upper { letter-spacing: 1px; }
-  .items { width: 100%; border-collapse: collapse; margin: 12px 0; table-layout: fixed; }
-  .items th, .items td { border: 1px solid #222; padding: 6px 10px; font-size: 14px; text-align: left; color: #111; }
+  .items { width: 100%; border-collapse: collapse; margin: 6px 0; table-layout: fixed; }
+  .items th, .items td { border: 1px solid #222; padding: 2px 6px; font-size: 12px; text-align: left; color: #111; }
   .fee-name { width: 7.5em; white-space: nowrap; word-break: keep-all; }
   .num-col, .num { width: 6em; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .basis { color: #222; font-size: 13px; word-break: break-all; }
+  .basis { color: #222; font-size: 11px; word-break: break-all; }
   .remark {
-    margin-top: 12px; padding: 8px; border-top: 1px dashed #666;
-    color: #222; font-size: 13px; line-height: 1.6; white-space: pre-wrap;
+    margin-top: 4px; padding: 4px 0 0; border-top: 1px dashed #666;
+    color: #222; font-size: 11px; line-height: 1.35; white-space: pre-wrap;
   }
-  .sign-row { display: flex; justify-content: space-between; margin-top: 16px; font-size: 13px; color: #111; }
+  .sign-row { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; color: #111; }
   .trial-watermark {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    font-size: 72px; font-weight: 800; color: rgba(196, 86, 86, 0.18); transform: rotate(-24deg);
-    pointer-events: none; letter-spacing: 12px; z-index: 2;
+    font-size: 48px; font-weight: 800; color: rgba(196, 86, 86, 0.18); transform: rotate(-24deg);
+    pointer-events: none; letter-spacing: 8px; z-index: 2;
   }
   .void-watermark {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    font-size: 84px; font-weight: 800; color: rgba(196, 86, 86, 0.28); transform: rotate(-24deg);
-    pointer-events: none; letter-spacing: 16px; z-index: 3;
+    font-size: 56px; font-weight: 800; color: rgba(196, 86, 86, 0.28); transform: rotate(-24deg);
+    pointer-events: none; letter-spacing: 10px; z-index: 3;
   }
   @media print {
     body { padding: 0; }
-    .receipt-copy { max-width: none; margin-bottom: 0; }
-    .copy-second { margin-top: 0; }
+    .receipt-copy { margin-bottom: 4px; }
+    .copy-second { margin-top: 0; margin-bottom: 0; }
   }
 `;
 
@@ -247,7 +251,7 @@ async function print() {
     return;
   }
   win.document.open();
-  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>收款单-${props.order.orderNo}</title><style>${PRINT_CSS}</style></head><body>${area.innerHTML}</body></html>`);
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>收款单-${props.order.orderNo}</title><style>${PRINT_CSS}</style></head><body>${area.outerHTML}</body></html>`);
   win.document.close();
   const trigger = () => {
     win.focus();
