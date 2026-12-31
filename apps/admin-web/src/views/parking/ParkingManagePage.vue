@@ -96,7 +96,7 @@
           <el-table-column label="操作" width="200">
             <template #default="{ row }">
               <el-button v-if="canManage" link type="primary" @click="openPile(row)">编辑</el-button>
-              <el-button v-if="canCharge && row.parkingSpaceId" link type="primary" @click="chargePile(row)">充电电费</el-button>
+              <el-button v-if="canCharge" link type="primary" @click="chargePile(row)">充电电费</el-button>
               <el-button v-if="canManage" link type="danger" @click="removePile(row)">删除</el-button>
             </template>
           </el-table-column>
@@ -197,7 +197,7 @@
 
   <el-dialog v-model="chargeVisible" title="车库收费" width="520">
     <el-form label-width="110px">
-      <el-form-item label="编号">{{ chargeSpace?.code }}</el-form-item>
+      <el-form-item :label="chargePileRow ? '充电桩' : '编号'">{{ chargePileRow?.code || chargeSpace?.code }}</el-form-item>
       <el-form-item label="客户名称" required>
         <el-input v-model="chargeForm.payerName" />
       </el-form-item>
@@ -328,6 +328,7 @@ const saving = ref(false);
 const chargeVisible = ref(false);
 const charging = ref(false);
 const chargeSpace = ref<Record<string, any> | null>(null);
+const chargePileRow = ref<Record<string, any> | null>(null);
 const chargeForm = reactive({
   payerName: '',
   feeCategoryCode: 'GARAGE_MGMT',
@@ -502,6 +503,7 @@ async function removePile(row: Record<string, any>) {
 }
 
 function openCharge(row: Record<string, any>, category: string) {
+  chargePileRow.value = null;
   chargeSpace.value = row;
   chargeForm.payerName = row.userName || row.linkedCustomerName || '';
   chargeForm.feeCategoryCode = category;
@@ -513,10 +515,11 @@ function openCharge(row: Record<string, any>, category: string) {
 function chargePile(row: Record<string, any>) {
   const space = spaces.value.find((s) => s.id === row.parkingSpaceId) ?? {
     id: row.parkingSpaceId,
-    code: row.parkingCode,
+    code: row.parkingCode || row.code,
     userName: '',
   };
   openCharge(space, 'ELECTRICITY');
+  chargePileRow.value = row;
   chargeForm.calcNote =
     row.billingMode === 'MONTHLY'
       ? `充电桩 ${row.code} 包月`
@@ -528,7 +531,7 @@ function chargePile(row: Record<string, any>) {
 
 async function submitCharge() {
   const pid = requireProjectId();
-  if (!pid || !chargeSpace.value) return;
+  if (!pid || (!chargeSpace.value && !chargePileRow.value)) return;
   if (!chargeForm.payerName.trim()) {
     ElMessage.warning('请填写客户名称');
     return;
@@ -541,7 +544,8 @@ async function submitCharge() {
       amount: yuanToFen(chargeForm.amountYuan),
       paymentMethodCode: chargeForm.paymentMethodCode,
       payerKind: 'PARKING',
-      parkingSpaceId: chargeSpace.value.id,
+      parkingSpaceId: chargeSpace.value?.id || undefined,
+      chargingPileId: chargePileRow.value?.id,
       payerName: chargeForm.payerName,
       calcNote: chargeForm.calcNote,
     });

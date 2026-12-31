@@ -10,7 +10,7 @@ import {
   SequenceDailyEntity,
 } from '../../database/entities/charging-entities';
 import { CustomerEntity, ProjectEntity } from '../../database/entities/org-entities';
-import { PayerProfileEntity, ParkingSpaceEntity } from '../../database/entities/parking-entities';
+import { ChargingPileEntity, PayerProfileEntity, ParkingSpaceEntity } from '../../database/entities/parking-entities';
 import { ChargingService } from './charging.service';
 import { ChargingController } from './charging.controller';
 import { SequenceService } from './sequence.service';
@@ -30,6 +30,7 @@ import { SequenceService } from './sequence.service';
       ProjectEntity,
       PayerProfileEntity,
       ParkingSpaceEntity,
+      ChargingPileEntity,
     ]),
   ],
   providers: [ChargingService, SequenceService],

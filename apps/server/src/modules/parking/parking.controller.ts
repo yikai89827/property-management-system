@@ -105,6 +105,12 @@ export class ParkingController {
     return this.parkingService.spaceOptions(TenantContext.getCompanyId()!, Number(projectId));
   }
 
+  @RequirePermissions(PermissionCodes.PARKING_VIEW)
+  @Get('parking/piles/options')
+  pileOptions(@Query('projectId') projectId: string) {
+    return this.parkingService.pileOptions(TenantContext.getCompanyId()!, Number(projectId));
+  }
+
   @RequirePermissions(PermissionCodes.PARKING_MANAGE)
   @Audit('PARKING_SPACE_CREATE')
   @Post('parking/spaces')

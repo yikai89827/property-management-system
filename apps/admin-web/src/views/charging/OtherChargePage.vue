@@ -21,20 +21,20 @@
         <el-form-item label="付款对象" required>
           <el-radio-group v-model="payerKind">
             <el-radio-button value="HOUSING">住房客户</el-radio-button>
-            <el-radio-button value="PARKING">车库/车位</el-radio-button>
+            <el-radio-button value="PARKING">车库/车位/充电桩</el-radio-button>
             <el-radio-button value="EXTERNAL">外部单位或个人</el-radio-button>
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="payerKind === 'HOUSING'" label="房号" required>
           <el-input v-model="roomNo" style="width: 220px" placeholder="如 1-101 / 15栋203204205" clearable />
         </el-form-item>
-        <el-form-item v-if="payerKind === 'PARKING'" label="车库/车位" required>
-          <el-select v-model="parkingSpaceId" filterable clearable placeholder="选择编号" style="width: 280px" @change="onParkingPicked">
+        <el-form-item v-if="payerKind === 'PARKING'" label="车库/车位/充电桩" required>
+          <el-select v-model="parkingTargetKey" filterable clearable placeholder="选择编号" style="width: 280px" @change="onParkingPicked">
             <el-option
               v-for="s in parkingOptions"
-              :key="s.id"
-              :label="`${s.code}${s.userName ? ' · ' + s.userName : ''}`"
-              :value="s.id"
+              :key="s.key"
+              :label="s.label"
+              :value="s.key"
             />
           </el-select>
         </el-form-item>
@@ -265,6 +265,8 @@ const form = reactive({
   payerKind: defaultPayerKindForCategory(String(route.params.categoryCode ?? '')),
   roomNo: '',
   parkingSpaceId: undefined as number | undefined,
+  chargingPileId: undefined as number | undefined,
+  parkingTargetKey: undefined as string | undefined,
   payerName: '',
   payerPhone: '',
   linkedCustomerId: undefined as number | undefined,
@@ -278,6 +280,8 @@ const {
   payerKind,
   roomNo,
   parkingSpaceId,
+  chargingPileId,
+  parkingTargetKey,
   payerName,
   payerPhone,
   linkedCustomerId,
@@ -287,7 +291,21 @@ const {
   discountYuan,
   paymentMethodCode,
 } = toRefs(form);
-const parkingOptions = ref<{ id: number; code: string; userName?: string; userPhone?: string; linkedCustomerId?: number | null }[]>([]);
+const parkingOptions = ref<
+  {
+    key: string;
+    label: string;
+    kind: 'space' | 'pile';
+    id: number;
+    code: string;
+    parkingSpaceId?: number | null;
+    userName?: string;
+    userPhone?: string;
+    linkedCustomerId?: number | null;
+    billingMode?: string;
+    monthlyFeeFen?: number | null;
+  }[]
+>([]);
 const customerOptions = ref<{ id: number; name: string; roomNo: string }[]>([]);
 const charging = ref(false);
 const receiptVisible = ref(false);
@@ -333,8 +351,8 @@ async function submit() {
     ElMessage.warning('请填写房号');
     return;
   }
-  if (payerKind.value === 'PARKING' && !parkingSpaceId.value) {
-    ElMessage.warning('请选择车库/车位');
+  if (payerKind.value === 'PARKING' && !parkingSpaceId.value && !chargingPileId.value) {
+    ElMessage.warning('请选择车库/车位/充电桩');
     return;
   }
   if (payerKind.value !== 'HOUSING' && !payerName.value.trim()) {
@@ -356,6 +374,7 @@ async function submit() {
       payerPhone: payerPhone.value || undefined,
       linkedCustomerId: linkedCustomerId.value,
       parkingSpaceId: parkingSpaceId.value,
+      chargingPileId: chargingPileId.value,
       subjectNo: subjectNo.value || undefined,
       calcNote: calcNote.value || undefined,
     });
@@ -389,6 +408,8 @@ async function submit() {
     roomNo.value = '';
     resetCustomerId();
     parkingSpaceId.value = undefined;
+    chargingPileId.value = undefined;
+    parkingTargetKey.value = undefined;
     payerName.value = '';
     payerPhone.value = '';
     linkedCustomerId.value = undefined;
@@ -451,7 +472,7 @@ function downloadTemplate() {
   const sheet = XLSX.utils.aoa_to_sheet([
     ['付款对象', '房号', '车库编号', '客户名称', '电话', '关联房号', '收费标准', '费用金额', '优惠金额', '收款方式'],
     ['住房客户', '1-101', '', '', '', '', '', 100, 0, '现金'],
-    ['车库/车位', '', 'CK-01', '张三', '', '', '车库管理费', 50, 0, '现金'],
+    ['车库/车位/充电桩', '', 'CK-01', '张三', '', '', '车库管理费', 50, 0, '现金'],
     ['外部单位或个人', '', '', '某某公司', '', '', '场地租赁1天', 200, 0, '转账'],
   ]);
   const wb = XLSX.utils.book_new();
@@ -511,9 +532,23 @@ async function submitImport() {
   }
 }
 
-function onParkingPicked(id?: number) {
-  const hit = parkingOptions.value.find((s) => s.id === id);
+function onParkingPicked(key?: string) {
+  const hit = parkingOptions.value.find((s) => s.key === key);
+  parkingSpaceId.value = undefined;
+  chargingPileId.value = undefined;
   if (!hit) return;
+  if (hit.kind === 'pile') {
+    chargingPileId.value = hit.id;
+    parkingSpaceId.value = hit.parkingSpaceId ?? undefined;
+    if (!calcNote.value) {
+      calcNote.value = hit.billingMode === 'MONTHLY' ? `充电桩 ${hit.code} 包月` : `充电桩 ${hit.code} 抄表计费`;
+    }
+    if (hit.billingMode === 'MONTHLY' && hit.monthlyFeeFen) {
+      amountYuan.value = Math.round(hit.monthlyFeeFen / 100);
+    }
+  } else {
+    parkingSpaceId.value = hit.id;
+  }
   if (!payerName.value) payerName.value = hit.userName ?? '';
   if (!payerPhone.value) payerPhone.value = hit.userPhone ?? '';
   if (!linkedCustomerId.value && hit.linkedCustomerId) linkedCustomerId.value = hit.linkedCustomerId;
@@ -523,7 +558,50 @@ async function loadParkingOptions() {
   const pid = requireProjectId();
   if (!pid) return;
   try {
-    parkingOptions.value = await http.get('/parking/spaces/options', { params: { projectId: pid } });
+    const [spaces, piles] = await Promise.all([
+      http.get<never, { id: number; code: string; userName?: string; userPhone?: string; linkedCustomerId?: number | null }[]>(
+        '/parking/spaces/options',
+        { params: { projectId: pid } },
+      ),
+      http.get<
+        never,
+        {
+          id: number;
+          code: string;
+          parkingSpaceId?: number | null;
+          userName?: string;
+          userPhone?: string;
+          linkedCustomerId?: number | null;
+          billingMode?: string;
+          monthlyFeeFen?: number | null;
+        }[]
+      >('/parking/piles/options', { params: { projectId: pid } }),
+    ]);
+    parkingOptions.value = [
+      ...(spaces ?? []).map((s) => ({
+        key: `space:${s.id}`,
+        label: `${s.code}${s.userName ? ' · ' + s.userName : ''}`,
+        kind: 'space' as const,
+        id: s.id,
+        code: s.code,
+        userName: s.userName,
+        userPhone: s.userPhone,
+        linkedCustomerId: s.linkedCustomerId,
+      })),
+      ...(piles ?? []).map((p) => ({
+        key: `pile:${p.id}`,
+        label: `充电桩 ${p.code}${p.userName ? ' · ' + p.userName : ''}`,
+        kind: 'pile' as const,
+        id: p.id,
+        code: p.code,
+        parkingSpaceId: p.parkingSpaceId,
+        userName: p.userName,
+        userPhone: p.userPhone,
+        linkedCustomerId: p.linkedCustomerId,
+        billingMode: p.billingMode,
+        monthlyFeeFen: p.monthlyFeeFen,
+      })),
+    ];
   } catch {
     parkingOptions.value = [];
   }

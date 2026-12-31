@@ -368,7 +368,17 @@ export const PAYER_KIND_LABELS: Record<PayerKind, string> = {
 
 export function parsePayerKind(raw?: string | null): PayerKind {
   const v = String(raw ?? '').trim().toUpperCase();
-  if (v === PayerKind.PARKING || v === '车库' || v === '车位' || v === '车库车位') return PayerKind.PARKING;
+  if (
+    v === PayerKind.PARKING ||
+    v === '车库' ||
+    v === '车位' ||
+    v === '车库车位' ||
+    v === '充电桩' ||
+    v === '车库/车位' ||
+    v === '车库/车位/充电桩'
+  ) {
+    return PayerKind.PARKING;
+  }
   if (v === PayerKind.EXTERNAL || v === '外部' || v === '外部单位' || v === '外部单位或个人') {
     return PayerKind.EXTERNAL;
   }

@@ -125,6 +125,10 @@ class OtherChargeDto {
   parkingSpaceId?: number;
 
   @IsOptional()
+  @IsNumber()
+  chargingPileId?: number;
+
+  @IsOptional()
   @IsString()
   parkingCode?: string;
 
@@ -213,6 +217,7 @@ export class ChargingController {
       payerPhone: dto.payerPhone,
       linkedCustomerId: dto.linkedCustomerId,
       parkingSpaceId: dto.parkingSpaceId,
+      chargingPileId: dto.chargingPileId,
       parkingCode: dto.parkingCode,
       subjectNo: dto.subjectNo,
       calcNote: dto.calcNote,

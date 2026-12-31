@@ -184,12 +184,38 @@ describe('功能测试 / 冒烟测试', () => {
     });
     expect(pile.json.code).toBe(0);
     await api('DELETE', `/parking/piles/${pile.json.data.id}`, token);
-    const pileAgain = await api<{ code: string }>('POST', '/parking/piles', token, {
+    const pileAgain = await api<{ id: number; code: string }>('POST', '/parking/piles', token, {
       projectId,
       code: 'P-01',
     });
     expect(pileAgain.json.code).toBe(0);
     expect(pileAgain.json.data.code).toBe('P-01');
+
+    const pileOptions = await api<{ id: number; code: string }[]>(
+      'GET',
+      `/parking/piles/options?projectId=${projectId}`,
+      token,
+    );
+    expect(pileOptions.json.code).toBe(0);
+    expect(pileOptions.json.data.some((p) => p.code === 'P-01')).toBe(true);
+
+    const pileCharge = await api<{ orderNo: string; payerSnapshot?: { roomNo?: string; subjectLabel?: string } }>(
+      'POST',
+      '/charges/other',
+      token,
+      {
+        projectId: String(projectId),
+        feeCategoryCode: 'ELECTRICITY',
+        amount: 7000,
+        paymentMethodCode: 'CASH',
+        payerKind: 'PARKING',
+        chargingPileId: pileAgain.json.data.id,
+        payerName: '桩主甲',
+        calcNote: '充电桩 P-01 抄表计费',
+      },
+    );
+    expect(pileCharge.json.code).toBe(0);
+    expect(pileCharge.json.data.orderNo).toBeTruthy();
   });
 
   it('客户导入识别台账列名且大体量请求不被拒', async () => {

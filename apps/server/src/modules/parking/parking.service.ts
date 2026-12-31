@@ -87,6 +87,34 @@ export class ParkingService {
       }));
   }
 
+  async pileOptions(companyId: number, projectId: number) {
+    this.tenantService.assertProjectAccess(projectId);
+    const list = await this.pileRepo.find({
+      where: { companyId, projectId },
+      order: { code: 'ASC' },
+    });
+    const active = list.filter((p) => !p.deletedAt && p.status === ChargingPileStatus.ACTIVE);
+    const spaceIds = [...new Set(active.map((p) => p.parkingSpaceId).filter((id): id is number => !!id))];
+    const spaces = spaceIds.length ? await this.spaceRepo.find({ where: { id: In(spaceIds) } }) : [];
+    const spaceMap = new Map(spaces.filter((s) => !s.deletedAt).map((s) => [s.id, s]));
+    return active.map((p) => {
+      const space = spaceMap.get(p.parkingSpaceId ?? 0);
+      return {
+        id: p.id,
+        code: p.code,
+        parkingSpaceId: p.parkingSpaceId ?? null,
+        parkingCode: space?.code ?? '',
+        billingMode: p.billingMode,
+        monthlyFeeFen: p.monthlyFeeFen ?? null,
+        unitPriceFen: p.unitPriceFen ?? null,
+        userName: space?.userName ?? '',
+        userPhone: space?.userPhone ?? '',
+        linkedCustomerId: space?.linkedCustomerId ?? null,
+        status: p.status,
+      };
+    });
+  }
+
   async createSpace(
     companyId: number,
     input: {

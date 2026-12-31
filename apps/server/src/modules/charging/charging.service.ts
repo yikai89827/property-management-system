@@ -34,7 +34,7 @@ import {
 import { BusinessException } from '../../common/exceptions/business.exception';
 import { TenantService } from '../../common/tenant/tenant.service';
 import { CustomerEntity, ProjectEntity } from '../../database/entities/org-entities';
-import { PayerProfileEntity, ParkingSpaceEntity } from '../../database/entities/parking-entities';
+import { ChargingPileEntity, PayerProfileEntity, ParkingSpaceEntity } from '../../database/entities/parking-entities';
 import { UserEntity } from '../../database/entities/auth-entities';
 import {
   FeeCategoryEntity,
@@ -754,6 +754,7 @@ export class ChargingService {
     linkedCustomerId?: number;
     parkingSpaceId?: number;
     parkingCode?: string;
+    chargingPileId?: number;
     subjectNo?: string;
     calcNote?: string;
   }): Promise<ChargeResult> {
@@ -932,10 +933,18 @@ export class ChargingService {
       linkedCustomerId?: number;
       parkingSpaceId?: number;
       parkingCode?: string;
+      chargingPileId?: number;
       subjectNo?: string;
     },
   ) {
-    const kind = parsePayerKind(input.payerKind || (input.parkingSpaceId || input.parkingCode ? PayerKind.PARKING : input.payerName && !input.roomNo ? PayerKind.EXTERNAL : PayerKind.HOUSING));
+    const kind = parsePayerKind(
+      input.payerKind ||
+        (input.parkingSpaceId || input.parkingCode || input.chargingPileId
+          ? PayerKind.PARKING
+          : input.payerName && !input.roomNo
+            ? PayerKind.EXTERNAL
+            : PayerKind.HOUSING),
+    );
     if (kind === PayerKind.HOUSING) {
       if (!input.roomNo?.trim()) {
         throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '住房缴费请填写房号');
@@ -961,20 +970,42 @@ export class ChargingService {
     }
 
     let parking: ParkingSpaceEntity | null = null;
+    let pile: ChargingPileEntity | null = null;
     if (kind === PayerKind.PARKING) {
+      if (input.chargingPileId) {
+        pile = await manager.findOne(ChargingPileEntity, {
+          where: { id: input.chargingPileId, companyId, projectId: input.projectId },
+        });
+        if (!pile || pile.deletedAt) {
+          throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '充电桩档案不存在');
+        }
+      }
       if (input.parkingSpaceId) {
         parking = await manager.findOne(ParkingSpaceEntity, {
           where: { id: input.parkingSpaceId, companyId, projectId: input.projectId },
         });
-      } else {
+      } else if (!pile) {
         const code = String(input.parkingCode || input.roomNo || input.subjectNo || '').trim();
-        if (!code) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请选择或填写车库/车位编号');
+        if (!code) throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请选择或填写车库/车位/充电桩编号');
         parking = await manager.findOne(ParkingSpaceEntity, {
           where: { companyId, projectId: input.projectId, code },
         });
+        if (!parking || parking.deletedAt) {
+          parking = null;
+          pile = await manager.findOne(ChargingPileEntity, {
+            where: { companyId, projectId: input.projectId, code },
+          });
+        }
       }
-      if (!parking || parking.deletedAt) {
-        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '车库/车位档案不存在');
+      if ((!parking || parking.deletedAt) && pile?.parkingSpaceId) {
+        parking = await manager.findOne(ParkingSpaceEntity, {
+          where: { id: pile.parkingSpaceId, companyId, projectId: input.projectId },
+        });
+      }
+      if (parking?.deletedAt) parking = null;
+      if (pile?.deletedAt) pile = null;
+      if (!parking && !pile) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '车库/车位/充电桩档案不存在');
       }
     }
 
@@ -998,13 +1029,15 @@ export class ChargingService {
     });
     const subjectNo =
       kind === PayerKind.PARKING
-        ? parking!.code
+        ? pile?.code || parking!.code
         : String(input.subjectNo || input.roomNo || '场地').trim() || '场地';
     const subjectLabel =
       kind === PayerKind.PARKING
-        ? parking!.kind === ParkingKind.SPACE
-          ? '车 位 号'
-          : '车库编号'
+        ? pile
+          ? '充电桩'
+          : parking!.kind === ParkingKind.SPACE
+            ? '车 位 号'
+            : '车库编号'
         : '场地/编号';
     return {
       kind,
@@ -1159,7 +1192,7 @@ export class ChargingService {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i] ?? {};
       const roomNo = String(get(row, '房号', 'roomNo', 'room') ?? '').trim();
-      const parkingCode = String(get(row, '车库编号', '车位号', '编号', 'parkingCode') ?? '').trim();
+      const parkingCode = String(get(row, '车库编号', '车位号', '充电桩', '桩编号', '编号', 'parkingCode') ?? '').trim();
       const payerName = String(get(row, '客户名称', '姓名', '付款方', 'payerName') ?? '').trim();
       const payerPhone = String(get(row, '电话', '手机号', '联系电话', 'payerPhone') ?? '').trim();
       const linkedRoomNo = String(get(row, '关联房号', 'linkedRoomNo') ?? '').trim();
@@ -1177,7 +1210,7 @@ export class ChargingService {
               ? PayerKind.EXTERNAL
               : PayerKind.HOUSING;
         if (payerKind === PayerKind.HOUSING && !roomNo) throw new Error('住房缴费须填写房号');
-        if (payerKind === PayerKind.PARKING && !parkingCode && !roomNo) throw new Error('车库/车位缴费须填写编号');
+        if (payerKind === PayerKind.PARKING && !parkingCode && !roomNo) throw new Error('车库/车位/充电桩缴费须填写编号');
         if (payerKind !== PayerKind.HOUSING && !payerName) throw new Error('客户名称必填');
         const amountYuan = Number(amountRaw);
         if (!Number.isFinite(amountYuan) || amountYuan <= 0) throw new Error('费用金额须大于 0');
