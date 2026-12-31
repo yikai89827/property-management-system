@@ -71,8 +71,39 @@ function serveStatic(req, res) {
   res.end('Not Found');
 }
 
+const HOP_BY_HOP = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+function copyHeaders(source) {
+  const headers = {};
+  for (const [key, value] of Object.entries(source || {})) {
+    if (value === undefined || HOP_BY_HOP.has(key.toLowerCase())) continue;
+    headers[key] = value;
+  }
+  return headers;
+}
+
+function failProxy(res) {
+  if (!res.headersSent) {
+    res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ code: 'PMS-9000', message: '后端服务不可用' }));
+    return;
+  }
+  res.destroy();
+}
+
 function proxyApi(req, res) {
-  const headers = { ...req.headers, host: `${API_HOST}:${API_PORT}` };
+  const headers = copyHeaders(req.headers);
+  headers.host = `${API_HOST}:${API_PORT}`;
   const upstream = httpRequest(
     {
       hostname: API_HOST,
@@ -82,16 +113,13 @@ function proxyApi(req, res) {
       headers,
     },
     (up) => {
-      res.writeHead(up.statusCode || 502, up.headers);
+      up.on('error', () => failProxy(res));
+      res.writeHead(up.statusCode || 502, copyHeaders(up.headers));
       up.pipe(res);
     },
   );
-  upstream.on('error', () => {
-    if (!res.headersSent) {
-      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
-    }
-    res.end(JSON.stringify({ code: 'PMS-9000', message: '后端服务不可用' }));
-  });
+  upstream.on('error', () => failProxy(res));
+  req.on('error', () => upstream.destroy());
   req.pipe(upstream);
 }
 
@@ -103,6 +131,9 @@ const server = createServer((req, res) => {
   }
   serveStatic(req, res);
 });
+// 浏览器会复用空闲连接。超时放宽到 65 秒，避免编辑停留后再保存时连接已被关掉。
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 70_000;
 
 function listen(port) {
   return new Promise((resolveListen, reject) => {

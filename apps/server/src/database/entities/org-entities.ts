@@ -348,7 +348,7 @@ export class CustomerChangeLogEntity {
   @Column({ name: 'field_name' })
   fieldName!: string;
 
-  /** 敏感字段旧新值均脱敏后存留 */
+  /** 身份证等敏感字段变更脱敏后存留；电话按完整号码记录 */
   @Column({ name: 'old_value', nullable: true })
   oldValue?: string;
 

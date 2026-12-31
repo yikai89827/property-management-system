@@ -183,6 +183,7 @@ export interface CustomerUpdateRequest {
 export interface CustomerDetailView extends CustomerSummary {
   projectId: number;
   projectName: string;
+  /** 完整电话；字段名保留兼容旧前端 */
   phoneMasked: string;
   idCardMasked: string;
   contractDate?: string;

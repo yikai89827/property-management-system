@@ -30,7 +30,7 @@
             </el-descriptions-item>
             <el-descriptions-item label="所属项目">{{ detail.projectName || detail.projectId }}</el-descriptions-item>
             <el-descriptions-item label="房号">{{ detail.roomNo }}</el-descriptions-item>
-            <el-descriptions-item label="电话">{{ detail.phoneMasked }}</el-descriptions-item>
+            <el-descriptions-item label="电话">{{ detail.phone || '—' }}</el-descriptions-item>
             <el-descriptions-item label="身份证号">{{ detail.idCardMasked || '—' }}</el-descriptions-item>
             <el-descriptions-item label="合同面积">{{ (detail.houseAreaFen / 100).toFixed(2) }} ㎡</el-descriptions-item>
             <el-descriptions-item label="不动产权证面积">

@@ -786,7 +786,7 @@ export class CustomerService {
       person: {
         id: person.id,
         name: person.name,
-        phoneMasked: CryptoService.maskPhone(this.crypto.decrypt(person.phoneEncrypted)),
+        phoneMasked: this.crypto.decrypt(person.phoneEncrypted),
         idCardMasked: person.idCardEncrypted
           ? CryptoService.maskIdCard(this.crypto.decrypt(person.idCardEncrypted))
           : '',
@@ -1304,7 +1304,7 @@ export class CustomerService {
     };
     const oldSnapshot: Record<string, unknown> = {
       name: customer.name,
-      phone: CryptoService.maskPhone(this.crypto.decrypt(customer.phoneEncrypted)),
+      phone: this.crypto.decrypt(customer.phoneEncrypted),
       idCard: this.maskIdCardSafe(customer.idCardEncrypted),
       residentType: customer.residentType,
       propertyType: normalizePropertyType(customer.propertyType),
@@ -1399,7 +1399,7 @@ export class CustomerService {
 
     const newSnapshot: Record<string, unknown> = {
       name: customer.name,
-      phone: CryptoService.maskPhone(this.crypto.decrypt(customer.phoneEncrypted)),
+      phone: this.crypto.decrypt(customer.phoneEncrypted),
       idCard: this.maskIdCardSafe(customer.idCardEncrypted),
       residentType: customer.residentType,
       propertyType: normalizePropertyType(customer.propertyType),
@@ -1711,7 +1711,7 @@ export class CustomerService {
       name: c.name,
       roomNo: c.roomNo,
       phone: phonePlain,
-      phoneMasked: CryptoService.maskPhone(phonePlain),
+      phoneMasked: phonePlain,
       idCard: idCardPlain || null,
       idCardMasked: this.maskIdCardSafe(c.idCardEncrypted),
       houseAreaFen: c.houseArea,

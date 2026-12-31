@@ -39,6 +39,9 @@ async function bootstrap() {
   const port = Number(process.env.PORT ?? 3000);
   const host = process.env.HOST ?? '0.0.0.0';
   await app.listen(port, host);
+  const httpServer = app.getHttpServer();
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 70_000;
   // eslint-disable-next-line no-console
   console.log(`[server] listening on http://${host}:${port} (局域网可访问), swagger: /api/docs`);
 }
