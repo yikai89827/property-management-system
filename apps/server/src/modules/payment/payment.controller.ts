@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsString, MinLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsString, MinLength } from 'class-validator';
 import { PermissionCodes } from '@pms/shared';
 import { RequirePermissions } from '../../common/guards/require-permissions.decorator';
 import { TenantContext } from '../../common/tenant/tenant-context';
@@ -12,6 +13,15 @@ class RejectDto {
   @IsString()
   @MinLength(2)
   reason!: string;
+}
+
+class BatchConfirmDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @Transform(({ value }) => (Array.isArray(value) ? value.map((id) => Number(id)) : value))
+  @IsInt({ each: true })
+  ids!: number[];
 }
 
 @ApiTags('payments')
@@ -48,6 +58,14 @@ export class PaymentController {
       page: page ? Number(page) : undefined,
       pageSize: pageSize ? Number(pageSize) : undefined,
     });
+  }
+
+  /** 批量确认到账：可勾选部分或提交当前筛选结果中的待确认记录 */
+  @RequirePermissions(PermissionCodes.PAYMENT_RECORD_CONFIRM)
+  @Audit('PAYMENT_CONFIRM_BATCH')
+  @Post('payments/records/batch-confirm')
+  confirmBatch(@Body() dto: BatchConfirmDto) {
+    return this.paymentService.confirmBatch(dto.ids);
   }
 
   /** 确认到账：单据生效、核销欠费、生成电子收据、触发通知 */

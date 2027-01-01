@@ -262,6 +262,43 @@ export class PaymentService {
     });
   }
 
+  /** 批量确认到账：逐笔走单笔确认事务，部分失败不影响已成功单据 */
+  async confirmBatch(ids: number[]): Promise<{
+    successCount: number;
+    failedCount: number;
+    success: { id: number; orderNo: string }[];
+    failed: { id: number; reason: string }[];
+  }> {
+    const unique = [...new Set((ids ?? []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))];
+    if (!unique.length) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '请选择待确认的收款记录');
+    }
+    if (unique.length > 500) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '单次最多确认 500 笔');
+    }
+    const success: { id: number; orderNo: string }[] = [];
+    const failed: { id: number; reason: string }[] = [];
+    for (const id of unique) {
+      try {
+        const result = await this.confirm(id);
+        success.push({ id, orderNo: result.orderNo });
+      } catch (e) {
+        let reason = '确认失败';
+        if (e instanceof BusinessException) {
+          const body = e.getResponse();
+          reason =
+            typeof body === 'string'
+              ? body
+              : String((body as { message?: string }).message || e.message || reason);
+        } else if (e instanceof Error && e.message) {
+          reason = e.message;
+        }
+        failed.push({ id, reason });
+      }
+    }
+    return { successCount: success.length, failedCount: failed.length, success, failed };
+  }
+
   /** 驳回（单事务）：单据转 void 冲销、月段释放、通知业主；管理端登记则站内信通知提交人 */
   async reject(recordId: number, reason: string): Promise<void> {
     const why = String(reason ?? '').trim();

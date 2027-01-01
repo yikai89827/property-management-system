@@ -75,6 +75,21 @@ describe('近期修复：导入收款方式与收款单预览', () => {
     expect(src).toContain('area.outerHTML');
   });
 
+  it('收款确认支持批量确认到账', () => {
+    const page = readFileSync(
+      path.resolve(__dirname, '../../admin-web/src/views/payment/PaymentConfirmPage.vue'),
+      'utf8',
+    );
+    const api = readFileSync(
+      path.resolve(__dirname, '../src/modules/payment/payment.controller.ts'),
+      'utf8',
+    );
+    expect(page).toContain('批量确认收款');
+    expect(page).toContain('全选筛选结果');
+    expect(page).toContain('type="selection"');
+    expect(api).toContain("payments/records/batch-confirm");
+  });
+
   it('关联业主检索按姓名或房号', () => {
     const other = readFileSync(
       path.resolve(__dirname, '../../admin-web/src/views/charging/OtherChargePage.vue'),

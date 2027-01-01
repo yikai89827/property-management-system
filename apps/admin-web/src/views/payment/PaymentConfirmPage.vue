@@ -13,6 +13,13 @@
         <el-radio-button value="success">已确认</el-radio-button>
         <el-radio-button value="failed">已驳回</el-radio-button>
       </el-radio-group>
+      <div v-if="statusFilter === 'pending'" class="batch-actions">
+        <el-button :disabled="!list.length" @click="selectCurrentPage">全选本页</el-button>
+        <el-button :disabled="!total" @click="selectAllMatching">全选筛选结果</el-button>
+        <el-button type="primary" :disabled="selectedCount === 0" :loading="batchConfirming" @click="batchConfirm">
+          批量确认收款{{ selectedCount ? `（${selectedCount}）` : '' }}
+        </el-button>
+      </div>
     </div>
 
     <el-form inline class="query-form" @submit.prevent="onSearch">
@@ -49,7 +56,22 @@
       </el-form-item>
     </el-form>
 
-    <el-table :data="list" v-loading="loading" border class="payment-table">
+    <el-table
+      ref="tableRef"
+      :data="list"
+      v-loading="loading"
+      border
+      class="payment-table"
+      row-key="id"
+      @selection-change="onSelectionChange"
+    >
+      <el-table-column
+        v-if="statusFilter === 'pending'"
+        type="selection"
+        width="48"
+        :selectable="canSelectRow"
+        reserve-selection
+      />
       <el-table-column prop="id" label="记录号" width="96" sortable class-name="col-nowrap" />
       <el-table-column prop="orderNo" label="单据编号" width="168" show-overflow-tooltip sortable />
       <el-table-column prop="customerName" label="业主" width="90" sortable />
@@ -138,9 +160,10 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import type { TableInstance } from 'element-plus';
 import * as XLSX from 'xlsx';
 import { PAYMENT_STATUS_LABELS } from '@pms/shared';
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, PAGINATION_LAYOUT } from '@/constants/pagination';
@@ -164,6 +187,7 @@ const license = useLicenseStore();
 const { projectStore, currentProjectId, projectName, requireProjectId } = useCurrentProject({
   onChange: () => {
     page.value = 1;
+    clearBatchSelection();
     void load();
   },
 });
@@ -171,6 +195,15 @@ const { projectStore, currentProjectId, projectName, requireProjectId } = useCur
 const list = ref<Record<string, any>[]>([]);
 const loading = ref(false);
 const exporting = ref(false);
+const batchConfirming = ref(false);
+const tableRef = ref<TableInstance>();
+const selectedRows = ref<Record<string, any>[]>([]);
+const selectAllMatchingFlag = ref(false);
+const matchingPendingIds = ref<number[]>([]);
+const restoringSelection = ref(false);
+const selectedCount = computed(() =>
+  selectAllMatchingFlag.value ? matchingPendingIds.value.length : selectedRows.value.length,
+);
 const statusFilter = ref('pending');
 const page = ref(1);
 const pageSize = ref(DEFAULT_PAGE_SIZE);
@@ -208,9 +241,85 @@ async function load() {
     });
     list.value = data.list;
     total.value = data.total;
+    await nextTick();
+    if (selectAllMatchingFlag.value) {
+      restorePageSelection();
+    }
   } finally {
     loading.value = false;
   }
+}
+
+function clearBatchSelection() {
+  selectAllMatchingFlag.value = false;
+  matchingPendingIds.value = [];
+  selectedRows.value = [];
+  tableRef.value?.clearSelection();
+}
+
+function canSelectRow(row: Record<string, any>) {
+  return row.status === 'pending';
+}
+
+function onSelectionChange(rows: Record<string, any>[]) {
+  selectedRows.value = rows.filter((r) => r.status === 'pending');
+  if (restoringSelection.value || !selectAllMatchingFlag.value) return;
+  const pageIds = new Set(list.value.filter((r) => r.status === 'pending').map((r) => Number(r.id)));
+  const selectedOnPage = new Set(
+    selectedRows.value.filter((r) => pageIds.has(Number(r.id))).map((r) => Number(r.id)),
+  );
+  const next = matchingPendingIds.value.filter((id) => !pageIds.has(id) || selectedOnPage.has(id));
+  for (const id of selectedOnPage) {
+    if (!next.includes(id)) next.push(id);
+  }
+  matchingPendingIds.value = next;
+  if (!next.length) selectAllMatchingFlag.value = false;
+}
+
+function restorePageSelection() {
+  if (!tableRef.value) return;
+  restoringSelection.value = true;
+  const idSet = new Set(matchingPendingIds.value);
+  for (const row of list.value) {
+    tableRef.value.toggleRowSelection(row, idSet.has(Number(row.id)));
+  }
+  void nextTick(() => {
+    restoringSelection.value = false;
+  });
+}
+
+async function selectCurrentPage() {
+  selectAllMatchingFlag.value = false;
+  matchingPendingIds.value = [];
+  await nextTick();
+  tableRef.value?.clearSelection();
+  for (const row of list.value) {
+    if (row.status === 'pending') tableRef.value?.toggleRowSelection(row, true);
+  }
+}
+
+async function fetchMatchingPendingIds() {
+  const data = await http.get<never, { list: Record<string, any>[]; total: number }>('/payments/records', {
+    params: buildParams({ page: 1, pageSize: Math.min(Math.max(total.value, 1), 501), status: 'pending' }),
+  });
+  return (data.list ?? []).filter((r) => r.status === 'pending').map((r) => Number(r.id));
+}
+
+async function selectAllMatching() {
+  const ids = await fetchMatchingPendingIds();
+  if (!ids.length) {
+    ElMessage.warning('当前筛选下没有待确认记录');
+    return;
+  }
+  if (ids.length > 500) {
+    ElMessage.warning('待确认超过 500 笔，请缩小筛选范围后再全选');
+    return;
+  }
+  matchingPendingIds.value = ids;
+  selectAllMatchingFlag.value = true;
+  await nextTick();
+  restorePageSelection();
+  ElMessage.success(`已全选筛选结果 ${ids.length} 笔`);
 }
 
 /** 通知深链：按单号定位，自动切换状态页签与当前项目 */
@@ -225,6 +334,7 @@ async function resolveByOrderNo(orderNo: string) {
   if (!hit) {
     ElMessage.warning(`未找到单据 ${orderNo}，请确认是否已处理或单号是否正确`);
     statusFilter.value = 'pending';
+    clearBatchSelection();
     await load();
     return;
   }
@@ -234,6 +344,7 @@ async function resolveByOrderNo(orderNo: string) {
   if (hit.projectId && hit.projectId !== currentProjectId.value) {
     projectStore.setCurrent(Number(hit.projectId));
   }
+  clearBatchSelection();
   await load();
 }
 
@@ -244,6 +355,7 @@ function onPageSizeChange() {
 
 function onSearch() {
   page.value = 1;
+  clearBatchSelection();
   void load();
 }
 
@@ -254,13 +366,53 @@ function resetQuery() {
   query.methodCode = '';
   dateRange.value = null;
   page.value = 1;
+  clearBatchSelection();
   void load();
 }
 
 async function confirmRecord(id: number) {
   await http.post(`/payments/records/${id}/confirm`);
   ElMessage.success('已确认到账，欠费已核销，电子收据已生成');
+  clearBatchSelection();
   await load();
+}
+
+async function batchConfirm() {
+  const ids = selectAllMatchingFlag.value
+    ? matchingPendingIds.value
+    : selectedRows.value.map((r) => Number(r.id));
+  if (!ids.length) {
+    ElMessage.warning('请先勾选待确认记录');
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认将选中的 ${ids.length} 笔缴费记为已到账？确认后核销欠费并生成电子收据。`,
+      '批量确认收款',
+      { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  batchConfirming.value = true;
+  try {
+    const data = await http.post<
+      never,
+      { successCount: number; failedCount: number; failed: { id: number; reason: string }[] }
+    >('/payments/records/batch-confirm', { ids }, { timeout: 180000 });
+    if (data.failedCount > 0) {
+      const first = data.failed[0];
+      ElMessage.warning(
+        `已确认 ${data.successCount} 笔，失败 ${data.failedCount} 笔${first ? `：记录 ${first.id} ${first.reason}` : ''}`,
+      );
+    } else {
+      ElMessage.success(`已确认 ${data.successCount} 笔到账`);
+    }
+    clearBatchSelection();
+    await load();
+  } finally {
+    batchConfirming.value = false;
+  }
 }
 
 const rejectDialogVisible = ref(false);
@@ -287,6 +439,7 @@ async function submitReject() {
     });
     ElMessage.success('已驳回，月段已释放');
     rejectDialogVisible.value = false;
+    clearBatchSelection();
     await load();
   } finally {
     rejectSubmitting.value = false;
@@ -368,7 +521,15 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 12px;
 }
-.toolbar { margin-bottom: 12px; }
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.batch-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .query-form { margin-bottom: 4px; }
 .muted { color: var(--el-text-color-placeholder); }
 .payment-table :deep(.col-nowrap .cell) {
