@@ -163,6 +163,16 @@ describe('功能测试 / 冒烟测试', () => {
     expect(fee.json.data.paidLedgers?.[0]?.startDate).toBe('2026-01-01');
     expect(fee.json.data.paidLedgers?.[0]?.endDate).toBe('2026-06-30');
 
+    const patchedThrough = await api<{ id: number }>('PATCH', `/customers/${customerId}`, token, {
+      paidThroughDate: '2026-08-15',
+    });
+    expect(patchedThrough.json.code).toBe(0);
+    const feeThrough = await api<{
+      paidLedgers?: { startDate?: string; endDate?: string }[];
+    }>('GET', `/fees/fee-status?customerId=${customerId}`, token);
+    expect(feeThrough.json.data.paidLedgers?.[0]?.startDate).toBe('2026-01-01');
+    expect(feeThrough.json.data.paidLedgers?.[0]?.endDate).toBe('2026-08-15');
+
     const preview = await api<{ billingInfo: { feeStartDate: string; feeEndDate: string; calcBasis: string } }>(
       'POST',
       '/fees/preview/property',
@@ -171,12 +181,12 @@ describe('功能测试 / 冒烟测试', () => {
         projectId: String(projectId),
         roomNo: '1-101',
         customerId,
-        startDate: '2026-07-01',
+        startDate: '2026-08-16',
         endDate: '2026-12-31',
       },
     );
     expect(preview.json.code).toBe(0);
-    expect(preview.json.data.billingInfo.feeStartDate).toBe('2026-07-01');
+    expect(preview.json.data.billingInfo.feeStartDate).toBe('2026-08-16');
     expect(preview.json.data.billingInfo.feeEndDate).toBe('2026-12-31');
   });
 

@@ -115,6 +115,8 @@ class UpdateCustomerDto {
   @IsIn(Object.values(PropertyType))
   propertyType?: PropertyType;
   @IsOptional() @IsNumber() paidMonths?: number;
+  /** 已缴截止日期 YYYY-MM-DD；空字符串表示尚未缴费 */
+  @IsOptional() @IsString() paidThroughDate?: string;
   @IsOptional() @IsObject() ext?: Record<string, unknown>;
 }
 

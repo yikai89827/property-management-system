@@ -329,58 +329,136 @@ export class CustomerService {
       .reduce((sum, l) => sum + l.months, 0);
   }
 
-  /** 管理员纠正累计已缴月数：只调整无收款单的期初台账，不能低于收款单已覆盖月数 */
-  private async applyAdminPaidMonths(
+  private ledgerRangeOf(customer: CustomerEntity, ledger: PropertyFeeLedgerEntity) {
+    return FeeCalculationService.ledgerDateRange(
+      ledger.startMonth,
+      ledger.endMonth,
+      customer.feeStartDate,
+      ledger.startDate,
+      ledger.endDate,
+      ledger.months,
+    );
+  }
+
+  /** 管理员纠正已缴区间：只调整无收款单的期初台账，不能早于收款单已覆盖截止日期 */
+  private async applyAdminPaidCoverage(
     companyId: number,
     userId: number,
     customer: CustomerEntity,
-    raw: unknown,
+    input: { paidMonths?: unknown; paidThroughDate?: unknown },
     trackable: Record<string, unknown>,
+    opts?: { skipAdminCheck?: boolean },
   ) {
-    if (!(await this.userHasAdminRole(companyId, userId))) {
-      throw new BusinessException(ErrorCodes.FORBIDDEN, '仅管理员可修改已缴月数', 403);
+    if (!opts?.skipAdminCheck && !(await this.userHasAdminRole(companyId, userId))) {
+      throw new BusinessException(ErrorCodes.FORBIDDEN, '仅管理员可修改已缴月份', 403);
     }
-    const paidMonths = Math.floor(Number(raw));
-    if (!Number.isFinite(paidMonths) || paidMonths < 0) {
-      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '已缴月数须为 ≥0 的整数');
+    const feeStart = String(customer.feeStartDate || '').slice(0, 10);
+    if (!FeeCalculationService.isYmd(feeStart)) {
+      throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '物业费起始日期无效');
     }
+    let paidThrough: string | null = null;
+    const rawDate = input.paidThroughDate == null ? '' : String(input.paidThroughDate).trim();
+    if (rawDate) {
+      if (!FeeCalculationService.isYmd(rawDate)) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '已缴截止日期须为 YYYY-MM-DD');
+      }
+      paidThrough = rawDate.slice(0, 10);
+      if (paidThrough < feeStart) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '已缴截止日期不能早于物业费起始日');
+      }
+    } else if (input.paidMonths !== undefined) {
+      const paidMonths = Math.floor(Number(input.paidMonths));
+      if (!Number.isFinite(paidMonths) || paidMonths < 0) {
+        throw new BusinessException(ErrorCodes.VALIDATION_FAILED, '已缴月数须为 ≥0 的整数');
+      }
+      paidThrough = paidMonths > 0 ? FeeCalculationService.periodEndAfterMonths(feeStart, paidMonths) : null;
+    } else {
+      return;
+    }
+
     const ledgers = await this.ledgerRepo.find({ where: { companyId, customerId: customer.id } });
-    const current = this.paidMonthsOf(ledgers);
-    if (paidMonths === current) return;
-    const receiptPaid = this.paidMonthsOf(ledgers.filter((l) => l.receiptOrderId != null));
-    if (paidMonths < receiptPaid) {
+    const active = ledgers.filter((l) => l.status === LedgerStatus.EFFECTIVE || l.status === LedgerStatus.PENDING);
+    const receipts = active.filter((l) => l.receiptOrderId != null);
+    const receiptPaidThrough = FeeCalculationService.paidThroughDate(feeStart, receipts);
+    if (receiptPaidThrough && (!paidThrough || paidThrough < receiptPaidThrough)) {
       throw new BusinessException(
         ErrorCodes.VALIDATION_FAILED,
-        `已缴月数不能小于收款单已覆盖的 ${receiptPaid} 个月，请先作废对应收款单`,
+        `已缴截止日期不能早于收款单已覆盖的 ${receiptPaidThrough}，请先作废对应收款单`,
       );
     }
-    const opening = ledgers.filter(
-      (l) =>
-        l.receiptOrderId == null && (l.status === LedgerStatus.EFFECTIVE || l.status === LedgerStatus.PENDING),
-    );
+    const currentPaidThrough = FeeCalculationService.paidThroughDate(feeStart, active);
+    if ((paidThrough ?? '') === (currentPaidThrough ?? '') && !trackable['feeStartDate']) {
+      trackable['paidMonths'] = this.paidMonthsOf(active);
+      if (paidThrough) trackable['paidThroughDate'] = paidThrough;
+      return;
+    }
+
+    const opening = active.filter((l) => l.receiptOrderId == null);
     for (const row of opening) {
       row.status = LedgerStatus.VOID;
       await this.ledgerRepo.save(row);
     }
-    const openingTarget = paidMonths - receiptPaid;
-    if (openingTarget > 0) {
-      await this.writeOpeningPaidMonths(companyId, customer, openingTarget);
+
+    if (paidThrough) {
+      if (!receipts.length) {
+        await this.writeOpeningPaidRange(companyId, customer, feeStart, paidThrough);
+      } else {
+        const receiptRanges = receipts.map((l) => this.ledgerRangeOf(customer, l));
+        const firstReceiptStart = receiptRanges.map((r) => r.startDate).sort()[0];
+        const lastReceiptEnd = receiptRanges.map((r) => r.endDate).sort().at(-1)!;
+        if (firstReceiptStart > feeStart) {
+          const prefixEnd =
+            paidThrough < FeeCalculationService.addDays(firstReceiptStart, -1)
+              ? paidThrough
+              : FeeCalculationService.addDays(firstReceiptStart, -1);
+          if (prefixEnd >= feeStart) {
+            await this.writeOpeningPaidRange(companyId, customer, feeStart, prefixEnd);
+          }
+        }
+        if (paidThrough > lastReceiptEnd) {
+          await this.writeOpeningPaidRange(
+            companyId,
+            customer,
+            FeeCalculationService.addDays(lastReceiptEnd, 1),
+            paidThrough,
+          );
+        }
+      }
     }
-    trackable['paidMonths'] = paidMonths;
+
+    const nextLedgers = await this.ledgerRepo.find({ where: { companyId, customerId: customer.id } });
+    trackable['paidMonths'] = this.paidMonthsOf(nextLedgers);
+    trackable['paidThroughDate'] = paidThrough ?? '';
+  }
+
+  /** 物业费起始日变更后，按原已缴月数重写期初台账日期 */
+  private async rewriteOpeningPaidAfterFeeStartChange(
+    companyId: number,
+    userId: number,
+    customer: CustomerEntity,
+    trackable: Record<string, unknown>,
+  ) {
+    const ledgers = await this.ledgerRepo.find({ where: { companyId, customerId: customer.id } });
+    const paidMonths = this.paidMonthsOf(ledgers);
+    await this.applyAdminPaidCoverage(companyId, userId, customer, { paidMonths }, trackable, {
+      skipAdminCheck: true,
+    });
   }
 
   /** 期初已缴月数：从物业费起始月起写一条 effective 台账（无收款单） */
   private async writeOpeningPaidMonths(companyId: number, customer: CustomerEntity, paidMonths: number) {
-    const startMonth = FeeCalculationService.monthOf(customer.feeStartDate);
-    const endMonth = FeeCalculationService.addMonths(startMonth, paidMonths - 1);
-    const paidRange = FeeCalculationService.ledgerDateRange(
-      startMonth,
-      endMonth,
-      customer.feeStartDate,
-      null,
-      null,
-      paidMonths,
-    );
+    const feeStart = String(customer.feeStartDate || '').slice(0, 10);
+    const endDate = FeeCalculationService.periodEndAfterMonths(feeStart, paidMonths);
+    await this.writeOpeningPaidRange(companyId, customer, feeStart, endDate);
+  }
+
+  private async writeOpeningPaidRange(
+    companyId: number,
+    customer: CustomerEntity,
+    startDate: string,
+    endDate: string,
+  ) {
+    const covered = FeeCalculationService.monthsFromDateRange(startDate, endDate);
     const pt = normalizePropertyType(customer.propertyType);
     const unitCode =
       pt === PropertyType.COMMERCIAL_L2
@@ -403,11 +481,11 @@ export class CustomerService {
         companyId,
         customerId: customer.id,
         receiptOrderId: null,
-        startMonth,
-        endMonth,
-        startDate: paidRange.startDate,
-        endDate: paidRange.endDate,
-        months: paidMonths,
+        startMonth: covered.startMonth,
+        endMonth: covered.endMonth,
+        startDate,
+        endDate,
+        months: Math.max(1, covered.months),
         unitPriceSnapshot: unitPrice,
         areaSnapshot: customer.houseArea,
         status: LedgerStatus.EFFECTIVE,
@@ -1340,7 +1418,7 @@ export class CustomerService {
         }
         continue;
       }
-      if (key === 'ext' || key === 'roomNo' || key === 'paidMonths') continue;
+      if (key === 'ext' || key === 'roomNo' || key === 'paidMonths' || key === 'paidThroughDate') continue;
       const handler = allowedFields[key];
       if (handler) handler(value);
     }
@@ -1403,8 +1481,16 @@ export class CustomerService {
 
     await this.customerRepo.save(customer);
 
-    if (patch.paidMonths !== undefined) {
-      await this.applyAdminPaidMonths(companyId, userId, customer, patch.paidMonths, trackable);
+    if (patch.paidThroughDate !== undefined || patch.paidMonths !== undefined) {
+      await this.applyAdminPaidCoverage(
+        companyId,
+        userId,
+        customer,
+        { paidMonths: patch.paidMonths, paidThroughDate: patch.paidThroughDate },
+        trackable,
+      );
+    } else if (trackable['feeStartDate']) {
+      await this.rewriteOpeningPaidAfterFeeStartChange(companyId, userId, customer, trackable);
     }
 
     const newSnapshot: Record<string, unknown> = {
@@ -1422,6 +1508,7 @@ export class CustomerService {
       deliveryDate: customer.deliveryDate,
       depositBalanceYuan: (customer.depositBalanceFen ?? 0) / 100,
       paidMonths: trackable['paidMonths'],
+      paidThroughDate: trackable['paidThroughDate'],
     };
     const changedAt = new Date().toISOString();
     for (const key of Object.keys(trackable)) {

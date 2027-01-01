@@ -284,11 +284,28 @@
           <span style="margin-left: 8px">㎡</span>
         </el-form-item>
         <el-form-item label="物业费起始" required>
-          <el-date-picker v-model="editForm.feeStartDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+          <el-date-picker
+            v-model="editForm.feeStartDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            style="width: 100%"
+            @change="onFeeStartDateChange"
+          />
         </el-form-item>
         <el-form-item v-if="canEditPaidMonths" label="已缴月数">
-          <el-input-number v-model="editForm.paidMonths" :min="0" :precision="0" :step="1" />
+          <el-input-number v-model="editForm.paidMonths" :min="0" :precision="0" :step="1" @change="onPaidMonthsChange" />
           <span style="margin-left: 8px">个月</span>
+        </el-form-item>
+        <el-form-item v-if="canEditPaidMonths" label="已缴至">
+          <el-date-picker
+            v-model="editForm.paidThroughDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            style="width: 100%"
+            clearable
+            :disabled="!editForm.feeStartDate"
+            @change="onPaidThroughChange"
+          />
         </el-form-item>
         <el-form-item label="交房时间">
           <el-date-picker
@@ -315,7 +332,7 @@
           <el-input-number v-model="editForm.depositBalanceYuan" :min="0" :precision="0" :step="100" />
           <span style="margin-left: 8px">元</span>
         </el-form-item>
-        <p class="status-tip edit-profile-tip">两面积均需维护；项目可按多个生效日分别切换合同/权证面积，并独立维护物业费单价节点。填写交房时间后，未交房会自动改为未装修。装修时间请在页面下方「装修报备」登记。已缴月数仅管理员可改，用于纠正期初台账；不能小于收款单已覆盖的月数。</p>
+        <p class="status-tip edit-profile-tip">两面积均需维护；项目可按多个生效日分别切换合同/权证面积，并独立维护物业费单价节点。填写交房时间后，未交房会自动改为未装修。装修时间请在页面下方「装修报备」登记。已缴月数和已缴至仅管理员可改，用于纠正期初台账；已缴至可改到具体日期，整年按起始日周年计算，例如 3 月 8 日起缴 12 个月截止到次年 3 月 7 日。不能早于收款单已覆盖的截止日期。</p>
       </el-form>
       <template #footer>
         <el-button @click="editVisible = false">取消</el-button>
@@ -441,6 +458,7 @@ const editForm = reactive({
   immovableArea: 0 as number,
   feeStartDate: '',
   paidMonths: 0,
+  paidThroughDate: '' as string,
   deliveryDate: '' as string | undefined,
   houseStatus: HouseStatus.UNDELIVERED as string,
   contractDate: '' as string | undefined,
@@ -489,6 +507,60 @@ function onHouseStatusChange(value: string) {
   }
 }
 
+function addDaysYmd(ymd: string, delta: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function addMonthsYmd(ymd: string, n: number): string {
+  const [y0, m0, d0] = ymd.split('-').map(Number);
+  const total = y0 * 12 + (m0 - 1) + n;
+  const y = Math.floor(total / 12);
+  const m = (total % 12) + 1;
+  const dim = new Date(y, m, 0).getDate();
+  const d = Math.min(d0, dim);
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function periodEndAfterMonths(startDate: string, months: number): string {
+  if (!startDate || months <= 0) return '';
+  return addDaysYmd(addMonthsYmd(startDate, months), -1);
+}
+
+function billingMonthsFromDateRange(startDate: string, endDate: string): number {
+  if (!startDate || !endDate || endDate < startDate) return 0;
+  let months = 1;
+  while (months < 120 && periodEndAfterMonths(startDate, months) < endDate) months += 1;
+  return months;
+}
+
+function lastPaidThroughDate(): string {
+  const ends = (feeStatus.value?.paidLedgers ?? [])
+    .map((l: { endDate?: string }) => String(l.endDate || '').slice(0, 10))
+    .filter(Boolean)
+    .sort();
+  if (ends.length) return ends[ends.length - 1];
+  return periodEndAfterMonths(editForm.feeStartDate || detail.value?.feeStartDate || '', Number(feeStatus.value?.paidMonths ?? 0));
+}
+
+function onPaidMonthsChange() {
+  editForm.paidThroughDate = periodEndAfterMonths(editForm.feeStartDate, Number(editForm.paidMonths) || 0);
+}
+
+function onPaidThroughChange() {
+  if (!editForm.paidThroughDate) {
+    editForm.paidMonths = 0;
+    return;
+  }
+  editForm.paidMonths = billingMonthsFromDateRange(editForm.feeStartDate, editForm.paidThroughDate);
+}
+
+function onFeeStartDateChange() {
+  if (!canEditPaidMonths.value) return;
+  onPaidMonthsChange();
+}
+
 function openEdit() {
   if (!detail.value) return;
   editForm.name = detail.value.name ?? '';
@@ -504,6 +576,7 @@ function openEdit() {
       : Number(((detail.value.houseAreaFen ?? 0) / 100).toFixed(2));
   editForm.feeStartDate = detail.value.feeStartDate ?? '';
   editForm.paidMonths = Number(feeStatus.value?.paidMonths ?? 0);
+  editForm.paidThroughDate = lastPaidThroughDate();
   editForm.deliveryDate = detail.value.deliveryDate || undefined;
   editForm.houseStatus = normalizeHouseStatus(detail.value.houseStatus);
   if (editForm.deliveryDate && editForm.houseStatus === HouseStatus.UNDELIVERED) {
@@ -542,7 +615,9 @@ async function submitEdit() {
       houseArea: editForm.houseArea,
       immovableArea: editForm.immovableArea,
       feeStartDate: editForm.feeStartDate,
-      ...(canEditPaidMonths.value ? { paidMonths: editForm.paidMonths } : {}),
+      ...(canEditPaidMonths.value
+        ? { paidMonths: editForm.paidMonths, paidThroughDate: editForm.paidThroughDate || '' }
+        : {}),
       deliveryDate: editForm.deliveryDate || '',
       houseStatus: editForm.houseStatus,
       contractDate: editForm.contractDate || '',
